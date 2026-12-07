@@ -14,8 +14,6 @@ node src/server.js
 
 No dependencies. Node 18+ only. State persists to `data/state.json`.
 
-
-
 ## Countries & currencies — location-verified
 
 At registration the user **chooses a country**; the wallet currency is assigned from it
