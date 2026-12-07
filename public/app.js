@@ -1123,7 +1123,7 @@ function viewAdmin(el, isUpdate) {
           <span><input id="feed-poll" type="number" min="2000" step="500" style="width:110px" /><button id="btn-feed-poll" class="btn small primary">Set</button></span>
         </div>
       </div>
-      <div class="card"><h3>₿ Crypto deposit wallets</h3><p class="sub">Paste your own receiving addresses. Users on Binance, OKX or any wallet send here and submit the TxID; USDT-TRC20 and BTC are auto-verified on-chain.</p><div id="admin-wallets"></div><button id="btn-save-wallets" class="btn primary" style="margin-top:8px">Save addresses</button></div>
+      <div class="card"><h3>₿ Crypto deposit wallets</h3><p class="sub">Paste your own receiving addresses. Users on Binance, OKX or any wallet send here and submit the TxID; USDT-TRC20 and BTC are auto-verified on-chain.</p><div id="admin-wallets"></div><button id="btn-save-wallets" class="btn primary" style="margin-top:8px">Save addresses</button><div id="autopay-status" class="muted" style="font-size:11px;margin-top:8px"></div></div>
       <div class="card"><h3>Pending deposits</h3><div id="admin-deposits"></div></div>
       <div class="card"><h3>Pending withdrawals</h3><div id="admin-withdrawals"></div></div>
       <div class="card"><h3>ID verifications (KYC)</h3><div id="admin-kyc"></div></div>
@@ -1179,7 +1179,11 @@ function viewAdmin(el, isUpdate) {
   }
 
   api('admin/watchtower').then((w) => {
-    S.adminBots = w.bots; S.adminTreasury = w.treasury;
+    S.adminBots = w.bots; S.adminTreasury = w.treasury; S.autopay = w.autopay;
+    const ap = $('#autopay-status');
+    if (ap) ap.textContent = w.autopay?.configured
+      ? '⚡ Binance auto-pay: connected — you can submit crypto payouts from pending withdrawals'
+      : 'Binance auto-pay: not connected — set BINANCE_API_KEY and BINANCE_API_SECRET on the server to submit payouts automatically (payouts stay manual until then)';
     const st = $('#wt-stats');
     if (!st) return;
     st.innerHTML = `
@@ -1317,17 +1321,24 @@ function viewAdmin(el, isUpdate) {
         <div class="row"><b>${esc(x.username)}</b><span>${x.method === 'crypto' ? `₿ ${x.asset} — $${x.amountUsd} (net ${fmt(x.netUgx)} UGX after fee) → <code style="font-size:11px">${esc(x.address)}</code>` : `${fmt(x.amount)} UGX → ${esc(x.phone)}`}</span></div>
         ${x.method === 'crypto' ? `<div class="row muted" style="font-size:11px">Send ${x.amountUsd} USD in ${x.asset} to this address, then paste the payout TxID when approving.</div>` : ''}
         <div class="row" style="margin-top:8px">
+          ${x.method === 'crypto' && S.autopay?.configured ? `<button class="btn small" data-autopay-wd="${x.id}">⚡ Auto-pay via Binance</button>` : ''}
           <button class="btn small primary" data-pay-wd="${x.id}">✓ Paid &amp; approve</button>
           <button class="btn small sell" data-reject-wd="${x.id}">✕ Reject</button>
         </div>
       </div>`).join('');
     el2.querySelectorAll('[data-pay-wd]').forEach((b) => b.onclick = () => reviewWithdrawal(b.dataset.payWd, true));
     el2.querySelectorAll('[data-reject-wd]').forEach((b) => b.onclick = () => reviewWithdrawal(b.dataset.rejectWd, false));
+    el2.querySelectorAll('[data-autopay-wd]').forEach((b) => b.onclick = () => autoPayWithdrawal(b.dataset.autopayWd));
   }).catch(() => {});
 }
 
 async function reviewDeposit(id, approve) {
   try { await api(`admin/deposits/${id}/review`, 'POST', { approve }); toast(approve ? 'Deposit approved & credited' : 'Deposit rejected'); renderTab('admin', true); }
+  catch (e) { toast(e.message, true); }
+}
+
+async function autoPayWithdrawal(id) {
+  try { const r = await api(`admin/withdrawals/${id}/autopay`, 'POST', {}); toast('⚡ Submitted to Binance' + (r.withdrawal.txId ? ' — tx recorded, verify then approve' : ' — confirm it arrived, then approve')); renderTab('admin', true); }
   catch (e) { toast(e.message, true); }
 }
 

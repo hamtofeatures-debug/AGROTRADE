@@ -147,7 +147,7 @@ class Api {
     }
   }
 
-  route(req, method, path, body) {
+  async route(req, method, path, body) {
     const s = this.s();
     const seg = path.split('/').filter(Boolean);
 
@@ -535,6 +535,7 @@ class Api {
         return this.ok({
           paused: s.paused,
           treasury: s.treasury,
+          autopay: this.engine.autoPayStatus(),
           bots: { ...s.bots, capitalUgx: this.engine.houseEquityUgx() },
           stats: {
             users: users.length,
@@ -669,6 +670,11 @@ class Api {
 
       if (method === 'GET' && path === '/api/admin/withdrawals') {
         return this.ok({ withdrawals: s.withdrawals.slice(0, 100), treasuryBalance: s.treasury.balanceUgx });
+      }
+
+      if (method === 'POST' && seg[2] === 'withdrawals' && seg[4] === 'autopay') {
+        const r = await this.engine.autoPayCryptoWithdrawal(admin, seg[3]);
+        return r.error ? this.bad(r.error) : this.ok(r);
       }
 
       if (method === 'POST' && seg[2] === 'withdrawals' && seg[4] === 'review') {
