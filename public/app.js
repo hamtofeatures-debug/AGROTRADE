@@ -1263,7 +1263,7 @@ function viewAdmin(el, isUpdate) {
     $('#wt-markets').innerHTML = w.markets.map((m) => `
       <div class="row" style="font-size:13px">
         <span><b>${m.id}</b></span>
-        <span class="muted">${fmt(m.priceUgx)} UGX (θ ${fmt(m.thetaUgx)}) • spr ${m.spreadBps}bps • inv ${fmt(m.houseInventoryUgx)} • vol ${fmt(m.volume24h)} • LP ${fmt(m.lpUgx)}</span>
+        <span class="muted">${fmt(m.priceUgx)} UGX (θ ${fmt(m.thetaUgx)}) • spr ${m.spreadBps}bps • inv ${fmt(m.houseInventoryUgx)} • vol ${fmt(m.volume24h)} • LP ${fmt(m.lpUgx)}${m.lastHouseFlow ? ` • <span class="green">house ${m.lastHouseFlow.side === 'long' ? 'bought' : 'sold'} ${fmt(m.lastHouseFlow.notionalUgx)} ${m.lastHouseFlow.agoSec}s ago</span>` : ''}</span>
       </div>`).join('<hr class="divider"/>');
     const wtUsers = $('#wt-users');
     if (wtUsers) {

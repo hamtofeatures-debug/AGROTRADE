@@ -575,6 +575,7 @@ class Api {
               deRisk: !!m.deRisk,
               netDemandUgx: round(m.netDemandUgx, 0),
               volume24h: round(m.volumeUgx24h, 0),
+              lastHouseFlow: m.lastHouseFlow ? { side: m.lastHouseFlow.side, notionalUgx: round(m.lastHouseFlow.notionalUgx, 0), agoSec: Math.max(0, Math.round((Date.now() - m.lastHouseFlow.t) / 1000)) } : null,
               lpUgx: round(m.lp.totalUgx, 0),
             };
           }),
