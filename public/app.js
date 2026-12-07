@@ -266,7 +266,8 @@ function viewMarkets(el, isUpdate) {
       const sig = chg >= 0 ? '▲' : '▼';
       return `
       <div class="market-row" data-pair="${m.id}">
-        <div>
+        ${cropIcon(m.base)}
+        <div style="flex:1">
           <div class="market-name">${m.base} / ${m.quote}</div>
           <div class="market-sub">ref ${fmt(m.referenceUgx)} • vol ${fmt(m.volume24h)} UGX/24h • spread ${m.spreadBps} bps${m.shock ? ` • <span class="red">⚡ shock ${m.shock.pct > 0 ? '+' : ''}${m.shock.pct}%</span>` : ''}${S.autoPrices && S.autoPrices.enabled && !S.autoPrices.offline ? ' • <span class="green">🌍 auto</span>' : ''}</div>
         </div>
@@ -502,7 +503,7 @@ function drawMainChart() {
   const w = canvas.width, h = canvas.height;
   ctx.clearRect(0, 0, w, h);
   if (!m || !m.candles || m.candles.length < 2) {
-    ctx.fillStyle = '#8aa596';
+    ctx.fillStyle = cssVar('--muted');
     ctx.font = '28px sans-serif';
     ctx.fillText('Loading chart…', w / 2 - 70, h / 2);
     return;
@@ -514,8 +515,8 @@ function drawMainChart() {
   const y = (p) => h - 24 - ((p - lo) / range) * (h - pad - 24);
   const cw = w / cs.length;
 
-  ctx.strokeStyle = '#24332b';
-  ctx.fillStyle = '#8aa596';
+  ctx.strokeStyle = cssVar('--line');
+  ctx.fillStyle = cssVar('--muted');
   ctx.font = '20px monospace';
   for (let i = 0; i <= 4; i++) {
     const p = lo + (range * i) / 4;
@@ -743,6 +744,15 @@ function viewEarn(el, isUpdate) {
       };
     });
   }).catch(() => {});
+}
+
+const CROP_ICONS = { MAIZE: 'corn', BEANS: 'beans', COFFEE: 'coffee', RICE: 'rice', SOYBEANS: 'soy' };
+function cropIcon(base) {
+  const id = CROP_ICONS[base];
+  return id ? `<span class="mic mic-${id}"><svg aria-hidden="true"><use href="#i-${id}"/></svg></span>` : '';
+}
+function cssVar(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#24332b';
 }
 
 /* ================= WALLET ================= */
