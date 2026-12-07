@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1210" />
+  <title>AGROTRADE — Trade Agricultural Prices</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Login screen -->
+    <section id="auth-screen" class="screen">
+      <div class="auth-card">
+        <div class="logo">🌾 AGROTRADE</div>
+        <p class="tagline">Trade maize, beans, coffee, rice &amp; soybean prices. Cash-settled in UGX. No delivery, pure price.</p>
+        <div class="field"><label>Username</label><input id="auth-username" autocomplete="username" placeholder="e.g. joseph" /></div>
+        <div class="field"><label>PIN (4-6 digits)</label><input id="auth-pin" type="password" inputmode="numeric" maxlength="6" placeholder="••••" /></div>
+        <div id="auth-error" class="error"></div>
+        <button id="btn-login" class="btn primary">Log in</button>
+        <button id="btn-register" class="btn ghost">Create account</button>
+        <p class="hint">Demo admin: <code>admin</code> / <code>admin1234</code></p>
+      </div>
+    </section>
+
+    <!-- Main app -->
+    <section id="main-screen" class="screen hidden">
+      <header class="topbar">
+        <div class="logo small">🌾 AGROTRADE</div>
+        <div class="topbar-right">
+          <div class="balance-box">
+            <span class="balance-label">Balance</span>
+            <span id="balance" class="balance">0</span><span class="cur">UGX</span>
+          </div>
+          <button id="btn-logout" class="icon-btn" title="Log out">⏻</button>
+        </div>
+      </header>
+      <div id="paused-banner" class="paused-banner hidden">⏸ Market paused by admin</div>
+      <main id="view"></main>
+      <nav class="bottom-nav">
+        <button data-tab="markets" class="nav-btn active">📈 Markets</button>
+        <button data-tab="trade" class="nav-btn">⚡ Trade</button>
+        <button data-tab="swap" class="nav-btn">🔁 Swap</button>
+        <button data-tab="earn" class="nav-btn">💰 Earn</button>
+        <button data-tab="wallet" class="nav-btn">👛 Wallet</button>
+        <button data-tab="admin" class="nav-btn admin-only hidden">🛡 Watchtower</button>
+      </nav>
+    </section>
+
+    <div id="toast" class="toast hidden"></div>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

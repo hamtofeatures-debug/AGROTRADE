@@ -1,0 +1,143 @@
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { Engine } = require('./engine');
+const { Api } = require('./api');
+
+const PORT = Number(process.env.PORT) || 3000;
+const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+const engine = new Engine();
+engine.start();
+
+const api = new Api(engine);
+
+function send(res, status, json) {
+  const data = JSON.stringify(json);
+  res.writeHead(status, {
+    'Content-Type': 'application/json',
+    'Content-Length': Buffer.byteLength(data),
+    'Cache-Control': 'no-store',
+  });
+  res.end(data);
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > 256 * 1024) {
+        reject(new Error('Body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      if (!chunks.length) return resolve({});
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch (_) {
+        resolve({});
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function serveStatic(req, res, pathname) {
+  let file = pathname === '/' ? '/index.html' : pathname;
+  const full = path.normalize(path.join(PUBLIC_DIR, file));
+  if (!full.startsWith(PUBLIC_DIR)) {
+    res.writeHead(403);
+    return res.end('Forbidden');
+  }
+  fs.readFile(full, (err, data) => {
+    if (err) {
+      // SPA fallback for unknown non-API paths
+      fs.readFile(path.join(PUBLIC_DIR, 'index.html'), (err2, index) => {
+        if (err2) {
+          res.writeHead(404);
+          return res.end('Not found');
+        }
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(index);
+      });
+      return;
+    }
+    const ext = path.extname(full).toLowerCase();
+    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+    res.end(data);
+  });
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://localhost:${PORT}`);
+  req.url = url;
+
+  if (url.pathname.startsWith('/api/')) {
+    let body = {};
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+      try {
+        body = await readBody(req);
+      } catch (e) {
+        return send(res, 413, { error: e.message });
+      }
+    }
+    const result = await api.handle(req, res, body);
+    if (result === null) return send(res, 404, { error: 'Not found' });
+    return send(res, result.status, result.json);
+  }
+
+  serveStatic(req, res, url.pathname);
+});
+
+server.listen(PORT, () => {
+  console.log(`AGROTRADE running on http://localhost:${PORT}`);
+  console.log('Admin login: admin / admin1234 (change via PIN in production)');
+});
+
+// Seed admin account if missing
+(function seedAdmin() {
+  const crypto = require('crypto');
+  const s = engine.state;
+  if (!Object.values(s.users).some((u) => u.role === 'admin')) {
+    const id = `usr_${crypto.randomBytes(8).toString('hex')}`;
+    s.users[id] = {
+      id,
+      username: 'admin',
+      pinHash: crypto.scryptSync('admin1234', 'agrotrade:admin', 16).toString('hex'),
+      role: 'admin',
+      balance: 0,
+      positions: [],
+      pendingOrders: [],
+      liquidity: {},
+      txs: [],
+      createdAt: Date.now(),
+    };
+    engine.save();
+    console.log('Seeded admin account: admin / admin1234');
+  }
+})();
+
+function shutdown() {
+  engine.stop();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 1500);
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

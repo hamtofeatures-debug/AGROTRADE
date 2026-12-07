@@ -1,0 +1,734 @@
+'use strict';
+
+const crypto = require('crypto');
+
+const STATE_PATH = process.env.AGROTRADE_STATE || require('path').join(__dirname, '..', 'data', 'state.json');
+const TICK_MS = 1000;      // slow loop: theta decay, orders, alerts, candles
+const BOT_MS = 10;         // bot high-frequency loop: 10ms market scan
+const CANDLE_MS = 60_000;
+const MAX_CANDLES = 240;
+const MAX_TICKS_KEPT = 120;
+
+// ---------------------------------------------------------------------------
+// HARDCODED SEEDS — no config files, everything lives in code.
+// ---------------------------------------------------------------------------
+
+const HOUSE_CAPITAL_UGX = 1_000_000_000; // the house opens with 1 billion UGX
+const TRADING_FEE_BPS = 10;              // treasury fee on notional
+const LP_FEE_BPS = 30;                   // LP pool fee on notional
+const LP_SEED_UGX = 25_000_000;          // every pool is seeded with 25M UGX in code
+
+const COMMODITIES = {
+  MAIZE:    { name: 'Maize',    refUgx: 1200 },
+  BEANS:    { name: 'Beans',    refUgx: 5000 },
+  COFFEE:   { name: 'Coffee',   refUgx: 12000 },
+  RICE:     { name: 'Rice',     refUgx: 5500 },
+  SOYBEANS: { name: 'Soybeans', refUgx: 4200 },
+};
+
+// Per-market hardcoded strategy parameters:
+//   thetaSeedUgx — hardcoded fair value (UGX per base unit) the market is steered toward
+//   depthUgx     — order flow needed to move theta by ~1 e-fold fraction
+//   spreadBps    — base house spread
+//   impactK      — price impact per unit of depth consumed by a single trade
+//   skewK        — how hard the house skews price to work off its inventory
+//   invLimitUgx  — house inventory (UGX) at which skew saturates
+const MARKET_SEEDS = [
+  { id: 'MAIZE-BEANS',   base: 'MAIZE',    quote: 'BEANS',    thetaSeedUgx: 1200,  depthUgx: 20_000_000, spreadBps: 40, impactK: 0.15, skewK: 0.35, invLimitUgx: 50_000_000 },
+  { id: 'COFFEE-RICE',   base: 'COFFEE',   quote: 'RICE',     thetaSeedUgx: 12000, depthUgx: 15_000_000, spreadBps: 60, impactK: 0.20, skewK: 0.40, invLimitUgx: 40_000_000 },
+  { id: 'SOYBEANS-RICE', base: 'SOYBEANS', quote: 'RICE',     thetaSeedUgx: 4200,  depthUgx: 15_000_000, spreadBps: 50, impactK: 0.18, skewK: 0.40, invLimitUgx: 40_000_000 },
+];
+
+const THETA_MIN_FACTOR = 0.5;  // theta can fall to half the seed
+const THETA_MAX_FACTOR = 2.0;  // ...or rise to double
+const THETA_FLOW_K = 0.0005;   // demand/supply rule: theta = seed * exp(K * netDemand/depth)
+const NET_DEMAND_DECAY = 0.995; // per slow tick; old flow fades
+
+const VAULTS = [
+  { id: 'harvest-protection', name: 'Harvest Protection', desc: 'Hedges your harvest value against price drops until sell date.', status: 'in-development', apyHint: 8 },
+  { id: 'range-income',       name: 'Range Income',       desc: 'Earns when prices stay inside a chosen band. Best in quiet markets.', status: 'in-development', apyHint: 12 },
+  { id: 'breakout',           name: 'Breakout',           desc: 'Positions for big moves when a market escapes its recent range.', status: 'in-development', apyHint: 15 },
+];
+
+function newId(prefix) {
+  return `${prefix}_${crypto.randomBytes(8).toString('hex')}`;
+}
+
+function now() {
+  return Date.now();
+}
+
+function round(x, dp = 2) {
+  const f = Math.pow(10, dp);
+  return Math.round(x * f) / f;
+}
+
+function clamp(x, lo, hi) {
+  return Math.min(hi, Math.max(lo, x));
+}
+
+function freshState() {
+  const commodities = {};
+  for (const [sym, cfg] of Object.entries(COMMODITIES)) {
+    commodities[sym] = { symbol: sym, name: cfg.name, ugx: cfg.refUgx, refUgx: cfg.refUgx };
+  }
+
+  const markets = {};
+  for (const s of MARKET_SEEDS) {
+    markets[s.id] = {
+      id: s.id,
+      base: s.base,
+      quote: s.quote,
+      thetaSeedUgx: s.thetaSeedUgx,
+      thetaUgx: s.thetaSeedUgx,
+      depthUgx: s.depthUgx,
+      spreadBps: s.spreadBps,
+      impactK: s.impactK,
+      skewK: s.skewK,
+      invLimitUgx: s.invLimitUgx,
+      netDemandUgx: 0,
+      houseInvBase: 0,
+      houseCashUgx: HOUSE_CAPITAL_UGX / MARKET_SEEDS.length,
+      initialHouseEquityUgx: HOUSE_CAPITAL_UGX / MARKET_SEEDS.length,
+      effectiveSpreadBps: s.spreadBps,
+      lp: { totalUgx: LP_SEED_UGX, accruedUgx: 0, shares: { house_seed: LP_SEED_UGX } },
+      candles: [],
+      tickHistory: [],
+      lastUgxPrice: s.thetaSeedUgx,
+      dayOpenUgx: s.thetaSeedUgx,
+      dayOpenAt: now(),
+      volumeUgx24h: 0,
+    };
+  }
+
+  return {
+    createdAt: now(),
+    paused: false,
+    treasury: { balanceUgx: 50_000_000, paidOutUgx: 0, feesUgx: 0 },
+    bots: { enabled: true, capitalUgx: HOUSE_CAPITAL_UGX, inventoryBase: {}, pnlUgx: 0, loopMs: BOT_MS },
+    commodities,
+    markets,
+    users: {},
+    tokens: {},
+    deposits: [],
+    withdrawals: [],
+    alerts: [],
+    vaults: VAULTS.map((v) => ({
+      id: v.id, name: v.name, desc: v.desc, status: v.status, apyHint: v.apyHint,
+      tvlUgx: 0, yieldPaidUgx: 0, members: {},
+    })),
+    txSeq: 1,
+  };
+}
+
+class Engine {
+  constructor() {
+    this.state = freshState();
+    this.saveTimer = null;
+  }
+
+  load() {
+    const fs = require('fs');
+    try {
+      if (fs.existsSync(STATE_PATH)) {
+        const raw = JSON.parse(fs.readFileSync(STATE_PATH, 'utf8'));
+        if (raw && raw.commodities && raw.markets) {
+          // Hardcoded seeds always win: reset market microstructure to code values.
+          for (const s of MARKET_SEEDS) {
+            if (!raw.markets[s.id]) continue;
+            const m = raw.markets[s.id];
+            m.thetaSeedUgx = s.thetaSeedUgx;
+            m.depthUgx = s.depthUgx;
+            m.spreadBps = s.spreadBps;
+            m.impactK = s.impactK;
+            m.skewK = s.skewK;
+            m.invLimitUgx = s.invLimitUgx;
+            m.houseCashUgx = m.houseCashUgx ?? HOUSE_CAPITAL_UGX / MARKET_SEEDS.length;
+            m.initialHouseEquityUgx = m.initialHouseEquityUgx ?? HOUSE_CAPITAL_UGX / MARKET_SEEDS.length;
+            m.houseInvBase = m.houseInvBase ?? 0;
+            m.netDemandUgx = m.netDemandUgx ?? 0;
+            m.effectiveSpreadBps = m.effectiveSpreadBps ?? s.spreadBps;
+            m.lp = m.lp || { totalUgx: LP_SEED_UGX, accruedUgx: 0, shares: { house_seed: LP_SEED_UGX } };
+          }
+          this.state = raw;
+          for (const v of this.state.vaults) v.members = v.members || {};
+          if (!this.state.bots.inventoryBase) this.state.bots.inventoryBase = {};
+        }
+      }
+    } catch (e) {
+      console.error('[engine] failed to load state, starting fresh:', e.message);
+      this.state = freshState();
+    }
+  }
+
+  save() {
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      const fs = require('fs');
+      try {
+        fs.mkdirSync(require('path').dirname(STATE_PATH), { recursive: true });
+        const tmp = `${STATE_PATH}.tmp`;
+        fs.writeFileSync(tmp, JSON.stringify(this.state));
+        fs.renameSync(tmp, STATE_PATH);
+      } catch (e) {
+        console.error('[engine] save failed:', e.message);
+      }
+    }, SAVE_DEBOUNCE_MS());
+  }
+
+  start() {
+    this.load();
+    this.timer = setInterval(() => this.tick(), TICK_MS);
+    this.botTimer = setInterval(() => this.botLoop(), BOT_MS); // 10ms bot reaction loop
+  }
+
+  stop() {
+    clearInterval(this.timer);
+    clearInterval(this.botTimer);
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+      const fs = require('fs');
+      try { fs.writeFileSync(STATE_PATH, JSON.stringify(this.state)); } catch (_) { /* best effort */ }
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // PRICE DETERMINATION — pure demand & supply against the house.
+  //
+  // 1. Every buy adds positive demand, every sell adds negative demand (netDemandUgx).
+  // 2. theta (the equilibrium the market seeks) = thetaSeed * exp(K * netDemand/depth), clamped.
+  // 3. The displayed mid price converges to theta; the house skews it with its inventory
+  //    so its quotes attract the flow that unwinds the house's position.
+  // 4. Every trade is filled against the house at ask (user buy) or bid (user sell),
+  //    with spread + size impact baked into the fill price.
+  // --------------------------------------------------------------------------
+
+  invRatio(m) {
+    return (m.houseInvBase * m.thetaUgx) / m.invLimitUgx;
+  }
+
+  midUgx(m) {
+    // House skew: long house inventory -> shade price down to attract buyers, and vice versa.
+    return m.thetaUgx * Math.exp(-m.skewK * clamp(this.invRatio(m), -2, 2));
+  }
+
+  quoteUgx(m, side, notionalUgx) {
+    const mid = this.midUgx(m);
+    const spread = (m.effectiveSpreadBps || m.spreadBps) / 10_000;
+    const impact = m.impactK * clamp(notionalUgx / m.depthUgx, 0, 1);
+    if (side === 'long') return mid * (1 + spread / 2 + impact);  // user buys at ask
+    return mid * (1 - spread / 2 - impact);                       // user sells at bid
+  }
+
+  // Called synchronously after EVERY fill — the bots react in microseconds of wall time.
+  // Also called every 10ms by the fast loop: they detect market changes and re-quote faster
+  // than any human can blink (1 billion+ operations/sec class hardware assumed).
+  botsReact(m) {
+    if (!this.state.bots.enabled) return;
+    // Widen the spread when the house is loaded up — classic dealer risk management.
+    const stress = clamp(Math.abs(this.invRatio(m)), 0, 2);
+    m.effectiveSpreadBps = round(m.spreadBps * (1 + 1.5 * stress), 2);
+    // House inventory is mirrored into bots state for the Watchtower.
+    this.state.bots.inventoryBase[m.base] = round(m.houseInvBase, 4);
+  }
+
+  botLoop() {
+    if (this.state.paused) return;
+    for (const m of Object.values(this.state.markets)) {
+      this.botsReact(m);
+    }
+    this.markHouse();
+  }
+
+  houseEquityUgx() {
+    let equity = 0;
+    for (const m of Object.values(this.state.markets)) {
+      equity += m.houseCashUgx + m.houseInvBase * this.midUgx(m);
+    }
+    return equity;
+  }
+
+  houseInitialEquityUgx() {
+    return Object.values(this.state.markets).reduce((a, m) => a + (m.initialHouseEquityUgx || 0), 0);
+  }
+
+  markHouse() {
+    const s = this.state;
+    const eq = this.houseEquityUgx();
+    s.bots.capitalUgx = round(eq, 2);
+    s.bots.pnlUgx = round(eq - (this.houseInitialEquityUgx() || HOUSE_CAPITAL_UGX), 2);
+  }
+
+  // --------------------------------------------------------------------------
+  // TRADING — every trade is against the house.
+  // --------------------------------------------------------------------------
+
+  executeMarketOrder(user, marketId, side, notionalUgx, leverage, opts = {}) {
+    const s = this.state;
+    const m = s.markets[marketId];
+    if (!m) return { error: 'Unknown market' };
+    if (s.paused && !opts.bot) return { error: 'Market is paused' };
+
+    const notional = Math.max(1000, Number(notionalUgx) || 0);
+    const lev = Math.min(5, Math.max(1, Number(leverage) || 1));
+    const margin = round(notional / lev, 2);
+
+    if (!opts.bot && user.balance < margin) return { error: 'Insufficient balance' };
+
+    const price = this.quoteUgx(m, side, notional);
+    const qty = notional / price;
+
+    // House takes the opposite side.
+    if (side === 'long') {
+      m.houseInvBase = round(m.houseInvBase - qty, 6);
+      m.houseCashUgx = round(m.houseCashUgx + qty * price, 2);
+      m.netDemandUgx = round(m.netDemandUgx + notional, 2);
+    } else {
+      m.houseInvBase = round(m.houseInvBase + qty, 6);
+      m.houseCashUgx = round(m.houseCashUgx - qty * price, 2);
+      m.netDemandUgx = round(m.netDemandUgx - notional, 2);
+    }
+
+    // Demand & supply rule: flow immediately re-derives theta.
+    this.updateTheta(m);
+
+    // Fees: treasury + LP pool, both hardcoded bps of notional.
+    const treasuryFee = round(notional * TRADING_FEE_BPS / 10_000, 2);
+    const lpFee = round(notional * LP_FEE_BPS / 10_000, 2);
+    m.lp.accruedUgx = round(m.lp.accruedUgx + lpFee, 2);
+    s.treasury.feesUgx = round(s.treasury.feesUgx + treasuryFee, 2);
+    m.volumeUgx24h = round(m.volumeUgx24h + notional, 2);
+
+    // Instant bot reaction (sub-millisecond re-quote).
+    this.botsReact(m);
+
+    if (!opts.bot) {
+      user.balance = round(user.balance - margin - treasuryFee - lpFee, 2);
+      const pos = {
+        id: newId('pos'),
+        userId: user.id,
+        pair: m.id,
+        tag: opts.tag || 'trade',
+        side,
+        qtyBase: round(qty, 6),
+        entryUgx: round(price, 4),
+        margin,
+        leverage: lev,
+        openedAt: now(),
+        stopLoss: opts.stopLoss || null,
+        takeProfit: opts.takeProfit || null,
+      };
+      user.positions.push(pos);
+      this.logTx(user, 'trade_open', -(treasuryFee + lpFee), `${side.toUpperCase()} ${qty.toFixed(2)} ${m.base} @ ${price.toFixed(2)} UGX vs house (fee ${fmtFee(treasuryFee + lpFee)} UGX)`);
+      this.save();
+      return { ok: true, position: pos };
+    }
+
+    return { ok: true, execPrice: round(price, 4) };
+  }
+
+  updateTheta(m) {
+    // Demand & supply rule: cumulative net order flow re-derives the equilibrium theta.
+    const f = clamp(THETA_FLOW_K * (m.netDemandUgx / m.depthUgx), Math.log(THETA_MIN_FACTOR), Math.log(THETA_MAX_FACTOR));
+    m.thetaUgx = round(m.thetaSeedUgx * Math.exp(f), 4);
+  }
+
+  positionPnlUgx(m, pos) {
+    const price = this.midUgx(m);
+    const pnl = pos.side === 'long'
+      ? pos.qtyBase * (price - pos.entryUgx)
+      : pos.qtyBase * (pos.entryUgx - price);
+    return { price, pnl };
+  }
+
+  closePosition(user, positionId, opts = {}) {
+    const s = this.state;
+    const idx = user.positions.findIndex((p) => p.id === positionId);
+    if (idx === -1) return { error: 'Position not found' };
+    const pos = user.positions[idx];
+    const m = s.markets[pos.pair];
+    if (s.paused && !opts.bot) return { error: 'Market is paused' };
+
+    const exitSide = pos.side === 'long' ? 'short' : 'long'; // unwinding trades against the house
+    const notional = pos.qtyBase * this.midUgx(m);
+    const exitPrice = this.quoteUgx(m, exitSide, notional);
+    const pnl = pos.side === 'long'
+      ? pos.qtyBase * (exitPrice - pos.entryUgx)
+      : pos.qtyBase * (pos.entryUgx - exitPrice);
+
+    // House takes the unwinding side.
+    if (exitSide === 'long') {
+      m.houseInvBase = round(m.houseInvBase - pos.qtyBase, 6);
+      m.houseCashUgx = round(m.houseCashUgx + pos.qtyBase * exitPrice, 2);
+      m.netDemandUgx = round(m.netDemandUgx + notional, 2);
+    } else {
+      m.houseInvBase = round(m.houseInvBase + pos.qtyBase, 6);
+      m.houseCashUgx = round(m.houseCashUgx - pos.qtyBase * exitPrice, 2);
+      m.netDemandUgx = round(m.netDemandUgx - notional, 2);
+    }
+    this.updateTheta(m);
+    this.botsReact(m);
+
+    const treasuryFee = round(notional * TRADING_FEE_BPS / 10_000, 2);
+    const lpFee = round(notional * LP_FEE_BPS / 10_000, 2);
+    m.lp.accruedUgx = round(m.lp.accruedUgx + lpFee, 2);
+    s.treasury.feesUgx = round(s.treasury.feesUgx + treasuryFee, 2);
+    m.volumeUgx24h = round(m.volumeUgx24h + notional, 2);
+
+    const equity = round(pos.margin + pnl - treasuryFee - lpFee, 2);
+    user.positions.splice(idx, 1);
+    user.balance = round(user.balance + pos.margin + equity, 2);
+    this.logTx(user, 'trade_close', equity, `Closed ${pos.side.toUpperCase()} ${pos.pair} PnL ${pnl >= 0 ? '+' : ''}${pnl.toFixed(0)} UGX`);
+
+    user.pendingOrders = user.pendingOrders || [];
+    user.pendingOrders = user.pendingOrders.filter((o) => o.positionId !== pos.id);
+    this.save();
+    return { ok: true, pnl: round(pnl, 2), equity };
+  }
+
+  placePendingOrder(user, { pair, side, type, triggerPrice, notionalUgx, leverage }) {
+    const s = this.state;
+    const m = s.markets[pair];
+    if (!m) return { error: 'Unknown market' };
+    if (type !== 'limit') return { error: 'Unsupported order type (use limit; attach SL/TP on positions)' };
+    const margin = round((Number(notionalUgx) || 0) / Math.max(1, Number(leverage) || 1), 2);
+    if (margin < 1000) return { error: 'Minimum order value is 1,000 UGX' };
+    if (user.balance < margin) return { error: 'Insufficient balance for margin' };
+    if (!triggerPrice || Number(triggerPrice) <= 0) return { error: 'Invalid trigger price' };
+
+    user.pendingOrders = user.pendingOrders || [];
+    const order = {
+      id: newId('ord'),
+      userId: user.id,
+      pair,
+      side: side === 'short' ? 'short' : 'long',
+      type,
+      triggerPriceUgx: Number(triggerPrice),
+      notionalUgx: round(Number(notionalUgx) || 0, 2),
+      leverage: Math.min(5, Math.max(1, Number(leverage) || 1)),
+      createdAt: now(),
+    };
+    user.pendingOrders.push(order);
+    this.save();
+    return { ok: true, order };
+  }
+
+  setProtectiveOrder(user, positionId, kind, price) {
+    const pos = user.positions.find((p) => p.id === positionId);
+    if (!pos) return { error: 'Position not found' };
+    if (kind === 'stopLoss') pos.stopLoss = price ? Number(price) : null;
+    if (kind === 'takeProfit') pos.takeProfit = price ? Number(price) : null;
+    this.save();
+    return { ok: true, position: pos };
+  }
+
+  // --------------------------------------------------------------------------
+  // SWAPS / POOLS / VAULTS / MONEY FLOW
+  // --------------------------------------------------------------------------
+
+  simpleSwap(user, pairId, direction, amountUgx) {
+    const s = this.state;
+    const m = s.markets[pairId];
+    if (!m) return { error: 'Unknown market' };
+    if (s.paused) return { error: 'Market is paused' };
+    const amount = Number(amountUgx) || 0;
+    if (amount < 1000) return { error: 'Minimum swap is 1,000 UGX' };
+
+    if (direction === 'ugx-to-commodity') {
+      if (user.balance < amount) return { error: 'Insufficient balance' };
+      const r = this.executeMarketOrder(user, pairId, 'long', amount, 1, { tag: 'swap' });
+      return r;
+    }
+
+    if (direction === 'commodity-to-ugx') {
+      const held = user.positions.filter((p) => p.tag === 'swap' && p.pair === pairId);
+      if (!held.length) return { error: 'No commodity balance to swap back' };
+      held.sort((a, b) => a.openedAt - b.openedAt);
+      let totalPnl = 0;
+      for (const pos of held) {
+        const r = this.closePosition(user, pos.id);
+        if (r.error) return r;
+        totalPnl += r.pnl;
+      }
+      return { ok: true, pnl: round(totalPnl, 2) };
+    }
+
+    return { error: 'Invalid direction' };
+  }
+
+  addLiquidity(user, pairId, amountUgx) {
+    const s = this.state;
+    const m = s.markets[pairId];
+    if (!m) return { error: 'Unknown market' };
+    const amount = round(Number(amountUgx) || 0, 2);
+    if (amount < 5000) return { error: 'Minimum liquidity is 5,000 UGX' };
+    if (user.balance < amount) return { error: 'Insufficient balance' };
+    user.balance = round(user.balance - amount, 2);
+    m.lp.totalUgx = round(m.lp.totalUgx + amount, 2);
+    m.lp.shares[user.id] = round((m.lp.shares[user.id] || 0) + amount, 2);
+    this.logTx(user, 'lp_add', -amount, `Added liquidity to ${pairId}`);
+    this.save();
+    return { ok: true };
+  }
+
+  removeLiquidity(user, pairId, sharePct) {
+    const s = this.state;
+    const m = s.markets[pairId];
+    if (!m) return { error: 'Unknown market' };
+    const held = m.lp.shares[user.id] || 0;
+    if (held <= 0) return { error: 'No liquidity in this pool' };
+    const pct = Math.min(1, Math.max(0.01, Number(sharePct) || 1));
+    const principal = round(held * pct, 2);
+    const feeShare = m.lp.totalUgx > 0 ? round(m.lp.accruedUgx * (principal / m.lp.totalUgx), 2) : 0;
+    m.lp.totalUgx = round(m.lp.totalUgx - principal, 2);
+    m.lp.accruedUgx = round(m.lp.accruedUgx - feeShare, 2);
+    m.lp.shares[user.id] = round(held - principal, 2);
+    const payout = round(principal + feeShare, 2);
+    user.balance = round(user.balance + payout, 2);
+    this.logTx(user, 'lp_remove', payout, `Removed liquidity from ${pairId} (fees earned ${feeShare.toFixed(0)} UGX)`);
+    this.save();
+    return { ok: true, payout };
+  }
+
+  joinVault(user, vaultId, amountUgx) {
+    const s = this.state;
+    const v = s.vaults.find((x) => x.id === vaultId);
+    if (!v) return { error: 'Vault not found' };
+    const amount = round(Number(amountUgx) || 0, 2);
+    if (amount < 10_000) return { error: 'Minimum join is 10,000 UGX' };
+    if (user.balance < amount) return { error: 'Insufficient balance' };
+    user.balance = round(user.balance - amount, 2);
+    v.tvlUgx = round(v.tvlUgx + amount, 2);
+    v.members[user.id] = round((v.members[user.id] || 0) + amount, 2);
+    this.logTx(user, 'vault_join', -amount, `Joined ${v.name} vault`);
+    this.save();
+    return { ok: true };
+  }
+
+  leaveVault(user, vaultId) {
+    const s = this.state;
+    const v = s.vaults.find((x) => x.id === vaultId);
+    if (!v) return { error: 'Vault not found' };
+    const held = v.members[user.id] || 0;
+    if (held <= 0) return { error: 'Not a member of this vault' };
+    delete v.members[user.id];
+    v.tvlUgx = round(v.tvlUgx - held, 2);
+    user.balance = round(user.balance + held, 2);
+    this.logTx(user, 'vault_leave', held, `Left ${v.name} vault`);
+    this.save();
+    return { ok: true };
+  }
+
+  requestDeposit(user, { amountUgx, network, txId }) {
+    const amount = round(Number(amountUgx) || 0, 2);
+    if (amount < 1000) return { error: 'Minimum deposit is 1,000 UGX' };
+    if (!txId || String(txId).trim().length < 4) return { error: 'Enter the mobile money transaction ID' };
+    const d = {
+      id: newId('dep'),
+      userId: user.id,
+      username: user.username,
+      amount,
+      network: network === 'airtel' ? 'airtel' : 'mtn',
+      txId: String(txId).trim(),
+      status: 'pending',
+      createdAt: now(),
+    };
+    this.state.deposits.unshift(d);
+    this.save();
+    return { ok: true, deposit: d };
+  }
+
+  requestWithdrawal(user, { amountUgx, phone }) {
+    const amount = round(Number(amountUgx) || 0, 2);
+    if (amount < 5000) return { error: 'Minimum withdrawal is 5,000 UGX' };
+    if (user.balance < amount) return { error: 'Insufficient balance' };
+    if (!/^\+?256\d{9}$/.test(String(phone || '').replace(/\s/g, ''))) return { error: 'Enter a valid Ugandan number, e.g. 25677xxxxxxx' };
+    user.balance = round(user.balance - amount, 2);
+    const w = {
+      id: newId('wd'),
+      userId: user.id,
+      username: user.username,
+      amount,
+      phone: String(phone).replace(/\s/g, ''),
+      status: 'pending',
+      createdAt: now(),
+    };
+    this.state.withdrawals.unshift(w);
+    this.logTx(user, 'withdraw_pending', -amount, `Withdrawal request to ${w.phone}`);
+    this.save();
+    return { ok: true, withdrawal: w };
+  }
+
+  createAlert(user, { pair, direction, priceUgx }) {
+    const m = this.state.markets[pair];
+    if (!m) return { error: 'Unknown market' };
+    const price = Number(priceUgx);
+    if (!price || price <= 0) return { error: 'Invalid price' };
+    const a = {
+      id: newId('al'),
+      userId: user.id,
+      username: user.username,
+      pair,
+      direction: direction === 'below' ? 'below' : 'above',
+      priceUgx: price,
+      status: 'active',
+      createdAt: now(),
+    };
+    this.state.alerts.push(a);
+    this.save();
+    return { ok: true, alert: a };
+  }
+
+  logTx(user, type, amountUgx, note) {
+    user.txs = user.txs || [];
+    user.txs.unshift({ seq: this.state.txSeq++, type, amount: round(amountUgx, 2), note, t: now() });
+    if (user.txs.length > 200) user.txs.length = 200;
+  }
+
+  // --------------------------------------------------------------------------
+  // LOOPS
+  // --------------------------------------------------------------------------
+
+  tick() {
+    const s = this.state;
+    const t = now();
+
+    for (const m of Object.values(s.markets)) {
+      m.netDemandUgx = round(m.netDemandUgx * NET_DEMAND_DECAY, 2); // old flow fades
+      this.updateTheta(m);
+      this.botsReact(m);
+      const p = round(this.midUgx(m), 2);
+      m.lastUgxPrice = p;
+      m.tickHistory.push({ t, p });
+      if (m.tickHistory.length > MAX_TICKS_KEPT) m.tickHistory.shift();
+
+      m.candles = m.candles || [];
+      const bucket = Math.floor(t / CANDLE_MS) * CANDLE_MS;
+      let c = m.candles[m.candles.length - 1];
+      if (!c || c.t !== bucket) {
+        c = { t: bucket, o: p, h: p, l: p, c: p };
+        m.candles.push(c);
+        if (m.candles.length > MAX_CANDLES) m.candles.shift();
+      } else {
+        c.h = Math.max(c.h, p);
+        c.l = Math.min(c.l, p);
+        c.c = p;
+      }
+
+      if (!m.dayOpenAt || t - m.dayOpenAt > 24 * 3600 * 1000) {
+        m.dayOpenAt = t;
+        m.dayOpenUgx = p;
+        m.volumeUgx24h = 0;
+      }
+    }
+
+    this.markHouse();
+    this.processOrders();
+    this.processAlerts();
+    this.accrueVaultYield();
+    this.save();
+  }
+
+  processOrders() {
+    const s = this.state;
+    for (const user of Object.values(s.users)) {
+      user.pendingOrders = user.pendingOrders || [];
+      const remaining = [];
+      for (const o of user.pendingOrders) {
+        const m = s.markets[o.pair];
+        if (!m) continue;
+        const price = this.midUgx(m);
+        const hit = (o.side === 'long' && price <= o.triggerPriceUgx) || (o.side === 'short' && price >= o.triggerPriceUgx);
+        if (hit && !s.paused) {
+          const r = this.executeMarketOrder(user, o.pair, o.side, o.notionalUgx, o.leverage, {});
+          if (r.error) remaining.push(o);
+          else {
+            user.txs.unshift({ seq: s.txSeq++, type: 'order_filled', amount: 0, note: `LIMIT ${o.side} ${o.pair} filled @ ${price.toFixed(2)} UGX`, t: now() });
+          }
+        } else {
+          remaining.push(o);
+        }
+      }
+      user.pendingOrders = remaining;
+    }
+
+    for (const user of Object.values(s.users)) {
+      for (const pos of [...user.positions]) {
+        if (pos.tag === 'swap') continue;
+        const m = s.markets[pos.pair];
+        if (!m) continue;
+        const price = this.midUgx(m);
+        const { pnl } = this.positionPnlUgx(m, pos);
+
+        const hitSL = pos.stopLoss && ((pos.side === 'long' && price <= pos.stopLoss) || (pos.side === 'short' && price >= pos.stopLoss));
+        const hitTP = pos.takeProfit && ((pos.side === 'long' && price >= pos.takeProfit) || (pos.side === 'short' && price <= pos.takeProfit));
+        const liquidated = pos.margin + pnl <= pos.margin * 0.1;
+
+        if (liquidated || hitSL || hitTP) {
+          this.closePosition(user, pos.id, { bot: false });
+          const why = liquidated ? 'Liquidated' : hitSL ? 'Stop-loss hit' : 'Take-profit hit';
+          user.txs.unshift({ seq: s.txSeq++, type: 'auto_close', amount: 0, note: `${why}: ${pos.side} ${pos.pair}`, t: now() });
+        }
+      }
+    }
+  }
+
+  processAlerts() {
+    const s = this.state;
+    for (const a of s.alerts) {
+      if (a.status !== 'active') continue;
+      const m = s.markets[a.pair];
+      if (!m) continue;
+      const p = this.midUgx(m);
+      const hit = (a.direction === 'above' && p >= a.priceUgx) || (a.direction === 'below' && p <= a.priceUgx);
+      if (hit) {
+        a.status = 'triggered';
+        a.triggeredAt = now();
+        a.triggeredPriceUgx = round(p, 2);
+      }
+    }
+  }
+
+  accrueVaultYield() {
+    const s = this.state;
+    for (const v of s.vaults) {
+      if (v.tvlUgx <= 0) continue;
+      const tickYield = v.tvlUgx * (v.apyHint / 100) / (365 * 24 * 3600);
+      v.yieldPaidUgx = round(v.yieldPaidUgx + tickYield, 2);
+      for (const [uid, amt] of Object.entries(v.members)) {
+        if (amt <= 0) continue;
+        const share = tickYield * (amt / v.tvlUgx);
+        v.members[uid] = round(amt + share, 2);
+        const u = s.users[uid];
+        if (u) u.vaultYieldAccrued = round((u.vaultYieldAccrued || 0) + share, 2);
+      }
+    }
+  }
+}
+
+function SAVE_DEBOUNCE_MS() {
+  return 1500;
+}
+
+function fmtFee(x) {
+  return Number(x).toLocaleString('en-UG', { maximumFractionDigits: 0 });
+}
+
+module.exports = {
+  Engine,
+  COMMODITIES,
+  MARKET_SEEDS,
+  VAULTS,
+  TRADING_FEE_BPS,
+  LP_FEE_BPS,
+  LP_SEED_UGX,
+  HOUSE_CAPITAL_UGX,
+  BOT_MS,
+  newId,
+  round,
+  now,
+  STATE_PATH,
+  TICK_MS,
+};
