@@ -251,6 +251,37 @@ function enterApp() {
   refreshMe();
   refreshMarkets();
   setTab('markets');
+  showWelcome();
+}
+
+let WELCOME_N = 0;
+function showWelcome() {
+  const box = $('#welcome');
+  if (!box) return;
+  WELCOME_N = 0;
+  renderWelcomeSlide();
+  box.classList.remove('hidden');
+}
+
+function renderWelcomeSlide() {
+  const track = $('#w-track'), dots = $('#w-dots'), next = $('#w-next');
+  const total = track.children.length;
+  track.style.transform = `translateX(-${WELCOME_N * 100}%)`;
+  dots.innerHTML = Array.from({ length: total }, (_, i) => `<span class="${i === WELCOME_N ? 'on' : ''}"></span>`).join('');
+  next.textContent = WELCOME_N === total - 1 ? 'I understand — start trading' : 'Next';
+  [...track.children].forEach((s, i) => {
+    if (i === WELCOME_N) {
+      [...s.children].forEach((el) => {
+        el.style.animation = 'none';
+        void el.offsetWidth;
+        el.style.animation = '';
+      });
+    }
+  });
+}
+
+function closeWelcome() {
+  $('#welcome').classList.add('hidden');
 }
 
 function setTab(tab) {
@@ -271,10 +302,13 @@ function renderTab(tab, isUpdate = false) {
 
 function viewMarkets(el, isUpdate) {
   if (!isUpdate || !el.dataset.tabMatch) {
+    const refCard = S.user?.role === 'admin'
+      ? '<div class="card"><h3>Commodity reference prices</h3><div id="commodity-list" class="muted"></div></div>'
+      : '';
     el.innerHTML = `
       <div class="card risk-note">⚠️ <b>Risk warning:</b> trading commodity prices is high-risk. You can lose some or <b>all</b> of your funds. Read the <a href="#" data-doc="GUIDE.md" class="link">📖 how-to-trade guide</a> and <a href="#" data-doc="TERMS.md" class="link">📜 Terms &amp; Conditions</a>.</div>
       <div class="card" id="markets-card"><h3>Markets</h3><div id="market-list"></div></div>
-      <div class="card"><h3>Commodity reference prices</h3><div id="commodity-list" class="muted"></div></div>
+      ${refCard}
       <div class="card"><h3>🏆 Leaderboard — top traders</h3><div id="leader-list" class="muted"></div></div>
       <div class="card"><h3>My price alerts</h3><div id="alerts-list"></div></div>`;
     el.dataset.tabMatch = '1';
@@ -290,7 +324,7 @@ function viewMarkets(el, isUpdate) {
         ${cropIcon(m.base)}
         <div style="flex:1">
           <div class="market-name">${m.base} / ${m.quote}</div>
-          <div class="market-sub">ref ${fmt(m.referenceUgx)} • vol ${fmt(m.volume24h)} UGX/24h • spread ${m.spreadBps} bps${m.shock ? ` • <span class="red">⚡ shock ${m.shock.pct > 0 ? '+' : ''}${m.shock.pct}%</span>` : ''}${S.autoPrices && S.autoPrices.enabled && !S.autoPrices.offline ? ' • <span class="green">🌍 auto</span>' : ''}</div>
+          <div class="market-sub">vol ${fmt(m.volume24h)} UGX/24h • spread ${m.spreadBps} bps${m.shock ? ` • <span class="red">⚡ shock ${m.shock.pct > 0 ? '+' : ''}${m.shock.pct}%</span>` : ''}${S.autoPrices && S.autoPrices.enabled && !S.autoPrices.offline ? ' • <span class="green">🌍 auto</span>' : ''}</div>
         </div>
         <div class="market-price">
           <div class="p">${fmt(m.priceUgx)}</div>
@@ -536,7 +570,7 @@ function updateTradeHeader() {
   chgEl.textContent = `${m.change24h >= 0 ? '▲' : '▼'} ${Math.abs(m.change24h).toFixed(2)}% / 24h`;
   chgEl.className = `chg ${m.change24h >= 0 ? 'up' : 'down'}`;
   const meta = $('#trade-meta');
-  if (meta) meta.textContent = `θ ${fmt(m.thetaUgx)} • ref ${fmt(m.referenceUgx)} (±${m.referenceBandPct}%) • spread ${m.spreadBps} bps • house inv ${fmt(m.houseInventoryUgx)} UGX`;
+  if (meta) meta.innerHTML = `Spread ${m.spreadBps} bps • house inv ${fmt(m.houseInventoryUgx)} UGX`;
   const label = $('#t-amt-label'), hint = $('#t-amt-hint'), amt = $('#t-amount');
   if (label) label.textContent = `Amount (${cur()})`;
   if (hint && amt) hint.textContent = amt.value ? `≈ ${fmt(toUgx(Number(amt.value)))} UGX` : '';
@@ -1451,6 +1485,12 @@ function closeDoc() {
 
 $('#doc-close').onclick = closeDoc;
 $('#doc-overlay').addEventListener('click', (e) => { if (e.target.id === 'doc-overlay') closeDoc(); });
+$('#w-next').onclick = () => {
+  const total = $('#w-track').children.length;
+  if (WELCOME_N < total - 1) { WELCOME_N++; renderWelcomeSlide(); }
+  else closeWelcome();
+};
+$('#w-skip').onclick = closeWelcome;
 document.addEventListener('click', (e) => {
   const a = e.target.closest('[data-doc]');
   if (a) { e.preventDefault(); openDoc(a.dataset.doc); }

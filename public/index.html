@@ -117,6 +117,37 @@
       </nav>
     </section>
 
+    <!-- Animated welcome slides (risk warning first-run walkthrough) -->
+    <div id="welcome" class="welcome hidden">
+      <div class="welcome-box">
+        <button id="w-skip" class="welcome-skip">Skip</button>
+        <div class="welcome-viewport">
+          <div class="welcome-track" id="w-track">
+            <div class="w-slide">
+              <span class="w-icon w-green"><svg aria-hidden="true"><use href="#i-sprout"/></svg></span>
+              <h2>Welcome to AGROTRADE</h2>
+              <p>Trade the <b>prices</b> of maize, beans, coffee, rice and soybeans. Cash-settled in your currency — no delivery, pure price.</p>
+            </div>
+            <div class="w-slide">
+              <span class="w-icon w-blue"><svg aria-hidden="true"><use href="#i-chart"/></svg></span>
+              <h2>Prices move with demand</h2>
+              <p>When more people buy, prices rise; when they sell, prices fall. Market-making bots keep the market liquid, and live world prices anchor the market every few seconds.</p>
+            </div>
+            <div class="w-slide w-risk">
+              <span class="w-icon w-amber"><svg aria-hidden="true"><use href="#i-bolt"/></svg></span>
+              <h2>⚠️ Risk warning</h2>
+              <p><b>Trading is high-risk. You can lose some or ALL of your funds.</b> Start small, learn in the demo account, and never trade money you cannot afford to lose.</p>
+              <p class="w-links"><a href="#" data-doc="GUIDE.md" class="link">📖 How-to-trade guide</a> &nbsp;·&nbsp; <a href="#" data-doc="TERMS.md" class="link">📜 Terms &amp; Conditions</a></p>
+            </div>
+          </div>
+        </div>
+        <div class="welcome-foot">
+          <div class="w-dots" id="w-dots"></div>
+          <button id="w-next" class="btn primary w-next">Next</button>
+        </div>
+      </div>
+    </div>
+
     <div id="toast" class="toast hidden"></div>
 
     <!-- Document overlay (Guide / Terms) -->
