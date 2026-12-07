@@ -32,6 +32,12 @@ const REFERRAL_BONUS_UGX = 2_000;        // credited to referrer and referee (pa
 const VAULT_PERFORMANCE_FEE_PCT = 10;    // treasury takes 10% of vault strategy profits
 const PAPER_START_UGX = 1_000_000;       // practice-mode starting balance
 
+// ---- automated world price feed ----
+const PRICE_POLL_MIN_MS = 2000;          // never poll faster than every 2s
+const PRICE_POLL_DEFAULT_MS = Number(process.env.AGRO_PRICE_POLL_MS) || 2000;
+const PRICE_FEED_OFFLINE = process.env.AGRO_PRICE_OFFLINE === '1';
+const PRICE_BACKOFF_MAX_MS = 5 * 60_000; // on repeated failures, slow down to 5 min
+
 const COMMODITIES = {
   MAIZE:    { name: 'Maize',    refUgx: 1200 },
   BEANS:    { name: 'Beans',    refUgx: 5000 },
@@ -129,6 +135,11 @@ function freshState() {
     alerts: [],
     auditLog: [],
     notifications: [],
+    priceFeed: {
+      enabled: true, pollMs: PRICE_POLL_DEFAULT_MS, offline: PRICE_FEED_OFFLINE,
+      usdUgx: null, world: {}, factors: {}, lastFetchAt: null, lastOkAt: null,
+      lastError: null, consecutiveErrors: 0,
+    },
     vaultAccounts: {},
     vaults: VAULTS.map((v) => ({
       id: v.id, name: v.name, desc: v.desc, status: v.status, strategy: v.strategy, apyHint: v.apyHint,
@@ -175,6 +186,11 @@ class Engine {
           this.state.auditLog = this.state.auditLog || [];
           this.state.notifications = this.state.notifications || [];
           this.state.vaultAccounts = this.state.vaultAccounts || {};
+          this.state.priceFeed = Object.assign({
+            enabled: true, pollMs: PRICE_POLL_DEFAULT_MS, offline: PRICE_FEED_OFFLINE,
+            usdUgx: null, world: {}, factors: {}, lastFetchAt: null, lastOkAt: null,
+            lastError: null, consecutiveErrors: 0,
+          }, this.state.priceFeed || {});
           for (const v of this.state.vaults) {
             v.members = v.members || {};
             if (v.units == null) v.units = Object.values(v.members).reduce((a, b) => a + b, 0);
@@ -235,23 +251,6 @@ class Engine {
   referenceUgx(m) {
     const base = this.state.commodities[m.base];
     return base ? base.refUgx : m.thetaSeedUgx;
-  }
-
-  start() {
-    this.load();
-    this.timer = setInterval(() => this.tick(), TICK_MS);
-    this.botTimer = setInterval(() => this.botLoop(), BOT_MS); // 10ms bot reaction loop
-  }
-
-  stop() {
-    clearInterval(this.timer);
-    clearInterval(this.botTimer);
-    if (this.saveTimer) {
-      clearTimeout(this.saveTimer);
-      this.saveTimer = null;
-      const fs = require('fs');
-      try { fs.writeFileSync(STATE_PATH, JSON.stringify(this.state)); } catch (_) { /* best effort */ }
-    }
   }
 
   // --------------------------------------------------------------------------
@@ -1132,14 +1131,152 @@ class Engine {
     }
   }
 
+  // When a reference moves, scale the market's theta seed by the same factor so
+  // the demand/supply attractor stays centred inside the ±15% band.
+  rescaleThetaSeeds(sym, newRef) {
+    for (const m of Object.values(this.state.markets)) {
+      if (m.base !== sym) continue;
+      const oldRef = this.referenceUgx(m) || newRef;
+      const k = newRef / oldRef;
+      m.thetaSeedUgx = round(m.thetaSeedUgx * k, 4);
+      m.thetaUgx = round(m.thetaUgx * k, 4);
+      m.dayOpenUgx = round(m.dayOpenUgx * k, 4);
+      this.updateTheta(m);
+    }
+  }
+
   applySeedPrices(prices) {
     for (const [sym, p] of Object.entries(prices || {})) {
       const c = this.state.commodities[sym];
       if (!c || !(Number(p) > 0)) continue;
-      c.ugx = round(Number(p), 2);
-      c.refUgx = round(Number(p), 2);
+      const newRef = round(Number(p), 2);
+      this.rescaleThetaSeeds(sym, newRef);
+      c.ugx = newRef;
+      c.refUgx = newRef;
     }
     for (const m of Object.values(this.state.markets)) this.updateTheta(m);
+  }
+
+  // --------------------------------------------------------------------------
+  // AUTOMATED WORLD PRICE FEED — polls real futures + USD/UGX and re-anchors the
+  // reference prices. Local calibration factors keep Ugandan farmgate levels:
+  //   reference = worldUgxPerKg * factor   (factor = seed / world at first fetch)
+  // The operator's manual seed still works — it just gets superseded on the next
+  // successful auto fetch while the feed is enabled.
+  // --------------------------------------------------------------------------
+
+  priceFeedState() {
+    this.state.priceFeed = this.state.priceFeed || {};
+    return this.state.priceFeed;
+  }
+
+  configurePriceFeed({ enabled, pollMs } = {}) {
+    const f = this.priceFeedState();
+    if (typeof enabled === 'boolean') {
+      f.enabled = enabled;
+      this.audit(enabled ? 'pricefeed_enable' : 'pricefeed_disable', 'admin');
+    }
+    if (pollMs != null) {
+      f.pollMs = clamp(Number(pollMs) || PRICE_POLL_DEFAULT_MS, PRICE_POLL_MIN_MS, 3600_000);
+      this.audit('pricefeed_interval', 'admin', `${f.pollMs}ms`);
+      this.startPriceFeedTimer();
+    }
+    this.save();
+    return f;
+  }
+
+  configuredPollMs() {
+    const f = this.priceFeedState();
+    return Math.max(PRICE_POLL_MIN_MS, f.pollMs || PRICE_POLL_DEFAULT_MS);
+  }
+
+  startPriceFeedTimer(immediate = true) {
+    if (this.priceTimer) clearInterval(this.priceTimer);
+    if (PRICE_FEED_OFFLINE) return;
+    const ms = this.configuredPollMs();
+    this.priceTimer = setInterval(() => this.pollPrices(), ms);
+    this.priceTimer._ms = ms;
+    if (immediate) this.pollPrices();
+  }
+
+  async pollPrices() {
+    const f = this.priceFeedState();
+    if (!f.enabled || f.offline || this._polling) return;
+    this._polling = true;
+    const { fetchFeed } = require('./prices');
+    f.lastFetchAt = now();
+    try {
+      const feed = await fetchFeed();
+      f.usdUgx = feed.usdUgx;
+      f.world = feed.world;
+      f.lastOkAt = now();
+      f.lastError = null;
+      f.consecutiveErrors = 0;
+      this.applyFeedToReferences(feed);
+      if (this.priceTimer && this.priceTimer._ms !== this.configuredPollMs()) {
+        this.startPriceFeedTimer(false);
+      }
+    } catch (e) {
+      f.lastError = String(e.message || e).slice(0, 160);
+      f.consecutiveErrors = (f.consecutiveErrors || 0) + 1;
+      // Backoff: double the interval after repeated failures (max 5 min),
+      // then restore the configured pace once the feed recovers.
+      if (this.priceTimer) {
+        const backoff = Math.min(PRICE_POLL_MIN_MS * Math.pow(2, f.consecutiveErrors), PRICE_BACKOFF_MAX_MS);
+        if (backoff > (this.priceTimer._ms || 0)) {
+          clearInterval(this.priceTimer);
+          this.priceTimer = setInterval(() => this.pollPrices(), backoff);
+          this.priceTimer._ms = backoff;
+        }
+      }
+      if (f.consecutiveErrors === 3) console.error('[prices] feed failing repeatedly:', f.lastError);
+    } finally {
+      this._polling = false;
+    }
+  }
+
+  applyFeedToReferences(feed) {
+    const pf = this.priceFeedState();
+    const changed = [];
+    for (const [sym, w] of Object.entries(feed.world || {})) {
+      const c = this.state.commodities[sym];
+      if (!c || !(w.ugxPerKg > 0)) continue;
+      // Calibrate once per commodity: lock the hardcoded seed as the local basis.
+      if (!(pf.factors[sym] > 0)) pf.factors[sym] = c.refUgx / w.ugxPerKg;
+      const ref = round(w.ugxPerKg * pf.factors[sym], 2);
+      if (Math.abs(ref - c.refUgx) / Math.max(1, c.refUgx) > 0.0001) {
+        this.rescaleThetaSeeds(sym, ref);
+        c.refUgx = ref;
+        c.ugx = ref;
+        changed.push(`${sym}=${ref}`);
+      }
+    }
+    if (changed.length) {
+      this.audit('pricefeed_update', 'auto', changed.join(' '));
+      this.save();
+    }
+  }
+
+  start() {
+    this.load();
+    this.timer = setInterval(() => this.tick(), TICK_MS);
+    this.botTimer = setInterval(() => this.botLoop(), BOT_MS); // 10ms bot reaction loop
+    this.startPriceFeedTimer();
+  }
+
+  stop() {
+    clearInterval(this.timer);
+    clearInterval(this.botTimer);
+    if (this.priceTimer) {
+      clearInterval(this.priceTimer);
+      this.priceTimer = null;
+    }
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+      const fs = require('fs');
+      try { fs.writeFileSync(STATE_PATH, JSON.stringify(this.state)); } catch (_) { /* best effort */ }
+    }
   }
 }
 
