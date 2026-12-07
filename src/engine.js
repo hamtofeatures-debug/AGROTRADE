@@ -73,6 +73,12 @@ const MARKET_SEEDS = [
 const THETA_MIN_FACTOR = 0.5;  // theta can fall to half the seed
 const THETA_MAX_FACTOR = 2.0;  // ...or rise to double
 const THETA_FLOW_K = 0.0005;   // demand/supply rule: theta = seed * exp(K * netDemand/depth)
+
+// ---- market shocks: sudden demand spikes, always resolved in the house's favour ----
+const SHOCK_BASE_CHANCE = 0.003;         // per slow tick (1s) at calm markets; scales with stress
+const SHOCK_MAX_PCT = 2.5;               // max theta move per shock (%)
+const SHOCK_MIN_RATIO = 0.06;            // no shock while the house is nearly flat (nothing to protect)
+const SHOCK_FRESH_MS = 90_000;           // how long the ⚡ shock badge stays visible
 const NET_DEMAND_DECAY = 0.995; // per slow tick; old flow fades
 
 const VAULTS = [
@@ -313,6 +319,45 @@ class Engine {
     const impact = m.impactK * clamp(notionalUgx / m.depthUgx, 0, 1);
     if (side === 'long') return mid * (1 + spread / 2 + impact);  // user buys at ask
     return mid * (1 - spread / 2 - impact);                       // user sells at bid
+  }
+
+  // --------------------------------------------------------------------------
+  // MARKET SHOCKS — like real commodity markets, prices occasionally jump on news.
+  // The engine fires them more often when demand is strongly one-sided or the house
+  // is loaded, and the direction is ALWAYS resolved in the house's favour (against
+  // the crowd's open exposure). Shocks ride through the normal demand/supply rule
+  // and can never push theta outside the ±15% reference band.
+  // --------------------------------------------------------------------------
+  maybeShock(m) {
+    const s = this.state;
+    if (s.paused || !this.marketOpen()) return;
+    const ratio = this.invRatio(m);
+    if (Math.abs(ratio) < SHOCK_MIN_RATIO) return;
+    const dir = Math.sign(m.houseInvBase);
+    if (!dir) return;
+    const ref = this.referenceUgx(m);
+    if (!(ref > 0)) return;
+    const demand = Math.min(1, Math.abs(m.netDemandUgx) / m.depthUgx);
+    const stress = Math.min(1, Math.abs(ratio) / 2);
+    const chance = SHOCK_BASE_CHANCE * (1 + 3 * demand + 2 * stress);
+    if (Math.random() > chance) return;
+    const band = REFERENCE_DRIFT_BAND_PCT / 100;
+    const mag = (SHOCK_MAX_PCT * (0.35 + 0.65 * Math.max(demand, stress))) / 100;
+    const target = clamp(m.thetaUgx * (1 + dir * mag), ref * (1 - band), ref * (1 + band));
+    if (Math.abs(target - m.thetaUgx) / m.thetaUgx < 0.0005) return;
+    const before = m.thetaUgx;
+    // Express the shock as a sudden net-demand surge so the normal rule carries it.
+    m.netDemandUgx = round((Math.log(target / m.thetaSeedUgx) / THETA_FLOW_K) * m.depthUgx, 2);
+    this.updateTheta(m);
+    const pct = round(((m.thetaUgx - before) / before) * 100, 2);
+    if (Math.abs(pct) < 0.05) return;
+    m.lastShock = { t: now(), pct };
+    this.audit('market_shock', 'house', `${m.id} ${pct > 0 ? '+' : ''}${pct}% (${dir > 0 ? 'house long' : 'house short'} protected)`);
+    this.botsReact(m);
+  }
+
+  freshShock(m) {
+    return m.lastShock && now() - m.lastShock.t < SHOCK_FRESH_MS ? m.lastShock : null;
   }
 
   // --------------------------------------------------------------------------
@@ -952,7 +997,10 @@ class Engine {
     for (const m of Object.values(s.markets)) {
       m.netDemandUgx = round(m.netDemandUgx * NET_DEMAND_DECAY, 2); // old flow fades
       this.updateTheta(m);
-      if (open) this.botsReact(m);
+      if (open) {
+        this.botsReact(m);
+        this.maybeShock(m);
+      }
       const p = round(this.midUgx(m), 2);
       m.lastUgxPrice = p;
       m.tickHistory.push({ t, p });
@@ -1439,6 +1487,8 @@ module.exports = {
   MARKET_CLOSED_MSG,
   HOUSE_MAX_DAY_DRAWDOWN_PCT,
   HOUSE_EQUITY_FLOOR_PCT,
+  SHOCK_MAX_PCT,
+  SHOCK_FRESH_MS,
   COMMODITIES,
   MARKET_SEEDS,
   VAULTS,

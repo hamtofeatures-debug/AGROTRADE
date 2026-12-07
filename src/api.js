@@ -290,6 +290,7 @@ class Api {
           spreadBps: m.effectiveSpreadBps,
           houseInventoryUgx: round(m.houseInvBase * m.thetaUgx, 0),
           change24h: round(change24h, 2),
+          shock: this.engine.freshShock(m),
           volume24h: round(m.volumeUgx24h, 0),
           lpTotalUgx: m.lp.totalUgx,
           sparkline: m.tickHistory.slice(-60).map((p) => p.p),
