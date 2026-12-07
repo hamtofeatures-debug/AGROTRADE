@@ -42,6 +42,9 @@ const PRICE_POLL_DEFAULT_MS = Number(process.env.AGRO_PRICE_POLL_MS) || 2000;
 const PRICE_FEED_OFFLINE = process.env.AGRO_PRICE_OFFLINE === '1';
 const PRICE_BACKOFF_MAX_MS = 5 * 60_000; // on repeated failures, slow down to 5 min
 const CRYPTO_ASSETS = require('./chaincheck').ASSETS;
+const { isValidAddress } = require('./chaincheck');
+const CRYPTO_WITHDRAW_MIN_USD = 10;      // network fees make tiny crypto payouts wasteful
+const CRYPTO_WITHDRAW_FEE_PCT = 1;       // covers the operator's on-chain network fee + spread; kept by treasury
 
 // ---- trading hours: open Monday 00:00, close Saturday 00:00 (East Africa Time) ----
 const MARKET_TZ_OFFSET_HOURS = 3;                    // Africa/Kampala (EAT, UTC+3, no DST)
@@ -1024,41 +1027,72 @@ class Engine {
     return { ok: true, withdrawal: w };
   }
 
-  // DEMO ACCOUNTS — a separate, phrase-free practice mode picked at the very
-  // first screen. Demo users live in the same persisted state (their paper
-  // balance, positions and history survive re-login) but can never move real
-  // money: deposits, withdrawals, KYC and LP/vault stakes are blocked.
-  loginDemo(nickname) {
-    const name = String(nickname || '').trim().toLowerCase();
-    if (!/^[a-z0-9_]{3,20}$/.test(name)) return { error: 'Demo nickname: 3-20 letters, numbers or _' };
-    const username = `demo_${name}`;
-    let u = Object.values(this.state.users).find((x) => x.username === username);
-    const created = !u;
-    if (!u) {
-      u = {
-        id: newId('usr'),
-        username,
-        role: 'user',
-        demo: true,
-        balance: 0,
-        country: 'UG',
-        currency: 'UGX',
-        locStatus: 'demo',
-        locSource: 'demo',
-        refCode: newId('ref').slice(4, 10).toUpperCase(),
-        positions: [],
-        pendingOrders: [],
-        liquidity: {},
-        txs: [],
-        createdAt: now(),
-      };
-      this.state.users[u.id] = u;
-      this.audit('demo_created', username, 'practice account');
+  requestCryptoWithdrawal(user, { asset, address, amountUsd }) {
+    const cfg = CRYPTO_ASSETS[asset];
+    if (!cfg) return { error: 'Unsupported asset' };
+    if (!this.state.cryptoWallets[asset]) return { error: 'This asset is not available for payouts yet — contact support' };
+    const addr = String(address || '').trim();
+    if (!isValidAddress(asset, addr)) return { error: `That does not look like a valid ${cfg.network} address` };
+    const usd = round(Number(amountUsd) || 0, 2);
+    if (usd < CRYPTO_WITHDRAW_MIN_USD) return { error: `Minimum crypto withdrawal is ${CRYPTO_WITHDRAW_MIN_USD} USD` };
+    const usdUgx = this.usdUgxRate();
+    const amountUgx = round(usd * usdUgx, 2);
+    const cap = this.kycLimitUgx(user, 'withdraw');
+    if (this.dailyFlowUgx(user, 'withdraw') + amountUgx > cap) {
+      return { error: `Daily withdrawal limit for your verification level is ${fmtFee(cap)} UGX. Verify your ID in the Wallet tab to raise it.` };
     }
-    this.paperWallet(u);
-    this.audit('demo_login', username, created ? 'first visit' : 'returning');
+    if (user.balance < amountUgx) return { error: 'Insufficient balance' };
+    const feeUgx = round(amountUgx * CRYPTO_WITHDRAW_FEE_PCT / 100, 2);
+    const netUgx = round(amountUgx - feeUgx, 2);
+    user.balance = round(user.balance - amountUgx, 2);
+    const w = {
+      id: newId('wd'),
+      userId: user.id,
+      username: user.username,
+      method: 'crypto',
+      asset,
+      address: addr,
+      amountUsd: usd,
+      amount: amountUgx,
+      feeUgx,
+      netUgx,
+      status: 'pending',
+      createdAt: now(),
+    };
+    this.state.withdrawals.unshift(w);
+    this.logTx(user, 'withdraw_pending', -amountUgx, `Crypto withdrawal request (${asset} → ${addr.slice(0, 10)}…, ${usd} USD, net ${netUgx.toFixed(0)} UGX after ${CRYPTO_WITHDRAW_FEE_PCT}% fee)`);
+    this.notifyUser(user, `AGROTRADE: crypto withdrawal request of ${usd} USD (${asset}) received. It will be paid to your address after operator review.`);
+    this.audit('crypto_withdrawal_request', user.username, `${asset} $${usd} → ${addr.slice(0, 14)}…`);
     this.save();
-    return { user: u };
+    return { ok: true, withdrawal: w };
+  }
+
+  autoPayStatus() {
+    return { configured: require('./exchange').autoPayConfigured(), exchange: 'Binance' };
+  }
+
+  // Submits a pending crypto withdrawal to the operator's Binance account.
+  // The payout is NOT approved here — the operator still reviews the withdrawal
+  // and clicks approve, which debits the treasury and marks it paid.
+  async autoPayCryptoWithdrawal(adminUser, wdId) {
+    const w = this.state.withdrawals.find((x) => x.id === wdId);
+    if (!w || w.status !== 'pending' || w.method !== 'crypto') return { error: 'Crypto withdrawal not found or already processed' };
+    const submitter = this._exchangeWithdraw || require('./exchange').binanceWithdraw;
+    const r = await submitter({ asset: w.asset, address: w.address, amountUsd: w.amountUsd, withdrawOrderId: w.id });
+    if (!r.ok) {
+      this.audit('crypto_withdrawal_autopay_fail', adminUser.username, `${w.id} ${w.asset} $${w.amountUsd}: ${String(r.error).slice(0, 90)}`);
+      this.save();
+      return { error: r.error };
+    }
+    w.autoPayId = r.id;
+    if (r.txId) {
+      w.txId = r.txId;
+      try { w.explorer = CRYPTO_ASSETS[w.asset].explorer(w.txId); } catch (e) { /* leave without link */ }
+    }
+    w.autoNote = 'Payout submitted to Binance — confirm it arrived, then approve';
+    this.audit('crypto_withdrawal_autopay', adminUser.username, `${w.id} ${w.asset} $${w.amountUsd} → ${w.address.slice(0, 14)}… (binance id ${r.id})`);
+    this.save();
+    return { ok: true, withdrawal: w };
   }
 
   submitKyc(user, { fullName, idNumber, phone }) {

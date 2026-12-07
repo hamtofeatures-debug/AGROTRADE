@@ -45,6 +45,19 @@ const ASSETS = {
   },
 };
 
+const ADDRESS_RES = {
+  'USDT-TRC20': /^T[1-9A-HJ-NP-Za-km-z]{33}$/,
+  'USDT-BEP20': /^0x[a-fA-F0-9]{40}$/,
+  'USDT-ERC20': /^0x[a-fA-F0-9]{40}$/,
+  BTC: /^(bc1[a-z0-9]{20,71}|[13][a-zA-HJ-NP-Z1-9]{25,34})$/,
+};
+
+function isValidAddress(asset, address) {
+  const re = ADDRESS_RES[asset];
+  if (!re) return false;
+  return re.test(String(address || '').trim());
+}
+
 let btcUsdCache = { t: 0, price: 0 };
 
 async function btcUsd() {
@@ -103,4 +116,4 @@ async function verifyCryptoDeposit({ asset, txHash, address }) {
   }
 }
 
-module.exports = { ASSETS, verifyCryptoDeposit, btcUsd, USDT_TRC20_CONTRACT };
+module.exports = { ASSETS, verifyCryptoDeposit, btcUsd, isValidAddress, USDT_TRC20_CONTRACT };
