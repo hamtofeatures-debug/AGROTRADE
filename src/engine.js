@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const { hashPassword, verifyPassword } = require('./auth');
 
 const STATE_PATH = process.env.AGROTRADE_STATE || require('path').join(__dirname, '..', 'data', 'state.json');
 const TICK_MS = 1000;      // slow loop: theta decay, orders, alerts, candles
@@ -1065,6 +1066,58 @@ class Engine {
     this.audit('crypto_withdrawal_request', user.username, `${asset} $${usd} → ${addr.slice(0, 14)}…`);
     this.save();
     return { ok: true, withdrawal: w };
+  }
+
+  // DEMO ACCOUNTS — a separate, phrase-free practice mode picked at the very
+  // first screen. Demo users log in with a simple username + password (no
+  // recovery phrase) and live in the same persisted state (their paper
+  // balance, positions and history survive re-login) but can never move real
+  // money: deposits, withdrawals, KYC and LP/vault stakes are blocked.
+  loginDemo(username, password) {
+    const name = String(username || '').trim().toLowerCase();
+    if (!/^[a-z0-9_]{3,20}$/.test(name)) return { error: 'Demo username: 3-20 letters, numbers or _' };
+    const pass = String(password || '');
+    if (pass.length < 4) return { error: 'Demo password: at least 4 characters' };
+    const demoUsername = `demo_${name}`;
+    let u = Object.values(this.state.users).find((x) => x.username === demoUsername);
+    const created = !u;
+    if (u) {
+      if (u.demoPassHash && !verifyPassword(pass, u.salt, u.demoPassHash)) {
+        return { error: 'Wrong password for that demo account' };
+      }
+      if (!u.demoPassHash) {
+        u.salt = u.salt || crypto.randomBytes(16).toString('hex');
+        u.demoPassHash = hashPassword(pass, u.salt);
+        this.audit('demo_password_set', demoUsername, 'legacy demo account got a password');
+      }
+    } else {
+      const salt = crypto.randomBytes(16).toString('hex');
+      u = {
+        id: newId('usr'),
+        username: demoUsername,
+        role: 'user',
+        demo: true,
+        salt,
+        demoPassHash: hashPassword(pass, salt),
+        balance: 0,
+        country: 'UG',
+        currency: 'UGX',
+        locStatus: 'demo',
+        locSource: 'demo',
+        refCode: newId('ref').slice(4, 10).toUpperCase(),
+        positions: [],
+        pendingOrders: [],
+        liquidity: {},
+        txs: [],
+        createdAt: now(),
+      };
+      this.state.users[u.id] = u;
+      this.audit('demo_created', demoUsername, 'practice account');
+    }
+    this.paperWallet(u);
+    this.audit('demo_login', demoUsername, created ? 'first visit' : 'returning');
+    this.save();
+    return { user: u };
   }
 
   autoPayStatus() {

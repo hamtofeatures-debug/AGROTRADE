@@ -48,6 +48,20 @@ function hashPhrase(phrase, salt) {
   return phrase.map((w, i) => hashWord(w, salt, i));
 }
 
+function hashPassword(password, salt) {
+  return crypto.scryptSync(String(password || ''), `${salt}:pass`, 32, { N: 16384, r: 8, p: 1 }).toString('hex');
+}
+
+function verifyPassword(password, salt, expectedHash) {
+  try {
+    const actual = Buffer.from(hashPassword(password, salt), 'hex');
+    const expected = Buffer.from(expectedHash, 'hex');
+    return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+  } catch (_) {
+    return false;
+  }
+}
+
 module.exports = {
   WORDS,
   PHRASE_LENGTH,
@@ -57,4 +71,6 @@ module.exports = {
   hashWord,
   verifyWord,
   hashPhrase,
+  hashPassword,
+  verifyPassword,
 };

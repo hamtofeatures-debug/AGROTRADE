@@ -239,8 +239,12 @@ console.log('re-login with fresh sample ok');
 
 // ---- demo accounts: chosen at the entry screen, separate from real accounts ----
 {
-  const dlog = await j('/auth/demo', 'POST', { username: 'joseph' });
+  const dlog = await j('/auth/demo', 'POST', { username: 'joseph', password: 'demo1234' });
   if (dlog.error) throw new Error('demo login failed: ' + dlog.error);
+  const dWrong = await j('/auth/demo', 'POST', { username: 'joseph', password: 'nope' });
+  if (!dWrong.error || !/Wrong password/.test(dWrong.error)) throw new Error('demo wrong password must be rejected, got: ' + JSON.stringify(dWrong));
+  const dRe = await j('/auth/demo', 'POST', { username: 'joseph', password: 'demo1234' });
+  if (dRe.error) throw new Error('demo re-login failed: ' + dRe.error);
   if (!dlog.user.demo || !dlog.user.username.startsWith('demo_')) throw new Error('demo flags wrong');
   if (dlog.user.paper.balance !== 1_000_000) throw new Error('demo paper balance must be 1M, got ' + dlog.user.paper.balance);
   const dme = await j('/me', 'GET', null, dlog.token);
@@ -253,7 +257,7 @@ console.log('re-login with fresh sample ok');
   if (!dChal.error || !/demo/.test(dChal.error)) throw new Error('demo phrase login must be blocked, got: ' + JSON.stringify(dChal));
   const dme2 = await j('/me', 'GET', null, dlog.token);
   if (dme2.user.paper.positions.length !== 1) throw new Error('demo practice position must persist');
-  console.log('demo account: entry login + 1M paper + practice trade + real-money blocked + phrase login blocked ok');
+  console.log('demo account: username+password login + wrong-password reject + 1M paper + practice trade + real-money blocked + phrase login blocked ok');
 }
 
 // ---- practice (paper) trading ----

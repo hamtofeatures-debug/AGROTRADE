@@ -38,11 +38,10 @@
         <div id="auth-step-username">
           <div class="demo-card">
             <b>🧪 Just exploring?</b>
-            <div class="muted" style="font-size:12px;margin:4px 0 8px">Enter a demo account with 1,000,000 UGX practice money — no signup, no phrase, no risk. Your demo trades are saved for next time.</div>
-            <div class="row" style="gap:8px">
-              <input id="demo-nick" autocomplete="off" placeholder="pick a nickname" style="flex:1" />
-              <button id="btn-demo" class="btn small primary" style="margin:0">Enter demo</button>
-            </div>
+            <div class="muted" style="font-size:12px;margin:4px 0 8px">Open a demo account with 1,000,000 UGX practice money — just a username and password, no phrase, no risk. Your demo trades are saved for next time.</div>
+            <input id="demo-user" autocomplete="off" placeholder="demo username" style="width:100%" />
+            <input id="demo-pass" type="password" placeholder="demo password (min 4 characters)" style="width:100%;margin-top:8px" />
+            <button id="btn-demo" class="btn small primary" style="margin-top:8px;width:100%">Enter demo</button>
             <div id="demo-error" class="error"></div>
           </div>
           <div class="or-sep"><span>or use a real account</span></div>
@@ -54,7 +53,7 @@
           <div class="field"><label>Referral code (optional)</label><input id="auth-ref" autocapitalize="characters" placeholder="e.g. REF4K2" /></div>
           <label class="check-row" id="terms-row">
             <input type="checkbox" id="terms-accepted" />
-            <span>I am 18+, I accept the <a href="#" id="link-terms" class="link">Terms &amp; Conditions</a> and I understand this is <b>high-risk</b>: I can lose some or all of my funds</span>
+            <span>I am 18+, I accept the Terms &amp; Conditions and I understand this is <b>high-risk</b>: I can lose some or all of my funds</span>
           </label>
           <div id="loc-mismatch" class="hidden" style="margin:6px 0">
             <div class="risk-note" id="loc-mismatch-msg"></div>
@@ -66,7 +65,6 @@
           <div id="auth-error" class="error"></div>
           <button id="btn-login" class="btn primary">Log in</button>
           <button id="btn-register" class="btn ghost">Create account</button>
-          <p class="hint">New here? Read the <a href="#" id="link-guide" class="link">📖 How-to-trade guide</a></p>
         </div>
 
         <!-- Step 2a: your phrase (registration) -->
@@ -137,7 +135,6 @@
               <span class="w-icon w-amber"><svg aria-hidden="true"><use href="#i-bolt"/></svg></span>
               <h2>⚠️ Risk warning</h2>
               <p><b>Trading is high-risk. You can lose some or ALL of your funds.</b> Start small, learn in the demo account, and never trade money you cannot afford to lose.</p>
-              <p class="w-links"><a href="#" data-doc="GUIDE.md" class="link">📖 How-to-trade guide</a> &nbsp;·&nbsp; <a href="#" data-doc="TERMS.md" class="link">📜 Terms &amp; Conditions</a></p>
             </div>
           </div>
         </div>
@@ -149,17 +146,6 @@
     </div>
 
     <div id="toast" class="toast hidden"></div>
-
-    <!-- Document overlay (Guide / Terms) -->
-    <div id="doc-overlay" class="doc-overlay hidden">
-      <div class="doc-sheet">
-        <div class="doc-header">
-          <h3 id="doc-title">…</h3>
-          <button id="doc-close" class="icon-btn">✕</button>
-        </div>
-        <div id="doc-content" class="doc-content"></div>
-      </div>
-    </div>
   </div>
   <script src="/app.js"></script>
 </body>
