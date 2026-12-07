@@ -177,15 +177,17 @@ async function logout() {
 }
 
 async function enterDemo() {
-  const nick = $('#demo-nick').value.trim().toLowerCase();
+  const user = $('#demo-user').value.trim().toLowerCase();
+  const pass = $('#demo-pass').value;
   $('#demo-error').textContent = '';
   try {
-    const r = await api('auth/demo', 'POST', { username: nick });
+    const r = await api('auth/demo', 'POST', { username: user, password: pass });
     S.token = r.token;
     S.user = r.user;
     S.practice = true;
     localStorage.setItem('agro_token', r.token);
-    $('#demo-nick').value = '';
+    $('#demo-user').value = '';
+    $('#demo-pass').value = '';
     $('#cur-code').textContent = cur();
     enterApp();
   } catch (e) {
@@ -1434,7 +1436,7 @@ $('#btn-loc-override').onclick = () => register(true);
 
 $('#btn-login').onclick = startLogin;
 $('#btn-demo').onclick = enterDemo;
-$('#demo-nick').addEventListener('keydown', (e) => { if (e.key === 'Enter') enterDemo(); });
+$('#demo-pass').addEventListener('keydown', (e) => { if (e.key === 'Enter') enterDemo(); });
 $('#demo-exit').onclick = (e) => { e.preventDefault(); logout(); };
 $('#btn-register').onclick = register;
 $('#btn-verify').onclick = verifyLogin;

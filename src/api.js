@@ -273,7 +273,7 @@ class Api {
       if (!this.rateLimit(`demo:${this.ip(req)}`, 20, 3600_000)) {
         return { status: 429, json: { error: 'Too many demo attempts — try again later' } };
       }
-      const r = this.engine.loginDemo(body.username);
+      const r = this.engine.loginDemo(body.username, body.password);
       if (r.error) return this.bad(r.error);
       const token = this.issueToken(r.user);
       return this.ok({ token, user: publicUser(r.user) });
