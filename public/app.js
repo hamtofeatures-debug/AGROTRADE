@@ -197,7 +197,19 @@ async function refreshMarkets() {
     S.markets = r.markets;
     S.commodities = r.commodities;
     S.paused = r.paused;
+    S.marketHours = r.marketHours || {};
     $('#paused-banner').classList.toggle('hidden', !S.paused);
+    const cb = $('#closed-banner');
+    if (cb) {
+      const mh = S.marketHours;
+      const closed = S.paused || mh.open === false;
+      cb.classList.toggle('hidden', !closed);
+      if (closed && !S.paused && mh.nextChangeAt) {
+        const hrs = Math.max(0, (mh.nextChangeAt - Date.now()) / 3600_000);
+        const when = hrs >= 24 ? `${Math.floor(hrs / 24)}d ${Math.round(hrs % 24)}h` : `${Math.max(1, Math.round(hrs))}h`;
+        cb.textContent = `🔒 Market closed — ${mh.nextChangeOpens ? 'opens' : 'closes'} ${when} from now (${mh.schedule || 'Mon 00:00 – Sat 00:00 EAT'})`;
+      }
+    }
     renderViewIfDynamic();
   } catch (_) { /* ignore */ }
 }
@@ -973,6 +985,7 @@ function viewAdmin(el, isUpdate) {
         <div class="row" style="margin-top:8px"><span>Fund treasury (UGX)</span>
           <span><input id="trs-fund" type="number" placeholder="10000000" style="width:130px" /><button id="btn-fund-treasury" class="btn small primary">Fund</button></span>
         </div>
+        <div class="row" style="margin-top:8px"><span>Trading hours — Mon 00:00 → Sat 00:00 EAT</span><button id="btn-hours" class="btn small ghost">…</button></div>
       </div>
       <div class="card"><h3>Reference prices — oracle (UGX)</h3><p class="sub">The house may drift max ±15% around these operator-set reference prices.</p><div id="seed-list"></div><button id="btn-seed" class="btn primary">Apply reference prices</button></div>
       <div class="card"><h3>🌍 World price feed</h3><p class="sub">Reference prices update automatically from real world futures (corn, coffee, soybeans, rice) converted to UGX. A local calibration factor keeps Ugandan farmgate levels, and the demand/supply engine still moves prices inside ±15% of the reference.</p><div id="feed-status" class="muted" style="font-size:13px"></div>
@@ -1009,6 +1022,15 @@ function viewAdmin(el, isUpdate) {
       el.querySelectorAll('[data-seed]').forEach((i) => { if (Number(i.value) > 0) prices[i.dataset.seed] = Number(i.value); });
       try { await api('admin/seed', 'POST', { prices }); toast('Prices seeded'); refreshMarkets(); }
       catch (e) { toast(e.message, true); }
+    };
+    $('#btn-hours').onclick = async () => {
+      const force = (S.marketHours && S.marketHours.force === 'open') ? '' : 'open';
+      try {
+        const r = await api('admin/markethours', 'POST', { force });
+        S.marketHours = r.marketHours;
+        toast(force === 'open' ? 'Market forced open (overrides schedule)' : 'Back to schedule: Mon 00:00 – Sat 00:00 EAT');
+        refreshMarkets();
+      } catch (e) { toast(e.message, true); }
     };
     $('#btn-feed-toggle').onclick = async () => {
       try {
@@ -1075,6 +1097,7 @@ function viewAdmin(el, isUpdate) {
     }
     $('#btn-pause').textContent = w.paused ? '▶ Resume market' : '⏸ Pause market';
     $('#btn-bots').textContent = w.bots.enabled ? 'Bots: ON (turn off)' : 'Bots: OFF (turn on)';
+    if (S.marketHours) $('#btn-hours').textContent = S.marketHours.force === 'open' ? 'Forced open — back to schedule' : S.marketHours.open ? 'Open now (on schedule)' : 'Closed — force open';
     const seed = $('#seed-list');
     if (seed && !seed.children.length) {
       seed.innerHTML = S.commodities.map((c) => `

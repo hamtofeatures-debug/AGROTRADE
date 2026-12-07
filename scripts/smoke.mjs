@@ -1,3 +1,7 @@
+import { createRequire } from 'module';
+const requireCjs = createRequire(import.meta.url);
+const { isMarketOpenAt, nextMarketBoundaryAt } = requireCjs('../src/engine.js');
+
 const B = `http://localhost:${process.env.PORT || 3111}/api`;
 const ADMIN_PHRASE = process.env.AGRO_ADMIN_PHRASE.trim().split(/\s+/).slice(0, 12);
 
@@ -66,6 +70,10 @@ console.log('phrase login ok');
 const A = await loginAs('admin', ADMIN_PHRASE);
 console.log('admin phrase login ok');
 
+// keep the suite hermetic: force the market open even if it runs on a weekend
+await j('/admin/markethours', 'POST', { force: 'open' }, A);
+console.log('market forced open for tests');
+
 // ---- KYC: submit -> admin approve -> limits raised (needed before large deposits) ----
 {
   await j('/kyc', 'POST', { fullName: 'Joseph Kamya', idNumber: 'CM90123456XYZ', phone: '256771234567' }, T);
@@ -132,6 +140,36 @@ console.log('pause:', (await j('/admin/pause', 'POST', { paused: true }, A)).pau
 console.log('trade while paused ->', (await j('/positions', 'POST', { pair: 'MAIZE-BEANS', side: 'long', notionalUgx: 10_000, leverage: 1 }, T)).error);
 console.log('unpause:', (await j('/admin/pause', 'POST', { paused: false }, A)).paused);
 console.log('non-admin blocked ->', (await j('/admin/watchtower', 'GET', null, T)).error);
+
+// ---- trading hours: Mon 00:00 -> Sat 00:00 EAT ----
+{
+  const mon0000 = Date.UTC(2025, 0, 5, 21, 0, 0);            // Mon 00:00 EAT
+  const sat0001 = Date.UTC(2025, 0, 10, 21, 1, 0);           // Sat 00:01 EAT
+  const sun1500 = Date.UTC(2025, 0, 12, 12, 0, 0);           // Sun 15:00 EAT
+  if (!isMarketOpenAt(mon0000) || !isMarketOpenAt(Date.UTC(2025, 0, 10, 20, 59))) throw new Error('Mon 00:00 and Fri 23:59 EAT must be open');
+  if (isMarketOpenAt(sat0001) || isMarketOpenAt(sun1500)) throw new Error('Sat/Sun must be closed');
+  const bFri = nextMarketBoundaryAt(Date.UTC(2025, 0, 10, 20, 59));
+  if (bFri.open !== false || bFri.at !== Date.UTC(2025, 0, 10, 21)) throw new Error('Friday close boundary wrong: ' + JSON.stringify(bFri));
+  const bSat = nextMarketBoundaryAt(sat0001);
+  if (bSat.open !== true || bSat.at !== Date.UTC(2025, 0, 12, 21)) throw new Error('Saturday open boundary wrong: ' + JSON.stringify(bSat));
+  const cfg2 = await j('/config');
+  if (!cfg2.marketHours || cfg2.marketHours.schedule !== 'Mon 00:00 – Sat 00:00 EAT') throw new Error('config must expose marketHours');
+  const mk0 = (await j('/markets'));
+  if (!mk0.marketHours || typeof mk0.marketHours.open !== 'boolean') throw new Error('markets must expose marketHours');
+  const shut = await j('/admin/markethours', 'POST', { force: 'closed' }, A);
+  if (shut.marketHours.open !== false) throw new Error('force closed failed');
+  const blocked = await j('/positions', 'POST', { pair: 'MAIZE-BEANS', side: 'long', notionalUgx: 100_000, leverage: 1 }, T);
+  if (!blocked.error || !/closed/i.test(blocked.error)) throw new Error('trading must be blocked while closed, got ' + JSON.stringify(blocked));
+  const blockedSwap = await j('/swap', 'POST', { pair: 'COFFEE-RICE', direction: 'ugx-to-commodity', amountUgx: 50_000 }, T);
+  if (!blockedSwap.error || !/closed/i.test(blockedSwap.error)) throw new Error('swaps must be blocked while closed');
+  const nonAdmin = await j('/admin/markethours', 'POST', { force: '' }, T);
+  if (!nonAdmin.error) throw new Error('markethours must be admin-only');
+  await j('/admin/markethours', 'POST', { force: 'open' }, A);
+  const ok2 = await j('/positions', 'POST', { pair: 'MAIZE-BEANS', side: 'short', notionalUgx: 100_000, leverage: 1 }, T);
+  if (ok2.error) throw new Error('trading must resume when forced open: ' + ok2.error);
+  await j(`/positions/${ok2.position.id}/close`, 'POST', null, T);
+  console.log('trading hours: schedule boundaries + close gate + admin force + resume ok');
+}
 
 // demand & supply rules
 const before = (await j('/markets')).markets.find((x) => x.id === 'MAIZE-BEANS');
