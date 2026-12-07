@@ -134,7 +134,8 @@ await j(`/admin/withdrawals/${wdP.id}/review`, 'POST', { approve: true }, A);
 console.log('operator paid & approved:', (await j('/me', 'GET', null, T)).user.txs.find((t) => t.type === 'withdraw')?.note);
 
 const wt = await j('/admin/watchtower', 'GET', null, A);
-console.log('watchtower: treasury', wt.treasury.balanceUgx, '| house equity', wt.bots.capitalUgx, '| house pnl', wt.bots.pnlUgx, '| stats', JSON.stringify(wt.stats));
+if (!wt.houseRisk || typeof wt.houseRisk.equityUgx !== 'number' || wt.markets.some((x) => x.invUsagePct == null || x.houseDayDrawdownPct == null)) throw new Error('watchtower house risk fields missing');
+console.log('watchtower: treasury', wt.treasury.balanceUgx, '| house equity', wt.bots.capitalUgx, '| house pnl', wt.bots.pnlUgx, '| floor', wt.houseRisk.floorPct + '%', '| stats', JSON.stringify(wt.stats));
 
 console.log('pause:', (await j('/admin/pause', 'POST', { paused: true }, A)).paused);
 console.log('trade while paused ->', (await j('/positions', 'POST', { pair: 'MAIZE-BEANS', side: 'long', notionalUgx: 10_000, leverage: 1 }, T)).error);
