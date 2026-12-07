@@ -268,7 +268,7 @@ function viewMarkets(el, isUpdate) {
       <div class="market-row" data-pair="${m.id}">
         <div>
           <div class="market-name">${m.base} / ${m.quote}</div>
-          <div class="market-sub">ref ${fmt(m.referenceUgx)} • vol ${fmt(m.volume24h)} UGX/24h • spread ${m.spreadBps} bps${S.autoPrices && S.autoPrices.enabled && !S.autoPrices.offline ? ' • <span class="green">🌍 auto</span>' : ''}</div>
+          <div class="market-sub">ref ${fmt(m.referenceUgx)} • vol ${fmt(m.volume24h)} UGX/24h • spread ${m.spreadBps} bps${m.shock ? ` • <span class="red">⚡ shock ${m.shock.pct > 0 ? '+' : ''}${m.shock.pct}%</span>` : ''}${S.autoPrices && S.autoPrices.enabled && !S.autoPrices.offline ? ' • <span class="green">🌍 auto</span>' : ''}</div>
         </div>
         <div class="market-price">
           <div class="p">${fmt(m.priceUgx)}</div>
