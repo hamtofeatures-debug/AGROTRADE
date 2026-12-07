@@ -176,6 +176,23 @@ async function logout() {
   location.reload();
 }
 
+async function enterDemo() {
+  const nick = $('#demo-nick').value.trim().toLowerCase();
+  $('#demo-error').textContent = '';
+  try {
+    const r = await api('auth/demo', 'POST', { username: nick });
+    S.token = r.token;
+    S.user = r.user;
+    S.practice = true;
+    localStorage.setItem('agro_token', r.token);
+    $('#demo-nick').value = '';
+    $('#cur-code').textContent = cur();
+    enterApp();
+  } catch (e) {
+    $('#demo-error').textContent = e.message;
+  }
+}
+
 async function refreshMe() {
   try {
     const r = await api('me');
@@ -184,7 +201,8 @@ async function refreshMe() {
     S.risk = r.risk;
     S.perf = r.performance;
     $('#cur-code').textContent = cur();
-    $('#balance').textContent = moneyNum(S.user.balance);
+    $('#demo-banner').classList.toggle('hidden', !S.user.demo);
+    $('#balance').textContent = moneyNum(S.user.demo ? (S.user.paper?.balance || 0) : S.user.balance);
     renderViewIfDynamic();
   } catch (e) {
     if (String(e.message).includes('Unauthorized')) { S.token = null; localStorage.removeItem('agro_token'); location.reload(); }
@@ -224,6 +242,9 @@ function enterApp() {
   $('#auth-screen').classList.add('hidden');
   $('#main-screen').classList.remove('hidden');
   $('.admin-only').classList.toggle('hidden', S.user.role !== 'admin');
+  const demo = !!S.user.demo;
+  $('#demo-banner').classList.toggle('hidden', !demo);
+  if (demo) S.practice = true;
   clearTimers();
   S.timers.push(setInterval(refreshMe, 2500));
   S.timers.push(setInterval(refreshMarkets, 2500));
@@ -297,7 +318,8 @@ function viewMarkets(el, isUpdate) {
       const sig = chg >= 0 ? '▲' : '▼';
       return `
       <div class="market-row" data-pair="${m.id}">
-        <div>
+        ${cropIcon(m.base)}
+        <div style="flex:1">
           <div class="market-name">${m.base} / ${m.quote}</div>
           <div class="market-ref">Ref <b>${fmt(m.referenceUgx)} UGX</b></div>
           <div class="market-sub">vol ${fmt(m.volume24h)} UGX/24h • spread ${m.spreadBps} bps${m.shock ? ` • <span class="red">⚡ shock ${m.shock.pct > 0 ? '+' : ''}${m.shock.pct}%</span>` : ''}${S.autoPrices && S.autoPrices.enabled && !S.autoPrices.offline ? ' • <span class="green">🌍 auto</span>' : ''}</div>
@@ -346,9 +368,29 @@ function drawSpark(canvas) {
   const ctx = canvas.getContext('2d');
   const w = canvas.width, h = canvas.height;
   ctx.clearRect(0, 0, w, h);
+  const candles = (m.candles || []).slice(-24);
+  const last = candles[candles.length - 1];
+  const up = last ? last.c >= last.o : m.sparkline[m.sparkline.length - 1] >= m.sparkline[0];
+  if (candles.length >= 2) {
+    const lo = Math.min(...candles.map((c) => c.l)), hi = Math.max(...candles.map((c) => c.h));
+    const range = hi - lo || 1;
+    const y = (p) => h - 5 - ((p - lo) / range) * (h - 10);
+    const cw = w / candles.length;
+    ctx.lineWidth = 1.5;
+    candles.forEach((c, i) => {
+      const x = i * cw + cw / 2;
+      ctx.strokeStyle = c.c >= c.o ? '#22c55e' : '#ef4444';
+      ctx.beginPath();
+      ctx.moveTo(x, y(c.h)); ctx.lineTo(x, y(c.l));
+      ctx.stroke();
+      ctx.fillStyle = c.c >= c.o ? '#22c55e' : '#ef4444';
+      const top = y(Math.max(c.o, c.c)), bot = y(Math.min(c.o, c.c));
+      ctx.fillRect(x - cw * 0.28, top, cw * 0.56, Math.max(1.5, bot - top));
+    });
+    return;
+  }
   const data = m.sparkline;
   const min = Math.min(...data), max = Math.max(...data), range = max - min || 1;
-  const up = data[data.length - 1] >= data[0];
   ctx.strokeStyle = up ? '#22c55e' : '#ef4444';
   ctx.lineWidth = 3;
   ctx.beginPath();
@@ -434,8 +476,14 @@ function viewTrade(el, isUpdate) {
 
   const pm = $('#practice-mode');
   if (pm) {
-    pm.checked = !!S.practice;
-    pm.onchange = () => { S.practice = pm.checked; renderTab('trade', true); };
+    if (S.user?.demo) {
+      S.practice = true;
+      pm.checked = true;
+      pm.disabled = true;
+    } else {
+      pm.checked = !!S.practice;
+      pm.onchange = () => { S.practice = pm.checked; renderTab('trade', true); };
+    }
   }
   const pinfo = $('#practice-info');
   if (pinfo) {
@@ -534,7 +582,7 @@ function drawMainChart() {
   const w = canvas.width, h = canvas.height;
   ctx.clearRect(0, 0, w, h);
   if (!m || !m.candles || m.candles.length < 2) {
-    ctx.fillStyle = '#8aa596';
+    ctx.fillStyle = cssVar('--muted');
     ctx.font = '28px sans-serif';
     ctx.fillText('Loading chart…', w / 2 - 70, h / 2);
     return;
@@ -546,8 +594,8 @@ function drawMainChart() {
   const y = (p) => h - 24 - ((p - lo) / range) * (h - pad - 24);
   const cw = w / cs.length;
 
-  ctx.strokeStyle = '#24332b';
-  ctx.fillStyle = '#8aa596';
+  ctx.strokeStyle = cssVar('--line');
+  ctx.fillStyle = cssVar('--muted');
   ctx.font = '20px monospace';
   for (let i = 0; i <= 4; i++) {
     const p = lo + (range * i) / 4;
@@ -777,11 +825,27 @@ function viewEarn(el, isUpdate) {
   }).catch(() => {});
 }
 
+const CROP_ICONS = { MAIZE: 'corn', BEANS: 'beans', COFFEE: 'coffee', RICE: 'rice', SOYBEANS: 'soy' };
+function cropIcon(base) {
+  const id = CROP_ICONS[base];
+  return id ? `<span class="mic mic-${id}"><svg aria-hidden="true"><use href="#i-${id}"/></svg></span>` : '';
+}
+function cssVar(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#24332b';
+}
+
 /* ================= WALLET ================= */
 
 function viewWallet(el, isUpdate) {
   if (!isUpdate || !el.dataset.tabMatch) {
-    el.innerHTML = `
+    const demo = !!S.user?.demo;
+    const moneyCards = demo ? `
+      <div class="card risk-note">🧪 <b>Demo account</b> — you are trading with practice money. Deposits, withdrawals and ID verification are disabled. Log out and create a real account to trade with actual funds.</div>
+      <div class="card">
+        <h3>Practice balance</h3>
+        <div class="stat-grid"><div class="stat"><div class="v">${fmt(S.user?.paper?.balance || 0)} UGX</div><div class="k">paper money</div></div><div class="stat"><div class="v">${(S.user?.paper?.positions || []).length}</div><div class="k">practice positions</div></div></div>
+        <p class="sub" style="margin-top:8px">Your demo trades and PnL are saved — come back any time with the same nickname.</p>
+      </div>` : `
       <div class="card">
         <h3>Deposit</h3>
         <div class="seg" id="dep-method-seg"><button data-dm="momo" class="active">📱 Mobile Money</button><button data-dm="crypto">₿ Crypto (Binance, OKX, wallets)</button></div>
@@ -807,15 +871,23 @@ function viewWallet(el, isUpdate) {
       <div class="card">
         <h3>Withdraw</h3>
         <p class="sub">For your security, sending money is confirmed with words from your secret phrase. The operator then pays you from the Admin Treasury.</p>
+        <div class="seg" id="wd-method-seg"><button data-wm="momo" class="active">📱 Mobile Money</button><button data-wm="crypto">₿ Crypto wallet</button></div>
         <div id="wd-form">
           <div class="field" style="margin-top:10px"><label>Amount (<span class="wd-cur">UGX</span>)</label><input id="wd-amount" type="number" inputmode="numeric" placeholder="50000" /><div class="muted" style="font-size:11px;margin-top:4px" id="wd-hint"></div></div>
           <div class="field"><label>Mobile money number (with country code)</label><input id="wd-phone" inputmode="tel" placeholder="25677xxxxxxx / 2547xxxxxxxx" /></div>
           <button id="btn-withdraw" class="btn ghost">Continue — verify with phrase</button>
         </div>
+        <div id="wd-crypto" class="hidden">
+          <p class="sub">Get paid in USDT or BTC straight to your own wallet (Binance, OKX, Trust, any address on that network).</p>
+          <div class="field" style="margin-top:10px"><label>Asset</label><div class="seg" id="wd-asset-seg"></div></div>
+          <div class="field"><label>Your wallet address (must match the network)</label><input id="wd-addr" placeholder="paste your address" style="font-size:12px" /></div>
+          <div class="field"><label>Amount (USD)</label><input id="wd-usd" type="number" step="any" inputmode="decimal" placeholder="50" /><div class="muted" style="font-size:11px;margin-top:4px" id="wd-crypto-note"></div></div>
+          <button id="btn-withdraw-crypto" class="btn ghost">Continue — verify with phrase</button>
+        </div>
         <div id="wd-confirm" class="hidden"></div>
         <div id="my-withdrawals" style="margin-top:10px"></div>
-      </div>
-      <div class="card"><h3>My performance</h3><div id="perf-box" class="muted">…</div></div>
+      </div>`;
+    const accountCards = demo ? '' : `
       <div class="card">
         <h3>Verify your ID — higher limits</h3>
         <div id="kyc-box"></div>
@@ -830,12 +902,26 @@ function viewWallet(el, isUpdate) {
         <h3>Invite friends — earn together</h3>
         <p class="sub">Share your code. When a friend signs up with it, you both receive a bonus credited to your balances.</p>
         <div id="ref-box" class="muted" style="font-size:14px"></div>
-      </div>
+      </div>`;
+    el.innerHTML = `
+      ${moneyCards}
+      <div class="card"><h3>My performance</h3><div id="perf-box" class="muted">…</div></div>
+      ${accountCards}
       <div class="card"><h3>History</h3><div id="tx-list"></div></div>`;
     el.dataset.tabMatch = '1';
     $('#btn-deposit').onclick = submitDeposit;
     $('#btn-withdraw').onclick = prepareWithdrawal;
+    $('#btn-withdraw-crypto').onclick = prepareWithdrawal;
     $('#btn-save-phone').onclick = savePhone;
+    el.querySelectorAll('[data-wm]').forEach((b) => {
+      b.onclick = () => {
+        el.querySelectorAll('[data-wm]').forEach((x) => x.classList.toggle('active', x === b));
+        const cm = b.dataset.wm === 'crypto';
+        $('#wd-form').classList.toggle('hidden', cm);
+        $('#wd-crypto').classList.toggle('hidden', !cm);
+        if (cm) loadWdCryptoAssets();
+      };
+    });
     el.querySelectorAll('[data-net]').forEach((b) => {
       b.onclick = () => el.querySelectorAll('[data-net]').forEach((x) => x.classList.toggle('active', x === b));
     });
@@ -850,8 +936,10 @@ function viewWallet(el, isUpdate) {
     });
     S.depAsset = S.depAsset || null;
   }
-  renderKycBox();
-  renderRefBox();
+  if (!S.user?.demo) {
+    renderKycBox();
+    renderRefBox();
+  }
   const perf = S.perf;
   const pb = $('#perf-box');
   if (pb && perf) {
@@ -891,7 +979,7 @@ function viewWallet(el, isUpdate) {
     api('withdrawals').then((r) => {
       wds.innerHTML = r.withdrawals.slice(0, 5).map((w) => `
         <div class="row" style="font-size:13px">
-          <span>${money(w.amount)} → ${esc(w.phone)}</span>
+          <span>${w.method === 'crypto' ? `₿ ${w.asset} ($${w.amountUsd}) → <code style="font-size:11px">${esc(String(w.address).slice(0, 12))}…</code>${w.txId ? ` <a class="link" href="${esc(w.explorer || '#')}" target="_blank" rel="noopener">tx ↗</a>` : ''}` : `${money(w.amount)} → ${esc(w.phone)}`}</span>
           <span class="badge ${w.status}">${w.status}</span>
         </div>`).join('');
     }).catch(() => {});
@@ -991,6 +1079,32 @@ async function loadCryptoAssets() {
   } catch (e) { /* wallets endpoint not available */ }
 }
 
+async function loadWdCryptoAssets() {
+  try {
+    const r = await api('wallets');
+    S.cryptoAssets = r.assets || [];
+    S.usdUgx = r.usdUgx;
+    const seg = $('#wd-asset-seg');
+    if (!seg) return;
+    if (!S.cryptoAssets.length) {
+      seg.innerHTML = '<span class="muted">No crypto assets available for payouts yet</span>';
+      return;
+    }
+    if (!S.wdAsset || !S.cryptoAssets.some((a) => a.id === S.wdAsset)) S.wdAsset = S.cryptoAssets[0].id;
+    seg.innerHTML = S.cryptoAssets.map((a) => `<button data-wasset="${a.id}" class="${a.id === S.wdAsset ? 'active' : ''}">${a.id.replace('USDT-', 'USDT ')}</button>`).join('');
+    seg.querySelectorAll('[data-wasset]').forEach((b) => {
+      b.onclick = () => { S.wdAsset = b.dataset.wasset; loadWdCryptoAssets(); };
+    });
+    const a = S.cryptoAssets.find((x) => x.id === S.wdAsset);
+    const upd = () => {
+      const usd = Number($('#wd-usd').value || 0);
+      $('#wd-crypto-note').textContent = S.usdUgx ? `≈ ${fmt(usd * S.usdUgx)} UGX — 1% network fee, you receive ≈ ${fmt(usd * S.usdUgx * 0.99)} UGX in ${a.id.replace('USDT-', 'USDT ')}` : '';
+    };
+    upd();
+    $('#wd-usd').oninput = upd;
+  } catch (e) { /* wallets endpoint not available */ }
+}
+
 async function submitDeposit() {
   const cryptoMode = $('#dep-crypto') && !$('#dep-crypto').classList.contains('hidden');
   if (cryptoMode) {
@@ -1020,27 +1134,46 @@ async function submitDeposit() {
 }
 
 async function prepareWithdrawal() {
+  const cryptoMode = $('#wd-crypto') && !$('#wd-crypto').classList.contains('hidden');
+  if (cryptoMode) {
+    const asset = S.wdAsset;
+    const address = $('#wd-addr').value.trim();
+    const amountUsd = Number($('#wd-usd').value);
+    if (!asset) return toast('Choose an asset', true);
+    if (address.length < 20) return toast('Paste your wallet address', true);
+    if (!(amountUsd >= 10)) return toast('Minimum crypto withdrawal is 10 USD', true);
+    try {
+      const r = await api('withdrawals/prepare', 'POST', { method: 'crypto', asset, address, amountUsd });
+      S.wdTxn = { txnId: r.txnId, crypto: true };
+      showWdConfirm(r, `sending ${amountUsd} USD in ${asset} to <code style="font-size:11px">${esc(address)}</code>`);
+    } catch (e) { toast(e.message, true); }
+    return;
+  }
   const amount = toUgx(Number($('#wd-amount').value));
   const phone = $('#wd-phone').value.trim();
   try {
     const r = await api('withdrawals/prepare', 'POST', { amountUgx: amount, phone });
     S.wdTxn = { txnId: r.txnId, amount, phone };
-    const conf = $('#wd-confirm');
-    conf.classList.remove('hidden');
-    conf.innerHTML = `
-      <hr class="divider" />
-      <h3 style="font-size:14px">Confirm sending ${money(amount)} to ${esc(r.phone || phone)}</h3>
-      <p class="muted" style="font-size:12px;margin:6px 0 10px">Enter these words from your secret phrase, in this order:</p>
-      ${r.positions.map((p, i) => `<div class="field"><label>Word #${p}</label><input id="wd-word-${i}" autocomplete="off" autocapitalize="none" placeholder="word ${p}" /></div>`).join('')}
-      <div id="wd-error" class="error"></div>
-      <div class="row">
-        <button id="btn-wd-confirm" class="btn primary" style="margin-top:0">Confirm &amp; submit</button>
-        <button id="btn-wd-cancel" class="btn ghost" style="margin-top:0">Cancel</button>
-      </div>`;
-    $('#btn-wd-confirm').onclick = confirmWithdrawal;
-    $('#btn-wd-cancel').onclick = () => { conf.classList.add('hidden'); conf.innerHTML = ''; };
-    conf.scrollIntoView({ behavior: 'smooth' });
+    showWdConfirm(r, `sending ${money(amount)} to ${esc(r.phone || phone)}`);
   } catch (e) { toast(e.message, true); }
+}
+
+function showWdConfirm(r, descHtml) {
+  const conf = $('#wd-confirm');
+  conf.classList.remove('hidden');
+  conf.innerHTML = `
+    <hr class="divider" />
+    <h3 style="font-size:14px">Confirm ${descHtml}</h3>
+    <p class="muted" style="font-size:12px;margin:6px 0 10px">Enter these words from your secret phrase, in this order:</p>
+    ${r.positions.map((p, i) => `<div class="field"><label>Word #${p}</label><input id="wd-word-${i}" autocomplete="off" autocapitalize="none" placeholder="word ${p}" /></div>`).join('')}
+    <div id="wd-error" class="error"></div>
+    <div class="row">
+      <button id="btn-wd-confirm" class="btn primary" style="margin-top:0">Confirm &amp; submit</button>
+      <button id="btn-wd-cancel" class="btn ghost" style="margin-top:0">Cancel</button>
+    </div>`;
+  $('#btn-wd-confirm').onclick = confirmWithdrawal;
+  $('#btn-wd-cancel').onclick = () => { conf.classList.add('hidden'); conf.innerHTML = ''; };
+  conf.scrollIntoView({ behavior: 'smooth' });
 }
 
 async function confirmWithdrawal() {
@@ -1057,7 +1190,9 @@ async function confirmWithdrawal() {
     conf.classList.add('hidden');
     conf.innerHTML = '';
     $('#wd-form').classList.remove('hidden');
+    $('#wd-crypto').classList.add('hidden');
     $('#wd-amount').value = ''; $('#wd-phone').value = '';
+    $('#wd-addr').value = ''; $('#wd-usd').value = '';
     refreshMe();
   } catch (e) {
     const err = $('#wd-error');
@@ -1090,7 +1225,7 @@ function viewAdmin(el, isUpdate) {
           <span><input id="feed-poll" type="number" min="2000" step="500" style="width:110px" /><button id="btn-feed-poll" class="btn small primary">Set</button></span>
         </div>
       </div>
-      <div class="card"><h3>₿ Crypto deposit wallets</h3><p class="sub">Paste your own receiving addresses. Users on Binance, OKX or any wallet send here and submit the TxID; USDT-TRC20 and BTC are auto-verified on-chain.</p><div id="admin-wallets"></div><button id="btn-save-wallets" class="btn primary" style="margin-top:8px">Save addresses</button></div>
+      <div class="card"><h3>₿ Crypto deposit wallets</h3><p class="sub">Paste your own receiving addresses. Users on Binance, OKX or any wallet send here and submit the TxID; USDT-TRC20 and BTC are auto-verified on-chain.</p><div id="admin-wallets"></div><button id="btn-save-wallets" class="btn primary" style="margin-top:8px">Save addresses</button><div id="autopay-status" class="muted" style="font-size:11px;margin-top:8px"></div></div>
       <div class="card"><h3>Pending deposits</h3><div id="admin-deposits"></div></div>
       <div class="card"><h3>Pending withdrawals</h3><div id="admin-withdrawals"></div></div>
       <div class="card"><h3>ID verifications (KYC)</h3><div id="admin-kyc"></div></div>
@@ -1146,7 +1281,11 @@ function viewAdmin(el, isUpdate) {
   }
 
   api('admin/watchtower').then((w) => {
-    S.adminBots = w.bots; S.adminTreasury = w.treasury;
+    S.adminBots = w.bots; S.adminTreasury = w.treasury; S.autopay = w.autopay;
+    const ap = $('#autopay-status');
+    if (ap) ap.textContent = w.autopay?.configured
+      ? '⚡ Binance auto-pay: connected — you can submit crypto payouts from pending withdrawals'
+      : 'Binance auto-pay: not connected — set BINANCE_API_KEY and BINANCE_API_SECRET on the server to submit payouts automatically (payouts stay manual until then)';
     const st = $('#wt-stats');
     if (!st) return;
     st.innerHTML = `
@@ -1281,14 +1420,17 @@ function viewAdmin(el, isUpdate) {
     if (!pend.length) { el2.innerHTML = '<div class="empty">No pending withdrawals</div>'; return; }
     el2.innerHTML = pend.map((x) => `
       <div class="pos-row">
-        <div class="row"><b>${esc(x.username)}</b><span>${fmt(x.amount)} UGX → ${esc(x.phone)}</span></div>
+        <div class="row"><b>${esc(x.username)}</b><span>${x.method === 'crypto' ? `₿ ${x.asset} — $${x.amountUsd} (net ${fmt(x.netUgx)} UGX after fee) → <code style="font-size:11px">${esc(x.address)}</code>` : `${fmt(x.amount)} UGX → ${esc(x.phone)}`}</span></div>
+        ${x.method === 'crypto' ? `<div class="row muted" style="font-size:11px">Send ${x.amountUsd} USD in ${x.asset} to this address, then paste the payout TxID when approving.</div>` : ''}
         <div class="row" style="margin-top:8px">
+          ${x.method === 'crypto' && S.autopay?.configured ? `<button class="btn small" data-autopay-wd="${x.id}">⚡ Auto-pay via Binance</button>` : ''}
           <button class="btn small primary" data-pay-wd="${x.id}">✓ Paid &amp; approve</button>
           <button class="btn small sell" data-reject-wd="${x.id}">✕ Reject</button>
         </div>
       </div>`).join('');
     el2.querySelectorAll('[data-pay-wd]').forEach((b) => b.onclick = () => reviewWithdrawal(b.dataset.payWd, true));
     el2.querySelectorAll('[data-reject-wd]').forEach((b) => b.onclick = () => reviewWithdrawal(b.dataset.rejectWd, false));
+    el2.querySelectorAll('[data-autopay-wd]').forEach((b) => b.onclick = () => autoPayWithdrawal(b.dataset.autopayWd));
   }).catch(() => {});
 }
 
@@ -1297,8 +1439,18 @@ async function reviewDeposit(id, approve) {
   catch (e) { toast(e.message, true); }
 }
 
+async function autoPayWithdrawal(id) {
+  try { const r = await api(`admin/withdrawals/${id}/autopay`, 'POST', {}); toast('⚡ Submitted to Binance' + (r.withdrawal.txId ? ' — tx recorded, verify then approve' : ' — confirm it arrived, then approve')); renderTab('admin', true); }
+  catch (e) { toast(e.message, true); }
+}
+
 async function reviewWithdrawal(id, approve) {
-  try { await api(`admin/withdrawals/${id}/review`, 'POST', { approve }); toast(approve ? 'Withdrawal paid from treasury' : 'Withdrawal rejected & refunded'); renderTab('admin', true); }
+  let txId;
+  if (approve) {
+    txId = prompt('Payout TxID (paste after sending on-chain — optional, Mobile Money payouts can leave blank):');
+    if (txId === null) return;
+  }
+  try { await api(`admin/withdrawals/${id}/review`, 'POST', { approve, txId }); toast(approve ? 'Withdrawal paid from treasury' : 'Withdrawal rejected & refunded'); renderTab('admin', true); }
   catch (e) { toast(e.message, true); }
 }
 
@@ -1355,6 +1507,9 @@ $('#btn-loc-detected').onclick = () => {
 $('#btn-loc-override').onclick = () => register(true);
 
 $('#btn-login').onclick = startLogin;
+$('#btn-demo').onclick = enterDemo;
+$('#demo-nick').addEventListener('keydown', (e) => { if (e.key === 'Enter') enterDemo(); });
+$('#demo-exit').onclick = (e) => { e.preventDefault(); logout(); };
 $('#btn-register').onclick = register;
 $('#btn-verify').onclick = verifyLogin;
 $('#btn-challenge-back').onclick = () => showAuthStep('username');

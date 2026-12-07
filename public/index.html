@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0b1210" />
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b1210" />
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f6f4" />
   <title>AGROTRADE — Trade Agricultural Prices</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
@@ -14,18 +15,37 @@
     <defs>
       <symbol id="i-chart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16"/><rect x="4.5" y="9" width="5" height="7" rx="1"/><path d="M17 4v16"/><rect x="14.5" y="6" width="5" height="7" rx="1"/></symbol>
       <symbol id="i-bolt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 5 13.5h6L10 22l9-12.5h-6L13 2z"/></symbol>
+      <symbol id="i-swap" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13"/><path d="M14 4.5 17.5 8 14 11.5"/><path d="M20 16H7"/><path d="M10 12.5 6.5 16l3.5 3.5"/></symbol>
+      <symbol id="i-coins" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="5.5"/><path d="M13.8 11.2a5.5 5.5 0 1 1-6.6 6.6"/></symbol>
+      <symbol id="i-wallet" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="3"/><path d="M3 10h18"/><path d="M15.5 15.5h2"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5.2c0 4.4-3 8.3-7 9.8-4-1.5-7-5.4-7-9.8V6l7-3z"/><path d="M9.2 12l2 2 3.6-4"/></symbol>
       <symbol id="i-sprout" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21v-8"/><path d="M12 13c0-4.2-3.1-6.3-7.2-6.3 0 4.2 3.1 6.3 7.2 6.3z"/><path d="M12 13c0-4.2 3.1-6.3 7.2-6.3 0 4.2-3.1 6.3-7.2 6.3z"/></symbol>
+      <symbol id="i-corn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="10.5" rx="4.3" ry="7"/><path d="M12 3.5v14"/><path d="M9.6 5.5c.7 2.2.7 9.8 0 12"/><path d="M14.4 5.5c-.7 2.2-.7 9.8 0 12"/><path d="M8.2 18.5c1.8 2 5.8 2 7.6 0"/></symbol>
+      <symbol id="i-beans" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="8.5" cy="9.8" rx="3" ry="4.4" transform="rotate(-28 8.5 9.8)"/><path d="M7.4 6.8c.9 1 .9 4.8 0 5.9"/><ellipse cx="15.5" cy="14.6" rx="3" ry="4.4" transform="rotate(-28 15.5 14.6)"/><path d="M14.4 11.6c.9 1 .9 4.8 0 5.9"/></symbol>
+      <symbol id="i-coffee" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9h11v4.8A5.2 5.2 0 0 1 10.8 19h-.6A5.2 5.2 0 0 1 5 13.8V9z"/><path d="M16 10.2h1.6a2.4 2.4 0 0 1 0 4.8H16"/><path d="M8.3 5.6c0-1 .9-1.1.9-2.1"/><path d="M12 5.6c0-1 .9-1.1.9-2.1"/></symbol>
+      <symbol id="i-rice" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12.5h15a7.5 7.5 0 0 1-15 0z"/><path d="M8.5 9c0-1.4.9-1.5.9-2.9"/><path d="M13.5 9c0-1.4.9-1.5.9-2.9"/><path d="M6 19.5h12"/></symbol>
+      <symbol id="i-soy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18.5C6 10.5 12 5.5 19 5.5c0 7.5-5.2 13-13 13z"/><circle cx="10.8" cy="13.4" r="1.4"/><circle cx="14.4" cy="9.6" r="1.4"/></symbol>
     </defs>
   </svg>
   <div id="app">
     <!-- Login screen -->
     <section id="auth-screen" class="screen">
       <div class="auth-card">
-        <div class="logo">🌾 AGROTRADE</div>
+        <div class="logo logo-row"><svg class="logo-ic" aria-hidden="true"><use href="#i-sprout"/></svg>AGROTRADE</div>
         <p class="tagline">Trade maize, beans, coffee, rice &amp; soybean prices. Cash-settled in your local currency. No delivery, pure price.</p>
 
         <!-- Step 1: username -->
         <div id="auth-step-username">
+          <div class="demo-card">
+            <b>🧪 Just exploring?</b>
+            <div class="muted" style="font-size:12px;margin:4px 0 8px">Enter a demo account with 1,000,000 UGX practice money — no signup, no phrase, no risk. Your demo trades are saved for next time.</div>
+            <div class="row" style="gap:8px">
+              <input id="demo-nick" autocomplete="off" placeholder="pick a nickname" style="flex:1" />
+              <button id="btn-demo" class="btn small primary" style="margin:0">Enter demo</button>
+            </div>
+            <div id="demo-error" class="error"></div>
+          </div>
+          <div class="or-sep"><span>or use a real account</span></div>
           <div class="field"><label>Username</label><input id="auth-username" autocomplete="username" placeholder="e.g. joseph" /></div>
           <div class="field" id="country-field">
             <label>Country <span class="muted" id="loc-detect-note"></span></label>
@@ -74,7 +94,7 @@
     <!-- Main app -->
     <section id="main-screen" class="screen hidden">
       <header class="topbar">
-        <div class="logo small">🌾 AGROTRADE</div>
+        <div class="logo small logo-row"><svg class="logo-ic" style="width:19px;height:19px" aria-hidden="true"><use href="#i-sprout"/></svg>AGROTRADE</div>
         <div class="topbar-right">
           <div class="balance-box">
             <span class="balance-label">Balance</span>
@@ -83,16 +103,17 @@
           <button id="btn-logout" class="icon-btn" title="Log out">⏻</button>
         </div>
       </header>
+      <div id="demo-banner" class="demo-banner hidden">🧪 DEMO — practice money only. <a href="#" id="demo-exit" class="link">Exit demo</a></div>
       <div id="paused-banner" class="paused-banner hidden">⏸ Market paused by admin</div>
       <div id="closed-banner" class="paused-banner hidden">🔒 Market closed — trading opens Monday 00:00 EAT</div>
       <main id="view"></main>
       <nav class="bottom-nav">
-        <button data-tab="markets" class="nav-btn active">📈 Markets</button>
-        <button data-tab="trade" class="nav-btn">⚡ Trade</button>
-        <button data-tab="swap" class="nav-btn">🔁 Swap</button>
-        <button data-tab="earn" class="nav-btn">💰 Earn</button>
-        <button data-tab="wallet" class="nav-btn">👛 Wallet</button>
-        <button data-tab="admin" class="nav-btn admin-only hidden">🛡 Watchtower</button>
+        <button data-tab="markets" class="nav-btn active"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg><span class="nav-label">Markets</span></button>
+        <button data-tab="trade" class="nav-btn"><svg class="ic" aria-hidden="true"><use href="#i-bolt"/></svg><span class="nav-label">Trade</span></button>
+        <button data-tab="swap" class="nav-btn"><svg class="ic" aria-hidden="true"><use href="#i-swap"/></svg><span class="nav-label">Swap</span></button>
+        <button data-tab="earn" class="nav-btn"><svg class="ic" aria-hidden="true"><use href="#i-coins"/></svg><span class="nav-label">Earn</span></button>
+        <button data-tab="wallet" class="nav-btn"><svg class="ic" aria-hidden="true"><use href="#i-wallet"/></svg><span class="nav-label">Wallet</span></button>
+        <button data-tab="admin" class="nav-btn admin-only hidden"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg><span class="nav-label">Watchtower</span></button>
       </nav>
     </section>
 

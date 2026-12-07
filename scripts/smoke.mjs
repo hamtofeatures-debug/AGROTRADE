@@ -237,6 +237,25 @@ console.log('re-login with fresh sample ok');
   console.log('risk limits: maxLeverage', me.risk.maxLeverage + 'x, notional cap ->', huge.error);
 }
 
+// ---- demo accounts: chosen at the entry screen, separate from real accounts ----
+{
+  const dlog = await j('/auth/demo', 'POST', { username: 'joseph' });
+  if (dlog.error) throw new Error('demo login failed: ' + dlog.error);
+  if (!dlog.user.demo || !dlog.user.username.startsWith('demo_')) throw new Error('demo flags wrong');
+  if (dlog.user.paper.balance !== 1_000_000) throw new Error('demo paper balance must be 1M, got ' + dlog.user.paper.balance);
+  const dme = await j('/me', 'GET', null, dlog.token);
+  if (dme.user.demo !== true) throw new Error('/me must carry demo flag');
+  const dOrder = await j('/paper/order', 'POST', { pair: 'MAIZE-BEANS', side: 'short', notionalUgx: 50_000, leverage: 2 }, dlog.token);
+  if (!dOrder.position) throw new Error('demo paper order failed: ' + JSON.stringify(dOrder));
+  const dDep = await j('/deposits', 'POST', { amountUgx: 100_000, network: 'mtn', txId: 'DEMO123456' }, dlog.token);
+  if (!dDep.error || !/Demo/.test(dDep.error)) throw new Error('demo deposit must be blocked, got: ' + JSON.stringify(dDep));
+  const dChal = await j('/auth/challenge', 'POST', { username: 'demo_joseph' });
+  if (!dChal.error || !/demo/.test(dChal.error)) throw new Error('demo phrase login must be blocked, got: ' + JSON.stringify(dChal));
+  const dme2 = await j('/me', 'GET', null, dlog.token);
+  if (dme2.user.paper.positions.length !== 1) throw new Error('demo practice position must persist');
+  console.log('demo account: entry login + 1M paper + practice trade + real-money blocked + phrase login blocked ok');
+}
+
 // ---- practice (paper) trading ----
 {
   const po = await j('/paper/order', 'POST', { pair: 'MAIZE-BEANS', side: 'long', notionalUgx: 100_000, leverage: 2 }, T);
@@ -316,6 +335,38 @@ console.log('re-login with fresh sample ok');
   const balAfter = (await j('/me', 'GET', null, CT)).user.balance;
   if (!(balAfter > balBefore)) throw new Error('balance not credited after approval');
   console.log('crypto deposits: admin wallets + GET /wallets + pending request + offline gate + manual approval ok (+' + (balAfter - balBefore).toFixed(0) + ' UGX)');
+}
+
+// ---- crypto withdrawals: prepare (phrase challenge) -> confirm -> operator pays on-chain & approves ----
+{
+  const badAddr = await j('/withdrawals/prepare', 'POST', { method: 'crypto', asset: 'USDT-TRC20', address: 'not-a-real-address', amountUsd: 10 }, T);
+  if (!badAddr.error) throw new Error('invalid address must be rejected at prepare');
+  const tooSmall = await j('/withdrawals/prepare', 'POST', { method: 'crypto', asset: 'USDT-TRC20', address: 'TUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU', amountUsd: 5 }, T);
+  if (!tooSmall.error || !/10 USD/.test(tooSmall.error)) throw new Error('crypto withdrawal minimum must be enforced');
+  const me0 = await j('/me', 'GET', null, T);
+  const prep = await j('/withdrawals/prepare', 'POST', { method: 'crypto', asset: 'USDT-TRC20', address: 'TUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU', amountUsd: 10 }, T);
+  if (prep.error) throw new Error('crypto wd prepare failed: ' + prep.error);
+  const words = prep.positions.map((p) => USER_PHRASE[p - 1]);
+  const conf = await j('/withdrawals/confirm', 'POST', { txnId: prep.txnId, words }, T);
+  if (conf.error) throw new Error('crypto wd confirm failed: ' + conf.error);
+  const w = conf.withdrawal;
+  if (w.status !== 'pending' || w.method !== 'crypto' || !w.address) throw new Error('crypto wd not pending: ' + JSON.stringify(w));
+  if (Math.abs(w.feeUgx - w.amount * 0.01) > 1 || Math.abs(w.netUgx - (w.amount - w.feeUgx)) > 1) throw new Error('fee must be 1% of amount');
+  const me1 = await j('/me', 'GET', null, T);
+  if (!(me1.user.balance < me0.user.balance)) throw new Error('balance not deducted at request');
+  const tr0 = (await j('/admin/withdrawals', 'GET', null, A)).treasuryBalance;
+  const ap = await j(`/admin/withdrawals/${w.id}/autopay`, 'POST', {}, A);
+  if (!ap.error || !/BINANCE_API_KEY/.test(ap.error)) throw new Error('autopay without keys must fail cleanly, got: ' + JSON.stringify(ap));
+  const wt0 = await j('/admin/watchtower', 'GET', null, A);
+  if (wt0.autopay?.configured !== false) throw new Error('watchtower must expose autopay status');
+  console.log('autopay: not-configured gate + watchtower status ok (set BINANCE_API_KEY/SECRET to enable)');
+  const appr = await j(`/admin/withdrawals/${w.id}/review`, 'POST', { approve: true, txId: 'SMOKEPAYOUTTXHASH0001' }, A);
+  if (appr.error) throw new Error('crypto wd approve failed: ' + JSON.stringify(appr));
+  if (!appr.withdrawal.txId || !appr.withdrawal.explorer) throw new Error('payout txId/explorer not recorded');
+  const tr1 = (await j('/admin/withdrawals', 'GET', null, A)).treasuryBalance;
+  const netExpected = w.amount - w.feeUgx;
+  if (Math.abs((tr0 - tr1) - netExpected) > 1) throw new Error(`treasury must be debited net (${tr0 - tr1} vs ${netExpected})`);
+  console.log('crypto withdrawals: address/minimum gates + phrase confirm + balance hold + operator payout tx + net treasury debit ok');
 }
 
 // ---- PWA assets served ----
