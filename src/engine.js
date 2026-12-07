@@ -42,6 +42,9 @@ const PRICE_POLL_DEFAULT_MS = Number(process.env.AGRO_PRICE_POLL_MS) || 2000;
 const PRICE_FEED_OFFLINE = process.env.AGRO_PRICE_OFFLINE === '1';
 const PRICE_BACKOFF_MAX_MS = 5 * 60_000; // on repeated failures, slow down to 5 min
 const CRYPTO_ASSETS = require('./chaincheck').ASSETS;
+const { isValidAddress } = require('./chaincheck');
+const CRYPTO_WITHDRAW_MIN_USD = 10;      // network fees make tiny crypto payouts wasteful
+const CRYPTO_WITHDRAW_FEE_PCT = 1;       // covers the operator's on-chain network fee + spread; kept by treasury
 
 // ---- trading hours: open Monday 00:00, close Saturday 00:00 (East Africa Time) ----
 const MARKET_TZ_OFFSET_HOURS = 3;                    // Africa/Kampala (EAT, UTC+3, no DST)
@@ -1017,6 +1020,46 @@ class Engine {
     };
     this.state.withdrawals.unshift(w);
     this.logTx(user, 'withdraw_pending', -amount, `Withdrawal request to ${w.phone}`);
+    this.save();
+    return { ok: true, withdrawal: w };
+  }
+
+  requestCryptoWithdrawal(user, { asset, address, amountUsd }) {
+    const cfg = CRYPTO_ASSETS[asset];
+    if (!cfg) return { error: 'Unsupported asset' };
+    if (!this.state.cryptoWallets[asset]) return { error: 'This asset is not available for payouts yet — contact support' };
+    const addr = String(address || '').trim();
+    if (!isValidAddress(asset, addr)) return { error: `That does not look like a valid ${cfg.network} address` };
+    const usd = round(Number(amountUsd) || 0, 2);
+    if (usd < CRYPTO_WITHDRAW_MIN_USD) return { error: `Minimum crypto withdrawal is ${CRYPTO_WITHDRAW_MIN_USD} USD` };
+    const usdUgx = this.usdUgxRate();
+    const amountUgx = round(usd * usdUgx, 2);
+    const cap = this.kycLimitUgx(user, 'withdraw');
+    if (this.dailyFlowUgx(user, 'withdraw') + amountUgx > cap) {
+      return { error: `Daily withdrawal limit for your verification level is ${fmtFee(cap)} UGX. Verify your ID in the Wallet tab to raise it.` };
+    }
+    if (user.balance < amountUgx) return { error: 'Insufficient balance' };
+    const feeUgx = round(amountUgx * CRYPTO_WITHDRAW_FEE_PCT / 100, 2);
+    const netUgx = round(amountUgx - feeUgx, 2);
+    user.balance = round(user.balance - amountUgx, 2);
+    const w = {
+      id: newId('wd'),
+      userId: user.id,
+      username: user.username,
+      method: 'crypto',
+      asset,
+      address: addr,
+      amountUsd: usd,
+      amount: amountUgx,
+      feeUgx,
+      netUgx,
+      status: 'pending',
+      createdAt: now(),
+    };
+    this.state.withdrawals.unshift(w);
+    this.logTx(user, 'withdraw_pending', -amountUgx, `Crypto withdrawal request (${asset} → ${addr.slice(0, 10)}…, ${usd} USD, net ${netUgx.toFixed(0)} UGX after ${CRYPTO_WITHDRAW_FEE_PCT}% fee)`);
+    this.notifyUser(user, `AGROTRADE: crypto withdrawal request of ${usd} USD (${asset}) received. It will be paid to your address after operator review.`);
+    this.audit('crypto_withdrawal_request', user.username, `${asset} $${usd} → ${addr.slice(0, 14)}…`);
     this.save();
     return { ok: true, withdrawal: w };
   }
