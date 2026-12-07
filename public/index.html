@@ -13,6 +13,7 @@
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
     <defs>
+      <symbol id="i-globe" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="12" cy="12" r="9.2"/><ellipse cx="12" cy="12" rx="4.2" ry="9.2"/><path d="M3.2 12h17.6"/><path d="M4.9 7.2c2.1 1.5 12.1 1.5 14.2 0"/><path d="M4.9 16.8c2.1-1.5 12.1-1.5 14.2 0"/></g><g fill="currentColor" stroke="none"><circle cx="12" cy="2.8" r="1.5"/><circle cx="7.8" cy="7.2" r="1.2"/><circle cx="16.6" cy="8.3" r="1.2"/><circle cx="9.4" cy="14.4" r="1.2"/><circle cx="16.1" cy="16.8" r="1.2"/><circle cx="12" cy="21.2" r="1.5"/></g><g fill="none" stroke="currentColor" stroke-width="0.9" stroke-linecap="round"><path d="M12 4.3 7.8 7.2"/><path d="m12 4.3 4.6 4"/><path d="m7.8 7.2 1.6 7.2"/><path d="m16.6 8.3-.5 8.5"/><path d="m9.4 14.4 6.7-6.1"/><path d="m9.4 14.4 6.7 2.4"/><path d="m12 19.7 4.1-2.9"/><path d="m12 19.7-2.6-5.3"/></g></symbol>
       <symbol id="i-chart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16"/><rect x="4.5" y="9" width="5" height="7" rx="1"/><path d="M17 4v16"/><rect x="14.5" y="6" width="5" height="7" rx="1"/></symbol>
       <symbol id="i-bolt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 5 13.5h6L10 22l9-12.5h-6L13 2z"/></symbol>
       <symbol id="i-swap" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13"/><path d="M14 4.5 17.5 8 14 11.5"/><path d="M20 16H7"/><path d="M10 12.5 6.5 16l3.5 3.5"/></symbol>
@@ -31,20 +32,24 @@
     <!-- Login screen -->
     <section id="auth-screen" class="screen">
       <div class="auth-card">
-        <div class="logo logo-row"><svg class="logo-ic" aria-hidden="true"><use href="#i-sprout"/></svg>AGROTRADE</div>
+        <div class="logo logo-row"><svg class="logo-ic" aria-hidden="true"><use href="#i-globe"/></svg>AGROTRADE</div>
         <p class="tagline">Trade maize, beans, coffee, rice &amp; soybean prices. Cash-settled in your local currency. No delivery, pure price.</p>
 
-        <!-- Step 1: username -->
-        <div id="auth-step-username">
-          <div class="demo-card">
-            <b>🧪 Just exploring?</b>
-            <div class="muted" style="font-size:12px;margin:4px 0 8px">Open a demo account with 1,000,000 UGX practice money — just a username and password, no phrase, no risk. Your demo trades are saved for next time.</div>
-            <input id="demo-user" autocomplete="off" placeholder="demo username" style="width:100%" />
-            <input id="demo-pass" type="password" placeholder="demo password (min 4 characters)" style="width:100%;margin-top:8px" />
-            <button id="btn-demo" class="btn small primary" style="margin-top:8px;width:100%">Enter demo</button>
-            <div id="demo-error" class="error"></div>
-          </div>
-          <div class="or-sep"><span>or use a real account</span></div>
+        <!-- Step 0: choose real or demo -->
+        <div id="auth-step-choice">
+          <button id="btn-choice-real" class="choice-card">
+            <svg class="choice-ic" aria-hidden="true"><use href="#i-shield"/></svg>
+            <span class="choice-txt"><b>Real account</b><small>Trade with real money — deposits &amp; withdrawals, secured by your 12-word phrase.</small></span>
+          </button>
+          <button id="btn-choice-demo" class="choice-card">
+            <svg class="choice-ic" aria-hidden="true"><use href="#i-coins"/></svg>
+            <span class="choice-txt"><b>Demo account</b><small>Practice with 1,000,000 UGX paper money — just a username and password, no risk.</small></span>
+          </button>
+        </div>
+
+        <!-- Step 1: real account (username) -->
+        <div id="auth-step-username" class="hidden">
+          <button id="btn-back-choice-real" class="back-choice">← All account types</button>
           <div class="field"><label>Username</label><input id="auth-username" autocomplete="username" placeholder="e.g. joseph" /></div>
           <div class="field" id="country-field">
             <label>Country <span class="muted" id="loc-detect-note"></span></label>
@@ -65,6 +70,19 @@
           <div id="auth-error" class="error"></div>
           <button id="btn-login" class="btn primary">Log in</button>
           <button id="btn-register" class="btn ghost">Create account</button>
+        </div>
+
+        <!-- Step 1d: demo login -->
+        <div id="auth-step-demo" class="hidden">
+          <button id="btn-back-choice-demo" class="back-choice">← All account types</button>
+          <div class="demo-card">
+            <b>🧪 Demo account</b>
+            <div class="muted" style="font-size:12px;margin:4px 0 8px">1,000,000 UGX practice money — no phrase, no risk. Your demo trades are saved for next time.</div>
+            <input id="demo-user" autocomplete="off" placeholder="demo username" style="width:100%" />
+            <input id="demo-pass" type="password" placeholder="demo password (min 4 characters)" style="width:100%;margin-top:8px" />
+            <button id="btn-demo" class="btn small primary" style="margin-top:8px;width:100%">Enter demo</button>
+            <div id="demo-error" class="error"></div>
+          </div>
         </div>
 
         <!-- Step 2a: your phrase (registration) -->
@@ -92,7 +110,7 @@
     <!-- Main app -->
     <section id="main-screen" class="screen hidden">
       <header class="topbar">
-        <div class="logo small logo-row"><svg class="logo-ic" style="width:19px;height:19px" aria-hidden="true"><use href="#i-sprout"/></svg>AGROTRADE</div>
+        <div class="logo small logo-row"><svg class="logo-ic" style="width:19px;height:19px" aria-hidden="true"><use href="#i-globe"/></svg>AGROTRADE</div>
         <div class="topbar-right">
           <div class="balance-box">
             <span class="balance-label">Balance</span>
@@ -122,7 +140,7 @@
         <div class="welcome-viewport">
           <div class="welcome-track" id="w-track">
             <div class="w-slide">
-              <span class="w-icon w-green"><svg aria-hidden="true"><use href="#i-sprout"/></svg></span>
+              <span class="w-icon w-green"><svg aria-hidden="true"><use href="#i-globe"/></svg></span>
               <h2>Welcome to AGROTRADE</h2>
               <p>Trade the <b>prices</b> of maize, beans, coffee, rice and soybeans. Cash-settled in your currency — no delivery, pure price.</p>
             </div>
