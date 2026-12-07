@@ -1,7 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
-const { newId, round, now, REFERENCE_DRIFT_BAND_PCT, KYC_LIMITS_UGX, REFERRAL_BONUS_UGX, PAPER_START_UGX } = require('./engine');
+const { newId, round, now, REFERENCE_DRIFT_BAND_PCT, KYC_LIMITS_UGX, REFERRAL_BONUS_UGX, PAPER_START_UGX, HOUSE_EQUITY_FLOOR_PCT } = require('./engine');
 const { generatePhrase, hashPhrase, verifyWord, PHRASE_LENGTH, SAMPLE_SIZE } = require('./auth');
 const countries = require('./countries');
 
@@ -518,16 +518,30 @@ class Api {
             lpTotalUgx: round(Object.values(s.markets).reduce((a, m) => a + m.lp.totalUgx, 0), 0),
             vaultTvlUgx: round(s.vaults.reduce((a, v) => a + v.tvlUgx, 0), 0),
           },
-          markets: Object.values(s.markets).map((m) => ({
-            id: m.id,
-            priceUgx: round(this.engine.midUgx(m), 2),
-            thetaUgx: round(m.thetaUgx, 2),
-            spreadBps: m.effectiveSpreadBps,
-            houseInventoryUgx: round(m.houseInvBase * m.thetaUgx, 0),
-            netDemandUgx: round(m.netDemandUgx, 0),
-            volume24h: round(m.volumeUgx24h, 0),
-            lpUgx: round(m.lp.totalUgx, 0),
-          })),
+          markets: Object.values(s.markets).map((m) => {
+            const eq = this.engine.houseMarketEquityUgx(m);
+            const dayStart = m.houseDayStartEquityUgx || eq;
+            return {
+              id: m.id,
+              priceUgx: round(this.engine.midUgx(m), 2),
+              thetaUgx: round(m.thetaUgx, 2),
+              spreadBps: m.effectiveSpreadBps,
+              houseInventoryUgx: round(m.houseInvBase * m.thetaUgx, 0),
+              invUsagePct: round(Math.abs(this.engine.invRatio(m)) * 100, 1),
+              invLimitUgx: m.invLimitUgx,
+              houseDayDrawdownPct: dayStart > 0 ? round(((dayStart - eq) / dayStart) * 100, 2) : 0,
+              deRisk: !!m.deRisk,
+              netDemandUgx: round(m.netDemandUgx, 0),
+              volume24h: round(m.volumeUgx24h, 0),
+              lpUgx: round(m.lp.totalUgx, 0),
+            };
+          }),
+          houseRisk: {
+            equityUgx: round(this.engine.houseEquityUgx(), 0),
+            initialUgx: round(this.engine.houseInitialEquityUgx() || 0, 0),
+            floorPct: HOUSE_EQUITY_FLOOR_PCT,
+            floorTripped: !!s.housePaused,
+          },
           recentUsers: users.slice(-20).reverse().map((u) => ({ username: u.username, balance: u.balance, currency: u.currency || 'UGX', country: u.country || 'UG', locStatus: u.locStatus || 'unknown', positions: u.positions.length })),
           priceFeed: {
             enabled: !!s.priceFeed.enabled,

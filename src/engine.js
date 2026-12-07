@@ -32,6 +32,10 @@ const REFERRAL_BONUS_UGX = 2_000;        // credited to referrer and referee (pa
 const VAULT_PERFORMANCE_FEE_PCT = 10;    // treasury takes 10% of vault strategy profits
 const PAPER_START_UGX = 1_000_000;       // practice-mode starting balance
 
+// ---- house (dealer) risk controls — the house must never be able to blow up ----
+const HOUSE_MAX_DAY_DRAWDOWN_PCT = 3;    // per-market: house losing 3% of that market's day-start equity triggers de-risk mode
+const HOUSE_EQUITY_FLOOR_PCT = 80;       // total house equity below 80% of initial capital auto-pauses the whole market
+
 // ---- automated world price feed ----
 const PRICE_POLL_MIN_MS = 2000;          // never poll faster than every 2s
 const PRICE_POLL_DEFAULT_MS = Number(process.env.AGRO_PRICE_POLL_MS) || 2000;
@@ -311,6 +315,64 @@ class Engine {
     return mid * (1 - spread / 2 - impact);                       // user sells at bid
   }
 
+  // --------------------------------------------------------------------------
+  // HOUSE RISK CONTROLS — the house quotes both sides, so without limits a strong
+  // one-way market could bleed it. Three layers:
+  //   1. Hard inventory cap per market (invLimitUgx) — trades that push the house
+  //      beyond it are rejected; risk-reducing trades always pass.
+  //   2. Per-market drawdown breaker — if the house loses 3% of a market's day-start
+  //      equity, that market enters de-risk mode: only position-closing trades.
+  //   3. Total equity floor — house equity below 80% of initial capital auto-pauses
+  //      the whole market until funded (admin can still manually resume).
+  // --------------------------------------------------------------------------
+  adminAlert(message) {
+    const entry = { t: now(), username: 'system', to: null, message: String(message).slice(0, 160), status: 'logged' };
+    this.state.notifications = this.state.notifications || [];
+    this.state.notifications.unshift(entry);
+    if (this.state.notifications.length > 200) this.state.notifications.length = 200;
+    this.audit('house_risk', 'system', entry.message.slice(0, 120));
+    console.error('[house-risk]', entry.message);
+  }
+
+  houseMarketEquityUgx(m) {
+    return round(m.houseCashUgx + m.houseInvBase * this.midUgx(m), 2);
+  }
+
+  // Returns an error string if this user trade must be rejected to protect the house.
+  houseRiskBlock(m, side, qty) {
+    const invNow = m.houseInvBase * this.midUgx(m);
+    const invAfter = (side === 'long' ? m.houseInvBase - qty : m.houseInvBase + qty) * this.midUgx(m);
+    const deRisks = Math.abs(invAfter) <= Math.abs(invNow) + 1;
+    if (deRisks) return null; // anything that unwinds house exposure is always welcome
+    if (m.deRisk) return `House is de-risking ${m.id} after a large drawdown — only position-closing trades are accepted right now`;
+    if (Math.abs(invAfter) > m.invLimitUgx) return `House risk limit reached in ${m.id} — try a smaller size or the other direction`;
+    return null;
+  }
+
+  checkHouseRisk() {
+    const s = this.state;
+    for (const m of Object.values(s.markets)) {
+      const eq = this.houseMarketEquityUgx(m);
+      const start = m.houseDayStartEquityUgx;
+      if (!m.deRisk && start > 0 && eq < start * (1 - HOUSE_MAX_DAY_DRAWDOWN_PCT / 100)) {
+        m.deRisk = true;
+        this.adminAlert(`House de-risking ${m.id}: daily drawdown passed −${HOUSE_MAX_DAY_DRAWDOWN_PCT}% (day start ${fmtFee(start)} → now ${fmtFee(eq)} UGX). Only position-closing trades accepted until tomorrow.`);
+      }
+    }
+    const total = this.houseEquityUgx();
+    const initial = this.houseInitialEquityUgx() || HOUSE_CAPITAL_UGX;
+    if (total < initial * HOUSE_EQUITY_FLOOR_PCT / 100) {
+      if (!s.housePaused) {
+        s.housePaused = true;
+        s.paused = true;
+        this.adminAlert(`HOUSE EQUITY FLOOR HIT: total house equity ${fmtFee(total)} UGX is below ${HOUSE_EQUITY_FLOOR_PCT}% of initial capital. Market auto-paused — fund the bots in Watchtower, then resume.`);
+      }
+    } else if (s.housePaused) {
+      s.housePaused = false;
+      this.adminAlert(`House equity recovered to ${fmtFee(total)} UGX — auto-pause cleared.`);
+    }
+  }
+
   // Called synchronously after EVERY fill — the bots react in microseconds of wall time.
   // Also called every 10ms by the fast loop: they detect market changes and re-quote faster
   // than any human can blink (1 billion+ operations/sec class hardware assumed).
@@ -436,6 +498,12 @@ class Engine {
 
     const price = this.quoteUgx(m, side, notional);
     const qty = notional / price;
+
+    // House protection: reject trades that push house exposure past its limits.
+    if (!opts.bot) {
+      const block = this.houseRiskBlock(m, side, qty);
+      if (block) return { error: block };
+    }
 
     // House takes the opposite side.
     if (side === 'long') {
@@ -908,9 +976,15 @@ class Engine {
         m.dayOpenUgx = p;
         m.volumeUgx24h = 0;
       }
+      if (!m.houseDayStartAt || t - m.houseDayStartAt > 24 * 3600 * 1000) {
+        m.houseDayStartAt = t;
+        m.houseDayStartEquityUgx = this.houseMarketEquityUgx(m);
+        m.deRisk = false;
+      }
     }
 
     this.markHouse();
+    this.checkHouseRisk();
     this.processOrders();
     this.processPaperRisk();
     this.processAlerts();
@@ -1363,6 +1437,8 @@ module.exports = {
   isMarketOpenAt,
   nextMarketBoundaryAt,
   MARKET_CLOSED_MSG,
+  HOUSE_MAX_DAY_DRAWDOWN_PCT,
+  HOUSE_EQUITY_FLOOR_PCT,
   COMMODITIES,
   MARKET_SEEDS,
   VAULTS,
