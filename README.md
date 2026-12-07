@@ -14,7 +14,7 @@ node src/server.js
 
 No dependencies. Node 18+ only. State persists to `data/state.json`.
 
-Demo admin account: **admin / admin1234** (change it for real deployments).
+
 
 ## Price model — every trade is against the house
 
