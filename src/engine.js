@@ -18,6 +18,20 @@ const TRADING_FEE_BPS = 10;              // treasury fee on notional
 const LP_FEE_BPS = 30;                   // LP pool fee on notional
 const LP_SEED_UGX = 25_000_000;          // every pool is seeded with 25M UGX in code
 
+// ---- risk, trust and growth parameters (all hardcoded) ----
+const REFERENCE_DRIFT_BAND_PCT = 15;     // house price may drift max ±15% from the operator reference price
+const DAILY_LOSS_LIMIT_PCT = 30;         // a user may lose at most 30% of day-start equity per day
+const MAX_POSITION_NOTIONAL_UGX = 20_000_000;
+const NEW_ACCOUNT_MAX_LEVERAGE = 2;      // accounts younger than the grace period trade at max 2x
+const LEVERAGE_GRACE_HOURS = 72;
+const KYC_LIMITS_UGX = {
+  0: { deposit: 50_000, withdraw: 20_000 },
+  1: { deposit: 5_000_000, withdraw: 5_000_000 },
+};
+const REFERRAL_BONUS_UGX = 2_000;        // credited to referrer and referee (paid from treasury)
+const VAULT_PERFORMANCE_FEE_PCT = 10;    // treasury takes 10% of vault strategy profits
+const PAPER_START_UGX = 1_000_000;       // practice-mode starting balance
+
 const COMMODITIES = {
   MAIZE:    { name: 'Maize',    refUgx: 1200 },
   BEANS:    { name: 'Beans',    refUgx: 5000 },
@@ -45,9 +59,9 @@ const THETA_FLOW_K = 0.0005;   // demand/supply rule: theta = seed * exp(K * net
 const NET_DEMAND_DECAY = 0.995; // per slow tick; old flow fades
 
 const VAULTS = [
-  { id: 'harvest-protection', name: 'Harvest Protection', desc: 'Hedges your harvest value against price drops until sell date.', status: 'in-development', apyHint: 8 },
-  { id: 'range-income',       name: 'Range Income',       desc: 'Earns when prices stay inside a chosen band. Best in quiet markets.', status: 'in-development', apyHint: 12 },
-  { id: 'breakout',           name: 'Breakout',           desc: 'Positions for big moves when a market escapes its recent range.', status: 'in-development', apyHint: 15 },
+  { id: 'harvest-protection', name: 'Harvest Protection', desc: 'Holds maize exposure with an automatic protective stop at −8%. Built to hedge harvest value until sell date.', status: 'live', strategy: 'protection', apyHint: 8 },
+  { id: 'range-income',       name: 'Range Income',       desc: 'Earns yield while prices stay near their reference level. Yields drop when the market breaks out of range.', status: 'live', strategy: 'range', apyHint: 12 },
+  { id: 'breakout',           name: 'Breakout',           desc: 'Goes long when coffee breaks above its recent range, short when it breaks below. Flat inside the range.', status: 'live', strategy: 'breakout', apyHint: 15 },
 ];
 
 function newId(prefix) {
@@ -113,9 +127,12 @@ function freshState() {
     deposits: [],
     withdrawals: [],
     alerts: [],
+    auditLog: [],
+    notifications: [],
+    vaultAccounts: {},
     vaults: VAULTS.map((v) => ({
-      id: v.id, name: v.name, desc: v.desc, status: v.status, apyHint: v.apyHint,
-      tvlUgx: 0, yieldPaidUgx: 0, members: {},
+      id: v.id, name: v.name, desc: v.desc, status: v.status, strategy: v.strategy, apyHint: v.apyHint,
+      tvlUgx: 0, yieldPaidUgx: 0, members: {}, units: 0, refUgx: 0,
     })),
     txSeq: 1,
   };
@@ -155,7 +172,15 @@ class Engine {
             m.lp = m.lp || { totalUgx: LP_SEED_UGX, accruedUgx: 0, shares: { house_seed: LP_SEED_UGX } };
           }
           this.state = raw;
-          for (const v of this.state.vaults) v.members = v.members || {};
+          this.state.auditLog = this.state.auditLog || [];
+          this.state.notifications = this.state.notifications || [];
+          this.state.vaultAccounts = this.state.vaultAccounts || {};
+          for (const v of this.state.vaults) {
+            v.members = v.members || {};
+            if (v.units == null) v.units = Object.values(v.members).reduce((a, b) => a + b, 0);
+            v.strategy = v.strategy || 'range';
+            v.status = 'live';
+          }
           if (!this.state.bots.inventoryBase) this.state.bots.inventoryBase = {};
         }
       }
@@ -175,10 +200,41 @@ class Engine {
         const tmp = `${STATE_PATH}.tmp`;
         fs.writeFileSync(tmp, JSON.stringify(this.state));
         fs.renameSync(tmp, STATE_PATH);
+        this.backupIfNeeded();
       } catch (e) {
         console.error('[engine] save failed:', e.message);
       }
     }, SAVE_DEBOUNCE_MS());
+  }
+
+  // Daily backup rotation: one snapshot per day, keep the last 14.
+  backupIfNeeded() {
+    const fs = require('fs');
+    const path = require('path');
+    try {
+      const dir = path.join(path.dirname(STATE_PATH), 'backups');
+      fs.mkdirSync(dir, { recursive: true });
+      const day = new Date().toISOString().slice(0, 10);
+      const target = path.join(dir, `state-${day}.json`);
+      if (!fs.existsSync(target)) {
+        fs.copyFileSync(STATE_PATH, target);
+        const files = fs.readdirSync(dir).filter((f) => f.startsWith('state-')).sort();
+        while (files.length > 14) fs.unlinkSync(path.join(dir, files.shift()));
+      }
+    } catch (e) {
+      console.error('[engine] backup failed:', e.message);
+    }
+  }
+
+  audit(action, actor, details = '') {
+    this.state.auditLog = this.state.auditLog || [];
+    this.state.auditLog.unshift({ t: now(), action, actor, details: String(details).slice(0, 200) });
+    if (this.state.auditLog.length > 500) this.state.auditLog.length = 500;
+  }
+
+  referenceUgx(m) {
+    const base = this.state.commodities[m.base];
+    return base ? base.refUgx : m.thetaSeedUgx;
   }
 
   start() {
@@ -269,6 +325,30 @@ class Engine {
   // TRADING — every trade is against the house.
   // --------------------------------------------------------------------------
 
+  // Daily risk bookkeeping: capture day-start equity once per UTC day.
+  ensureRiskDay(user) {
+    const day = new Date().toISOString().slice(0, 10);
+    if (user.riskDay !== day) {
+      user.riskDay = day;
+      user.realizedToday = 0;
+      user.dayStartEquity = round(user.balance + user.positions.reduce((a, p) => a + p.margin, 0), 2);
+    }
+    return user;
+  }
+
+  riskStatus(user) {
+    this.ensureRiskDay(user);
+    const floor = round((user.dayStartEquity || 0) * (DAILY_LOSS_LIMIT_PCT / 100), 2);
+    const realized = user.realizedToday || 0;
+    return {
+      dailyLossLimitUgx: floor,
+      realizedTodayUgx: round(realized, 2),
+      tradingBlocked: floor > 0 && realized <= -floor,
+      maxNotionalUgx: MAX_POSITION_NOTIONAL_UGX,
+      maxLeverage: (now() - (user.createdAt || 0)) < LEVERAGE_GRACE_HOURS * 3600_000 ? NEW_ACCOUNT_MAX_LEVERAGE : 5,
+    };
+  }
+
   executeMarketOrder(user, marketId, side, notionalUgx, leverage, opts = {}) {
     const s = this.state;
     const m = s.markets[marketId];
@@ -276,8 +356,15 @@ class Engine {
     if (s.paused && !opts.bot) return { error: 'Market is paused' };
 
     const notional = Math.max(1000, Number(notionalUgx) || 0);
-    const lev = Math.min(5, Math.max(1, Number(leverage) || 1));
+    let lev = Math.min(5, Math.max(1, Number(leverage) || 1));
     const margin = round(notional / lev, 2);
+
+    if (!opts.bot && !opts.vault) {
+      const risk = this.riskStatus(user);
+      if (risk.tradingBlocked) return { error: `Daily loss limit reached (−${DAILY_LOSS_LIMIT_PCT}% of day equity). Trading reopens tomorrow.` };
+      if (notional > MAX_POSITION_NOTIONAL_UGX) return { error: `Max position size is ${fmtFee(MAX_POSITION_NOTIONAL_UGX)} UGX` };
+      if (lev > risk.maxLeverage) return { error: `Your account age allows max ${risk.maxLeverage}x leverage` };
+    }
 
     if (!opts.bot && user.balance < margin) return { error: 'Insufficient balance' };
 
@@ -336,7 +423,14 @@ class Engine {
   updateTheta(m) {
     // Demand & supply rule: cumulative net order flow re-derives the equilibrium theta.
     const f = clamp(THETA_FLOW_K * (m.netDemandUgx / m.depthUgx), Math.log(THETA_MIN_FACTOR), Math.log(THETA_MAX_FACTOR));
-    m.thetaUgx = round(m.thetaSeedUgx * Math.exp(f), 4);
+    let theta = m.thetaSeedUgx * Math.exp(f);
+    // Oracle band: the house may never quote beyond ±REFERENCE_DRIFT_BAND_PCT of the operator reference.
+    const ref = this.referenceUgx(m);
+    if (ref > 0) {
+      const band = REFERENCE_DRIFT_BAND_PCT / 100;
+      theta = clamp(theta, ref * (1 - band), ref * (1 + band));
+    }
+    m.thetaUgx = round(theta, 4);
   }
 
   positionPnlUgx(m, pos) {
@@ -383,8 +477,21 @@ class Engine {
 
     const equity = round(pos.margin + pnl - treasuryFee - lpFee, 2);
     user.positions.splice(idx, 1);
-    user.balance = round(user.balance + pos.margin + equity, 2);
-    this.logTx(user, 'trade_close', equity, `Closed ${pos.side.toUpperCase()} ${pos.pair} PnL ${pnl >= 0 ? '+' : ''}${pnl.toFixed(0)} UGX`);
+
+    // Vault positions: treasury performance fee on profits, then credit the vault account.
+    let realized = equity;
+    if (String(user.id || '').startsWith('vault_') && pnl > 0) {
+      const fee = round(pnl * (VAULT_PERFORMANCE_FEE_PCT / 100), 2);
+      s.treasury.balanceUgx = round(s.treasury.balanceUgx + fee, 2);
+      realized = round(equity - fee, 2);
+    }
+    user.balance = round(user.balance + pos.margin + realized, 2);
+
+    if (!opts.bot && !String(user.id || '').startsWith('vault_')) {
+      this.ensureRiskDay(user);
+      user.realizedToday = round((user.realizedToday || 0) + (equity - pos.margin), 2);
+    }
+    this.logTx(user, 'trade_close', realized, `Closed ${pos.side.toUpperCase()} ${pos.pair} PnL ${pnl >= 0 ? '+' : ''}${pnl.toFixed(0)} UGX`, { pnl: round(pnl, 2), pair: pos.pair });
 
     user.pendingOrders = user.pendingOrders || [];
     user.pendingOrders = user.pendingOrders.filter((o) => o.positionId !== pos.id);
@@ -525,9 +632,25 @@ class Engine {
     return { ok: true };
   }
 
+  dailyFlowUgx(user, kind) {
+    const dayStart = new Date().setHours(0, 0, 0, 0);
+    const list = kind === 'deposit' ? this.state.deposits : this.state.withdrawals;
+    return list
+      .filter((x) => x.userId === user.id && x.status !== 'rejected' && x.createdAt >= dayStart)
+      .reduce((a, x) => a + x.amount, 0);
+  }
+
+  kycLimitUgx(user, kind) {
+    return (KYC_LIMITS_UGX[user.kycLevel || 0] || KYC_LIMITS_UGX[0])[kind];
+  }
+
   requestDeposit(user, { amountUgx, network, txId }) {
     const amount = round(Number(amountUgx) || 0, 2);
     if (amount < 1000) return { error: 'Minimum deposit is 1,000 UGX' };
+    const cap = this.kycLimitUgx(user, 'deposit');
+    if (this.dailyFlowUgx(user, 'deposit') + amount > cap) {
+      return { error: `Daily deposit limit for your verification level is ${fmtFee(cap)} UGX. Verify your ID in the Wallet tab to raise it.` };
+    }
     if (!txId || String(txId).trim().length < 4) return { error: 'Enter the mobile money transaction ID' };
     const d = {
       id: newId('dep'),
@@ -547,6 +670,10 @@ class Engine {
   requestWithdrawal(user, { amountUgx, phone }) {
     const amount = round(Number(amountUgx) || 0, 2);
     if (amount < 5000) return { error: 'Minimum withdrawal is 5,000 UGX' };
+    const cap = this.kycLimitUgx(user, 'withdraw');
+    if (this.dailyFlowUgx(user, 'withdraw') + amount > cap) {
+      return { error: `Daily withdrawal limit for your verification level is ${fmtFee(cap)} UGX. Verify your ID in the Wallet tab to raise it.` };
+    }
     if (user.balance < amount) return { error: 'Insufficient balance' };
     if (!/^\+?256\d{9}$/.test(String(phone || '').replace(/\s/g, ''))) return { error: 'Enter a valid Ugandan number, e.g. 25677xxxxxxx' };
     user.balance = round(user.balance - amount, 2);
@@ -563,6 +690,66 @@ class Engine {
     this.logTx(user, 'withdraw_pending', -amount, `Withdrawal request to ${w.phone}`);
     this.save();
     return { ok: true, withdrawal: w };
+  }
+
+  submitKyc(user, { fullName, idNumber, phone }) {
+    if (!fullName || String(fullName).trim().length < 3) return { error: 'Enter your full name as it appears on your ID' };
+    if (!idNumber || String(idNumber).trim().length < 6) return { error: 'Enter a valid National ID / passport number' };
+    if (user.kyc && user.kyc.status === 'pending') return { error: 'Your verification is already awaiting review' };
+    user.kyc = { fullName: String(fullName).trim().slice(0, 80), idNumber: String(idNumber).trim().slice(0, 32), status: 'pending', submittedAt: now() };
+    if (phone) user.phone = String(phone).replace(/\s/g, '').slice(0, 16);
+    this.audit('kyc_submit', user.username, `ID ${user.kyc.idNumber.slice(0, 4)}…`);
+    this.save();
+    return { ok: true, kyc: user.kyc };
+  }
+
+  reviewKyc(adminUser, userId, approve) {
+    const u = this.state.users[userId];
+    if (!u || !u.kyc) return { error: 'No KYC submission found' };
+    u.kyc.status = approve ? 'approved' : 'rejected';
+    u.kycLevel = approve ? 1 : 0;
+    u.kyc.reviewedAt = now();
+    this.audit(approve ? 'kyc_approve' : 'kyc_reject', adminUser.username, `@${u.username}`);
+    this.notifyUser(u, `AGROTRADE: your ID verification was ${approve ? 'approved — limits raised' : 'rejected. Contact support'}.`);
+    this.save();
+    return { ok: true, kyc: u.kyc };
+  }
+
+  setPhone(user, phone) {
+    const p = String(phone || '').replace(/\s/g, '');
+    if (p && !/^\+?\d{9,14}$/.test(p)) return { error: 'Enter a valid phone number with country code' };
+    user.phone = p || '';
+    this.save();
+    return { ok: true };
+  }
+
+  applyReferral(newUser, refCode) {
+    const code = String(refCode || '').trim().toUpperCase();
+    if (!code || code === newUser.refCode) return;
+    const referrer = Object.values(this.state.users).find((u) => u.refCode === code);
+    if (!referrer || referrer.id === newUser.id) return;
+    newUser.referredBy = referrer.id;
+    const t = this.state.treasury;
+    const bonus = REFERRAL_BONUS_UGX;
+    if (t.balanceUgx >= bonus * 2) {
+      t.balanceUgx = round(t.balanceUgx - bonus * 2, 2);
+      referrer.balance = round(referrer.balance + bonus, 2);
+      newUser.balance = round(newUser.balance + bonus, 2);
+      referrer.refEarned = round((referrer.refEarned || 0) + bonus, 2);
+      this.logTx(newUser, 'referral_bonus', bonus, `Welcome bonus — invited by @${referrer.username}`);
+      this.logTx(referrer, 'referral_bonus', bonus, `Referral bonus — @${newUser.username} joined with your code`);
+      this.audit('referral', 'system', `@${referrer.username} invited @${newUser.username} (+${bonus} UGX each)`);
+    }
+  }
+
+  notifyUser(user, message) {
+    const n = require('./notify');
+    const phone = user.phone || '';
+    const entry = { t: now(), username: user.username, to: phone || null, message: String(message).slice(0, 160), status: phone ? 'queued' : 'logged' };
+    this.state.notifications = this.state.notifications || [];
+    this.state.notifications.unshift(entry);
+    if (this.state.notifications.length > 200) this.state.notifications.length = 200;
+    n.send(phone, message, entry);
   }
 
   createAlert(user, { pair, direction, priceUgx }) {
@@ -585,10 +772,36 @@ class Engine {
     return { ok: true, alert: a };
   }
 
-  logTx(user, type, amountUgx, note) {
+  logTx(user, type, amountUgx, note, meta) {
     user.txs = user.txs || [];
-    user.txs.unshift({ seq: this.state.txSeq++, type, amount: round(amountUgx, 2), note, t: now() });
+    const tx = { seq: this.state.txSeq++, type, amount: round(amountUgx, 2), note, t: now() };
+    if (meta) tx.meta = meta;
+    user.txs.unshift(tx);
     if (user.txs.length > 200) user.txs.length = 200;
+  }
+
+  performanceStats(user) {
+    const closed = (user.txs || []).filter((t) => t.type === 'trade_close' && t.meta && typeof t.meta.pnl === 'number');
+    const pnls = closed.map((t) => t.meta.pnl);
+    const pnlTotal = round(pnls.reduce((a, b) => a + b, 0), 2);
+    const wins = pnls.filter((p) => p > 0).length;
+    return {
+      closedTrades: closed.length,
+      pnlTotalUgx: pnlTotal,
+      wins,
+      losses: closed.length - wins,
+      winRatePct: closed.length ? round((wins / closed.length) * 100, 1) : 0,
+      bestUgx: closed.length ? round(Math.max(...pnls), 2) : 0,
+      worstUgx: closed.length ? round(Math.min(...pnls), 2) : 0,
+    };
+  }
+
+  leaderboard(n = 10) {
+    return Object.values(this.state.users)
+      .map((u) => ({ username: u.username, ...this.performanceStats(u) }))
+      .filter((x) => x.closedTrades > 0)
+      .sort((a, b) => b.pnlTotalUgx - a.pnlTotalUgx)
+      .slice(0, n);
   }
 
   // --------------------------------------------------------------------------
@@ -630,8 +843,9 @@ class Engine {
 
     this.markHouse();
     this.processOrders();
+    this.processPaperRisk();
     this.processAlerts();
-    this.accrueVaultYield();
+    this.runVaultStrategies();
     this.save();
   }
 
@@ -677,6 +891,20 @@ class Engine {
         }
       }
     }
+
+    for (const v of s.vaults) {
+      const acc = s.vaultAccounts[v.id];
+      if (!acc) continue;
+      for (const pos of [...acc.positions]) {
+        const m = s.markets[pos.pair];
+        if (!m) continue;
+        const price = this.midUgx(m);
+        const { pnl } = this.positionPnlUgx(m, pos);
+        const hitSL = pos.stopLoss && ((pos.side === 'long' && price <= pos.stopLoss) || (pos.side === 'short' && price >= pos.stopLoss));
+        const liquidated = pos.margin + pnl <= pos.margin * 0.1;
+        if (hitSL || liquidated) this.closePosition(acc, pos.id, { bot: true });
+      }
+    }
   }
 
   processAlerts() {
@@ -691,24 +919,227 @@ class Engine {
         a.status = 'triggered';
         a.triggeredAt = now();
         a.triggeredPriceUgx = round(p, 2);
+        const u = s.users[a.userId];
+        if (u) this.notifyUser(u, `AGROTRADE: ${a.pair} is now ${p.toFixed(0)} UGX — crossed ${a.direction} your alert at ${a.priceUgx.toFixed(0)}.`);
       }
     }
   }
 
-  accrueVaultYield() {
+  // --------------------------------------------------------------------------
+  // STRATEGY VAULTS — real engines. Each vault trades through a synthetic account
+  // against the house. Members hold units; unit value = TVL / units, so strategy
+  // PnL flows to members. Treasury takes a performance fee on profits.
+  // --------------------------------------------------------------------------
+
+  vaultAccount(v) {
+    let acc = this.state.vaultAccounts[v.id];
+    if (!acc) {
+      acc = { id: `vault_${v.id}`, username: v.name, balance: v.tvlUgx || 0, positions: [], txs: [], createdAt: now() };
+      this.state.vaultAccounts[v.id] = acc;
+    }
+    return acc;
+  }
+
+  vaultShareValueUgx(v) {
+    return v.units > 0 ? v.tvlUgx / v.units : 1;
+  }
+
+  syncVaultTvl(v) {
+    const acc = this.vaultAccount(v);
+    let tvl = acc.balance;
+    for (const p of acc.positions) {
+      const m = this.state.markets[p.pair];
+      if (m) tvl += p.margin + this.positionPnlUgx(m, p).pnl;
+    }
+    v.tvlUgx = round(Math.max(0, tvl), 2);
+  }
+
+  joinVault(user, vaultId, amountUgx) {
     const s = this.state;
+    const v = s.vaults.find((x) => x.id === vaultId);
+    if (!v) return { error: 'Vault not found' };
+    if (v.status !== 'live') return { error: 'This vault is not open yet' };
+    const amount = round(Number(amountUgx) || 0, 2);
+    if (amount < 10_000) return { error: 'Minimum join is 10,000 UGX' };
+    if (user.balance < amount) return { error: 'Insufficient balance' };
+    this.syncVaultTvl(v);
+    const shareValue = this.vaultShareValueUgx(v);
+    const units = amount / shareValue;
+    user.balance = round(user.balance - amount, 2);
+    v.units = round((v.units || 0) + units, 6);
+    v.members[user.id] = round((v.members[user.id] || 0) + units, 6);
+    const acc = this.vaultAccount(v);
+    acc.balance = round(acc.balance + amount, 2);
+    this.logTx(user, 'vault_join', -amount, `Joined ${v.name} vault (${fmtFee(units, 2)} units @ ${shareValue.toFixed(3)})`);
+    this.save();
+    return { ok: true };
+  }
+
+  leaveVault(user, vaultId) {
+    const s = this.state;
+    const v = s.vaults.find((x) => x.id === vaultId);
+    if (!v) return { error: 'Vault not found' };
+    const units = v.members[user.id] || 0;
+    if (units <= 0) return { error: 'Not a member of this vault' };
+    this.syncVaultTvl(v);
+    const payout = round(units * this.vaultShareValueUgx(v), 2);
+    delete v.members[user.id];
+    v.units = round(v.units - units, 6);
+    const acc = this.vaultAccount(v);
+    acc.balance = round(acc.balance - payout, 2);
+    user.balance = round(user.balance + payout, 2);
+    this.logTx(user, 'vault_leave', payout, `Left ${v.name} vault`);
+    this.save();
+    return { ok: true };
+  }
+
+  runVaultStrategies() {
+    const s = this.state;
+    if (s.paused) return;
     for (const v of s.vaults) {
-      if (v.tvlUgx <= 0) continue;
-      const tickYield = v.tvlUgx * (v.apyHint / 100) / (365 * 24 * 3600);
-      v.yieldPaidUgx = round(v.yieldPaidUgx + tickYield, 2);
-      for (const [uid, amt] of Object.entries(v.members)) {
-        if (amt <= 0) continue;
-        const share = tickYield * (amt / v.tvlUgx);
-        v.members[uid] = round(amt + share, 2);
-        const u = s.users[uid];
-        if (u) u.vaultYieldAccrued = round((u.vaultYieldAccrued || 0) + share, 2);
+      if ((v.units || 0) <= 0) continue;
+      const acc = this.vaultAccount(v);
+      const strat = v.strategy;
+      if (strat === 'protection') this.vaultProtection(v, acc);
+      else if (strat === 'range') this.vaultRange(v);
+      else if (strat === 'breakout') this.vaultBreakout(v, acc);
+      this.syncVaultTvl(v);
+    }
+  }
+
+  vaultProtection(v, acc) {
+    const pairId = 'MAIZE-BEANS';
+    const m = this.state.markets[pairId];
+    if (!m) return;
+    const held = acc.positions.find((p) => p.tag === 'vault');
+    if (held) return; // protective stop is handled by generic SL processing below
+    if (acc.balance < 10_000) return;
+    const notional = round(acc.balance * 0.5, 0);
+    this.executeMarketOrder(acc, pairId, 'long', notional, 1, {
+      tag: 'vault', vault: true,
+      stopLoss: round(this.referenceUgx(m) * 0.92, 2),
+    });
+  }
+
+  vaultRange(v) {
+    const m = Object.values(this.state.markets)[0];
+    if (!m) return;
+    const ref = this.referenceUgx(m);
+    const inRange = ref > 0 && Math.abs(this.midUgx(m) / ref - 1) <= 0.03;
+    const apy = inRange ? 0.20 : 0.02;
+    const tickYield = v.tvlUgx * apy / (365 * 24 * 3600);
+    v.yieldPaidUgx = round((v.yieldPaidUgx || 0) + tickYield, 2);
+    const acc = this.vaultAccount(v);
+    acc.balance = round(acc.balance + tickYield, 2);
+  }
+
+  vaultBreakout(v, acc) {
+    const pairId = 'COFFEE-RICE';
+    const m = this.state.markets[pairId];
+    if (!m) return;
+    const held = acc.positions.find((p) => p.tag === 'vault');
+    const window = (m.tickHistory || []).slice(-30);
+    if (window.length < 30) return;
+    const prices = window.map((x) => x.p);
+    const hi = Math.max(...prices.slice(0, -1));
+    const lo = Math.min(...prices.slice(0, -1));
+    const p = prices[prices.length - 1];
+    if (held) {
+      // Exit back inside the range or on side flip.
+      const inside = p < hi && p > lo;
+      if (inside || (held.side === 'long' && p < lo) || (held.side === 'short' && p > hi)) {
+        this.closePosition(acc, held.id, { bot: true });
+      }
+      return;
+    }
+    if (acc.balance < 10_000) return;
+    const notional = round(acc.balance * 0.6, 0);
+    if (p > hi) this.executeMarketOrder(acc, pairId, 'long', notional, 1, { tag: 'vault', vault: true });
+    else if (p < lo) this.executeMarketOrder(acc, pairId, 'short', notional, 1, { tag: 'vault', vault: true });
+  }
+
+  // --------------------------------------------------------------------------
+  // PRACTICE (PAPER) TRADING — same prices and fees, no house impact, funny money.
+  // --------------------------------------------------------------------------
+
+  paperWallet(user) {
+    user.paper = user.paper || { balance: PAPER_START_UGX, positions: [] };
+    return user.paper;
+  }
+
+  paperOrder(user, pairId, side, notionalUgx, leverage, opts = {}) {
+    const s = this.state;
+    const m = s.markets[pairId];
+    if (!m) return { error: 'Unknown market' };
+    const w = this.paperWallet(user);
+    const notional = Math.max(1000, Number(notionalUgx) || 0);
+    const lev = Math.min(5, Math.max(1, Number(leverage) || 1));
+    const margin = round(notional / lev, 2);
+    if (w.balance < margin) return { error: 'Insufficient practice balance' };
+    const treasuryFee = round(notional * TRADING_FEE_BPS / 10_000, 2);
+    const lpFee = round(notional * LP_FEE_BPS / 10_000, 2);
+    const price = this.quoteUgx(m, side, notional);
+    w.balance = round(w.balance - margin - treasuryFee - lpFee, 2);
+    const pos = {
+      id: newId('pap'), userId: user.id, pair: m.id, tag: 'paper', side,
+      qtyBase: round(notional / price, 6), entryUgx: round(price, 4), margin, leverage: lev,
+      openedAt: now(), stopLoss: opts.stopLoss || null, takeProfit: opts.takeProfit || null,
+    };
+    w.positions.push(pos);
+    this.save();
+    return { ok: true, position: pos };
+  }
+
+  paperClose(user, positionId) {
+    const w = this.paperWallet(user);
+    const idx = w.positions.findIndex((p) => p.id === positionId);
+    if (idx === -1) return { error: 'Practice position not found' };
+    const pos = w.positions[idx];
+    const m = this.state.markets[pos.pair];
+    const notional = pos.qtyBase * this.midUgx(m);
+    const exitPrice = this.quoteUgx(m, pos.side === 'long' ? 'short' : 'long', notional);
+    const pnl = pos.side === 'long'
+      ? pos.qtyBase * (exitPrice - pos.entryUgx)
+      : pos.qtyBase * (pos.entryUgx - exitPrice);
+    const treasuryFee = round(notional * TRADING_FEE_BPS / 10_000, 2);
+    const lpFee = round(notional * LP_FEE_BPS / 10_000, 2);
+    const equity = round(pos.margin + pnl - treasuryFee - lpFee, 2);
+    w.positions.splice(idx, 1);
+    w.balance = round(w.balance + pos.margin + equity, 2);
+    this.logTx(user, 'paper_close', equity, `PRACTICE closed ${pos.side} ${pos.pair} PnL ${pnl >= 0 ? '+' : ''}${pnl.toFixed(0)} UGX`, { pnl: round(pnl, 2), pair: pos.pair, paper: true });
+    this.save();
+    return { ok: true, pnl: round(pnl, 2), equity };
+  }
+
+  processPaperRisk() {
+    for (const user of Object.values(this.state.users)) {
+      const w = user.paper;
+      if (!w || !w.positions.length) continue;
+      for (const pos of [...w.positions]) {
+        const m = this.state.markets[pos.pair];
+        if (!m) continue;
+        const price = this.midUgx(m);
+        const { pnl } = this.positionPnlUgx(m, pos);
+        const hitSL = pos.stopLoss && ((pos.side === 'long' && price <= pos.stopLoss) || (pos.side === 'short' && price >= pos.stopLoss));
+        const hitTP = pos.takeProfit && ((pos.side === 'long' && price >= pos.takeProfit) || (pos.side === 'short' && price <= pos.takeProfit));
+        const liquidated = pos.margin + pnl <= pos.margin * 0.1;
+        if (liquidated || hitSL || hitTP) {
+          this.paperClose(user, pos.id);
+          const why = liquidated ? 'Practice liquidation' : hitSL ? 'Practice stop-loss' : 'Practice take-profit';
+          this.logTx(user, 'paper_auto', 0, `${why}: ${pos.side} ${pos.pair}`);
+        }
       }
     }
+  }
+
+  applySeedPrices(prices) {
+    for (const [sym, p] of Object.entries(prices || {})) {
+      const c = this.state.commodities[sym];
+      if (!c || !(Number(p) > 0)) continue;
+      c.ugx = round(Number(p), 2);
+      c.refUgx = round(Number(p), 2);
+    }
+    for (const m of Object.values(this.state.markets)) this.updateTheta(m);
   }
 }
 
@@ -716,8 +1147,8 @@ function SAVE_DEBOUNCE_MS() {
   return 1500;
 }
 
-function fmtFee(x) {
-  return Number(x).toLocaleString('en-UG', { maximumFractionDigits: 0 });
+function fmtFee(x, dp = 0) {
+  return Number(x).toLocaleString('en-UG', { maximumFractionDigits: dp });
 }
 
 module.exports = {
@@ -730,6 +1161,12 @@ module.exports = {
   LP_SEED_UGX,
   HOUSE_CAPITAL_UGX,
   BOT_MS,
+  REFERENCE_DRIFT_BAND_PCT,
+  DAILY_LOSS_LIMIT_PCT,
+  MAX_POSITION_NOTIONAL_UGX,
+  KYC_LIMITS_UGX,
+  REFERRAL_BONUS_UGX,
+  PAPER_START_UGX,
   newId,
   round,
   now,

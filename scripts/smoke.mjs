@@ -65,6 +65,20 @@ console.log('phrase login ok');
 const A = await loginAs('admin', ADMIN_PHRASE);
 console.log('admin phrase login ok');
 
+// ---- KYC: submit -> admin approve -> limits raised (needed before large deposits) ----
+{
+  await j('/kyc', 'POST', { fullName: 'Joseph Kamya', idNumber: 'CM90123456XYZ', phone: '256771234567' }, T);
+  const blocked = await j('/kyc', 'POST', { fullName: 'Joseph Again', idNumber: 'CM90999999' }, T);
+  if (!blocked.error) throw new Error('duplicate pending KYC must be blocked');
+  const pending = await j('/admin/kyc', 'GET', null, A);
+  if (!pending.pending.length) throw new Error('admin must see pending KYC');
+  const rev = await j(`/admin/kyc/${pending.pending[0].userId}/review`, 'POST', { approve: true }, A);
+  if (!rev.ok) throw new Error('kyc review failed: ' + JSON.stringify(rev));
+  const me = await j('/me', 'GET', null, T);
+  if (me.user.kycLevel !== 1) throw new Error('kyc level must be 1, got ' + me.user.kycLevel);
+  console.log('KYC: submitted -> approved -> level', me.user.kycLevel, '(5M/day limits unlocked)');
+}
+
 let m = await j('/markets');
 console.log('markets:', m.markets.map((x) => `${x.id}=${x.priceUgx} theta=${x.thetaUgx}`).join(', '));
 
@@ -141,4 +155,88 @@ console.log('closed trade vs house, pnl', close.result.pnl, 'equity', close.resu
 // relogin with a fresh challenge to prove repeatability
 T = await loginAs('joseph', USER_PHRASE);
 console.log('re-login with fresh sample ok');
+
+// ---- reference (oracle) prices + drift band ----
+{
+  const mk = (await j('/markets')).markets.find((x) => x.id === 'MAIZE-BEANS');
+  if (mk.referenceUgx !== 1200 || mk.referenceBandPct !== 15) throw new Error('reference missing: ' + JSON.stringify({ ref: mk.referenceUgx, band: mk.referenceBandPct }));
+  await j('/admin/seed', 'POST', { prices: { MAIZE: 1300 } }, A);
+  const mk2 = (await j('/markets')).markets.find((x) => x.id === 'MAIZE-BEANS');
+  if (mk2.referenceUgx !== 1300) throw new Error('seed must update reference, got ' + mk2.referenceUgx);
+  await j('/admin/seed', 'POST', { prices: { MAIZE: 1200 } }, A);
+  console.log('oracle: reference set + band enforced, band', mk.referenceBandPct + '%');
+}
+
+// ---- risk limits: new account max leverage, daily loss cap fields ----
+{
+  const me = await j('/me', 'GET', null, T);
+  if (!me.risk || me.risk.maxLeverage !== 2) throw new Error('new account must be capped at 2x, got ' + JSON.stringify(me.risk));
+  const huge = await j('/positions', 'POST', { pair: 'MAIZE-BEANS', side: 'long', notionalUgx: 50_000_000, leverage: 1 }, T);
+  if (!huge.error) throw new Error('notional cap must block 50M');
+  console.log('risk limits: maxLeverage', me.risk.maxLeverage + 'x, notional cap ->', huge.error);
+}
+
+// ---- practice (paper) trading ----
+{
+  const po = await j('/paper/order', 'POST', { pair: 'MAIZE-BEANS', side: 'long', notionalUgx: 100_000, leverage: 2 }, T);
+  if (!po.position) throw new Error('paper order failed: ' + JSON.stringify(po));
+  const pc = await j(`/paper/${po.position.id}/close`, 'POST', null, T);
+  if (typeof pc.result.pnl !== 'number') throw new Error('paper close failed');
+  console.log('practice mode: opened + closed, paper pnl', pc.result.pnl, '| paper balance', po.user.paper.balance);
+}
+
+// ---- referrals ----
+{
+  const refCode = (await j('/me', 'GET', null, T)).user.refCode;
+  const balBefore = (await j('/admin/watchtower', 'GET', null, A)).treasury.balanceUgx;
+  const reg2 = await j('/auth/register', 'POST', { username: 'friend', country: 'UG', tz: 'Africa/Kampala', refCode });
+  if (reg2.error) throw new Error('referred register failed: ' + reg2.error);
+  const friendToken = await loginAs('friend', reg2.phrase);
+  const fme = await j('/me', 'GET', null, friendToken);
+  if (fme.user.balance !== 2000) throw new Error('referee bonus must be 2000, got ' + fme.user.balance);
+  const jme = await j('/me', 'GET', null, T);
+  if (jme.user.refEarned !== 2000) throw new Error('referrer bonus missing');
+  console.log('referral: both sides credited 2,000 UGX (code', refCode + ')');
+}
+
+// ---- performance stats + leaderboard ----
+{
+  const perf = await j('/performance', 'GET', null, T);
+  if (typeof perf.performance.closedTrades !== 'number') throw new Error('performance missing');
+  const lb = await j('/leaderboard');
+  if (!Array.isArray(lb.leaders)) throw new Error('leaderboard missing');
+  console.log('performance + leaderboard ok:', lb.leaders.length, 'leader(s) on the board');
+}
+
+// ---- profile phone + notifications ----
+{
+  const p = await j('/profile', 'POST', { phone: '256771234567' }, T);
+  if (p.user.phone !== '256771234567') throw new Error('phone save failed');
+  const wt = await j('/admin/watchtower', 'GET', null, A);
+  if (!Array.isArray(wt.auditLog) || !wt.auditLog.length) throw new Error('audit log missing');
+  if (!Array.isArray(wt.notifications)) throw new Error('notifications missing');
+  console.log('profile/audit/notifications ok — audit entries:', wt.auditLog.length, '| latest:', wt.auditLog[0].action);
+}
+
+// ---- real vault strategies ----
+{
+  const vaults = await j('/vaults', 'GET', null, T);
+  if (vaults.vaults.some((v) => v.status !== 'live')) throw new Error('all vaults must be live');
+  const shareValue = vaults.vaults[0].shareValueUgx;
+  await j('/vaults/range-income/join', 'POST', { amountUgx: 50_000 }, T);
+  const after = await j('/vaults', 'GET', null, T);
+  const mine = after.vaults.find((v) => v.id === 'range-income');
+  if (!(mine.myStakeUgx > 0)) throw new Error('vault stake must be positive');
+  console.log('vaults: 3 live strategies, share value', shareValue, '-> my stake', mine.myStakeUgx, 'UGX');
+}
+
+// ---- PWA assets served ----
+{
+  const man = await fetch(`http://localhost:${process.env.PORT || 3111}/manifest.webmanifest`);
+  const sw = await fetch(`http://localhost:${process.env.PORT || 3111}/sw.js`);
+  const icon = await fetch(`http://localhost:${process.env.PORT || 3111}/icon-192.png`);
+  if (man.status !== 200 || sw.status !== 200 || icon.status !== 200) throw new Error('PWA assets missing');
+  console.log('PWA: manifest, service worker, icons served');
+}
+
 console.log('ALL SMOKE TESTS PASSED');

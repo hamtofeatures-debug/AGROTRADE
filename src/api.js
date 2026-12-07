@@ -1,7 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
-const { newId, round, now } = require('./engine');
+const { newId, round, now, REFERENCE_DRIFT_BAND_PCT, KYC_LIMITS_UGX, REFERRAL_BONUS_UGX, PAPER_START_UGX } = require('./engine');
 const { generatePhrase, hashPhrase, verifyWord, PHRASE_LENGTH, SAMPLE_SIZE } = require('./auth');
 const countries = require('./countries');
 
@@ -25,6 +25,12 @@ function publicUser(u) {
     currency: u.currency || 'UGX',
     locStatus: u.locStatus || 'unknown',
     locSource: u.locSource || 'none',
+    phone: u.phone || '',
+    kycLevel: u.kycLevel || 0,
+    kycStatus: u.kyc ? u.kyc.status : 'none',
+    refCode: u.refCode || '',
+    refEarned: u.refEarned || 0,
+    paper: { balance: u.paper ? u.paper.balance : 0, positions: u.paper ? u.paper.positions : [] },
     txs: (u.txs || []).slice(0, 50),
     createdAt: u.createdAt,
   };
@@ -184,17 +190,21 @@ class Api {
         currency: loc.selected.currency,
         locStatus: loc.status === 'mismatch' ? 'overridden' : loc.status,
         locSource: loc.source,
+        refCode: newId('ref').slice(4, 10).toUpperCase(),
         positions: [],
         pendingOrders: [],
         liquidity: {},
         txs: [],
         createdAt: now(),
       };
+      this.engine.applyReferral(user, body.refCode);
       s.users[user.id] = user;
+      this.engine.audit('register', user.username, user.country);
       this.engine.save();
       return this.ok({
         username,
         phrase,
+        refCode: user.refCode,
         country: user.country,
         currency: user.currency,
         symbol: loc.selected.symbol,
@@ -207,7 +217,20 @@ class Api {
 
     // ----- public config: supported countries and their currencies -----
     if (method === 'GET' && path === '/api/config') {
-      return this.ok({ countries: countries.publicCountries(), defaultCode: countries.DEFAULT_COUNTRY, timezones: countries.tzMap() });
+      return this.ok({
+        countries: countries.publicCountries(),
+        defaultCode: countries.DEFAULT_COUNTRY,
+        timezones: countries.tzMap(),
+        referenceBandPct: REFERENCE_DRIFT_BAND_PCT,
+        kycLimitsUgx: KYC_LIMITS_UGX,
+        referralBonusUgx: REFERRAL_BONUS_UGX,
+        paperStartUgx: PAPER_START_UGX,
+      });
+    }
+
+    // ----- public leaderboard -----
+    if (method === 'GET' && path === '/api/leaderboard') {
+      return this.ok({ leaders: this.engine.leaderboard(10) });
     }
 
     // ----- auth: step 1 of login — request which words to provide -----
@@ -255,6 +278,8 @@ class Api {
           quote: m.quote,
           priceUgx: round(price, 2),
           thetaUgx: round(m.thetaUgx, 2),
+          referenceUgx: round(this.engine.referenceUgx(m), 2),
+          referenceBandPct: REFERENCE_DRIFT_BAND_PCT,
           spreadBps: m.effectiveSpreadBps,
           houseInventoryUgx: round(m.houseInvBase * m.thetaUgx, 0),
           change24h: round(change24h, 2),
@@ -274,7 +299,44 @@ class Api {
     // ----- me -----
     if (method === 'GET' && path === '/api/me') {
       if (!me) return this.bad('Unauthorized', 401);
-      return this.ok({ user: publicUser(me), alerts: s.alerts.filter((a) => a.userId === me.id) });
+      return this.ok({
+        user: publicUser(me),
+        alerts: s.alerts.filter((a) => a.userId === me.id),
+        risk: this.engine.riskStatus(me),
+        performance: this.engine.performanceStats(me),
+      });
+    }
+
+    if (method === 'GET' && path === '/api/performance' && me) {
+      return this.ok({ performance: this.engine.performanceStats(me) });
+    }
+
+    // ----- profile: phone for SMS notifications -----
+    if (method === 'POST' && path === '/api/profile' && me) {
+      const r = this.engine.setPhone(me, body.phone);
+      return r.error ? this.bad(r.error) : this.ok({ user: publicUser(me) });
+    }
+
+    // ----- KYC: submit ID for higher limits, admin approves -----
+    if (method === 'POST' && path === '/api/kyc' && me) {
+      const r = this.engine.submitKyc(me, body);
+      return r.error ? this.bad(r.error) : this.ok({ user: publicUser(me) });
+    }
+    if (method === 'GET' && path === '/api/kyc' && me) {
+      return this.ok({ kyc: me.kyc || null, kycLevel: me.kycLevel || 0, limitsUgx: KYC_LIMITS_UGX[me.kycLevel || 0] });
+    }
+
+    // ----- practice (paper) trading -----
+    if (method === 'POST' && path === '/api/paper/order' && me) {
+      const r = this.engine.paperOrder(me, body.pair, body.side === 'short' ? 'short' : 'long', body.notionalUgx, body.leverage, {
+        stopLoss: body.stopLoss || null,
+        takeProfit: body.takeProfit || null,
+      });
+      return r.error ? this.bad(r.error) : this.ok({ user: publicUser(me), position: r.position });
+    }
+    if (method === 'POST' && seg[1] === 'paper' && seg[3] === 'close' && me) {
+      const r = this.engine.paperClose(me, seg[2]);
+      return r.error ? this.bad(r.error) : this.ok({ user: publicUser(me), result: r });
     }
 
     // ----- trading -----
@@ -386,10 +448,17 @@ class Api {
 
     // ----- vaults -----
     if (method === 'GET' && path === '/api/vaults' && me) {
-      const vaults = s.vaults.map((v) => ({
-        id: v.id, name: v.name, desc: v.desc, status: v.status, apyHint: v.apyHint,
-        tvlUgx: round(v.tvlUgx, 0), myStakeUgx: round(v.members[me.id] || 0, 2),
-      }));
+      const vaults = s.vaults.map((v) => {
+        const shareValue = this.engine.vaultShareValueUgx(v);
+        const myUnits = v.members[me.id] || 0;
+        return {
+          id: v.id, name: v.name, desc: v.desc, status: v.status, strategy: v.strategy, apyHint: v.apyHint,
+          tvlUgx: round(v.tvlUgx, 0),
+          shareValueUgx: round(shareValue, 4),
+          myUnits: round(myUnits, 4),
+          myStakeUgx: round(myUnits * shareValue, 2),
+        };
+      });
       return this.ok({ vaults });
     }
 
@@ -452,18 +521,21 @@ class Api {
             lpUgx: round(m.lp.totalUgx, 0),
           })),
           recentUsers: users.slice(-20).reverse().map((u) => ({ username: u.username, balance: u.balance, currency: u.currency || 'UGX', country: u.country || 'UG', locStatus: u.locStatus || 'unknown', positions: u.positions.length })),
+          auditLog: (s.auditLog || []).slice(0, 15),
+          notifications: (s.notifications || []).slice(0, 10),
         });
       }
 
       if (method === 'POST' && path === '/api/admin/pause') {
         s.paused = !!body.paused;
+        this.engine.audit(s.paused ? 'market_pause' : 'market_resume', admin.username);
         this.engine.save();
         return this.ok({ paused: s.paused });
       }
 
       if (method === 'POST' && path === '/api/admin/bots') {
-        if (typeof body.enabled === 'boolean') s.bots.enabled = body.enabled;
-        if (body.fundUgx) s.bots.capitalUgx = round(s.bots.capitalUgx + Number(body.fundUgx), 2);
+        if (typeof body.enabled === 'boolean') { s.bots.enabled = body.enabled; this.engine.audit(body.enabled ? 'bots_on' : 'bots_off', admin.username); }
+        if (body.fundUgx) { s.bots.capitalUgx = round(s.bots.capitalUgx + Number(body.fundUgx), 2); this.engine.audit('bots_fund', admin.username, `${body.fundUgx} UGX`); }
         this.engine.save();
         return this.ok({ bots: s.bots });
       }
@@ -471,18 +543,27 @@ class Api {
       if (method === 'POST' && path === '/api/admin/treasury') {
         if (body.fundUgx) {
           s.treasury.balanceUgx = round(s.treasury.balanceUgx + Number(body.fundUgx), 2);
+          this.engine.audit('treasury_fund', admin.username, `${body.fundUgx} UGX`);
         }
         this.engine.save();
         return this.ok({ treasury: s.treasury });
       }
 
       if (method === 'POST' && path === '/api/admin/seed') {
-        for (const [sym, ugx] of Object.entries(body.prices || {})) {
-          const c = s.commodities[sym];
-          if (c && Number(ugx) > 0) c.ugx = Number(ugx);
-        }
+        this.engine.applySeedPrices(body.prices || {});
+        this.engine.audit('reference_prices', admin.username, JSON.stringify(body.prices || {}).slice(0, 120));
         this.engine.save();
         return this.ok({ commodities: s.commodities });
+      }
+
+      if (method === 'GET' && path === '/api/admin/kyc') {
+        const pending = Object.values(s.users).filter((u) => u.kyc && u.kyc.status === 'pending');
+        return this.ok({ pending: pending.map((u) => ({ userId: u.id, username: u.username, kyc: u.kyc })) });
+      }
+
+      if (method === 'POST' && seg[2] === 'kyc' && seg[4] === 'review') {
+        const r = this.engine.reviewKyc(admin, seg[3], body.approve === true);
+        return r.error ? this.bad(r.error) : this.ok(r);
       }
 
       if (method === 'GET' && path === '/api/admin/deposits') {
@@ -500,8 +581,10 @@ class Api {
           if (u) {
             u.balance = round(u.balance + d.amount, 2);
             this.engine.logTx(u, 'deposit', d.amount, `Deposit approved (${d.network} tx ${d.txId})`);
+            this.engine.notifyUser(u, `AGROTRADE: deposit of ${d.amount.toFixed(0)} UGX confirmed. Balance is now ${u.balance.toFixed(0)} UGX.`);
           }
         }
+        this.engine.audit(approve ? 'deposit_approve' : 'deposit_reject', admin.username, `@${d.username} ${d.amount} UGX`);
         this.engine.save();
         return this.ok({ deposit: d });
       }
@@ -524,11 +607,15 @@ class Api {
           }
           s.treasury.balanceUgx = round(s.treasury.balanceUgx - w.amount, 2);
           s.treasury.paidOutUgx = round(s.treasury.paidOutUgx + w.amount, 2);
-          if (u) this.engine.logTx(u, 'withdraw', -w.amount, `Withdrawal paid to ${w.phone}`);
+          if (u) {
+            this.engine.logTx(u, 'withdraw', -w.amount, `Withdrawal paid to ${w.phone}`);
+            this.engine.notifyUser(u, `AGROTRADE: ${w.amount.toFixed(0)} UGX has been sent to ${w.phone}.`);
+          }
         } else if (u) {
           u.balance = round(u.balance + w.amount, 2);
           this.engine.logTx(u, 'withdraw_refund', w.amount, 'Withdrawal rejected - funds returned');
         }
+        this.engine.audit(approve ? 'withdrawal_paid' : 'withdrawal_reject', admin.username, `@${w.username} ${w.amount} UGX`);
         this.engine.save();
         return this.ok({ withdrawal: w });
       }
