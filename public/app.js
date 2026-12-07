@@ -256,7 +256,7 @@ function viewMarkets(el, isUpdate) {
       <div class="market-row" data-pair="${m.id}">
         <div>
           <div class="market-name">${m.base} / ${m.quote}</div>
-          <div class="market-sub">ref ${fmt(m.referenceUgx)} • vol ${fmt(m.volume24h)} UGX/24h • spread ${m.spreadBps} bps</div>
+          <div class="market-sub">ref ${fmt(m.referenceUgx)} • vol ${fmt(m.volume24h)} UGX/24h • spread ${m.spreadBps} bps${S.autoPrices && S.autoPrices.enabled && !S.autoPrices.offline ? ' • <span class="green">🌍 auto</span>' : ''}</div>
         </div>
         <div class="market-price">
           <div class="p">${fmt(m.priceUgx)}</div>
@@ -975,6 +975,12 @@ function viewAdmin(el, isUpdate) {
         </div>
       </div>
       <div class="card"><h3>Reference prices — oracle (UGX)</h3><p class="sub">The house may drift max ±15% around these operator-set reference prices.</p><div id="seed-list"></div><button id="btn-seed" class="btn primary">Apply reference prices</button></div>
+      <div class="card"><h3>🌍 World price feed</h3><p class="sub">Reference prices update automatically from real world futures (corn, coffee, soybeans, rice) converted to UGX. A local calibration factor keeps Ugandan farmgate levels, and the demand/supply engine still moves prices inside ±15% of the reference.</p><div id="feed-status" class="muted" style="font-size:13px"></div>
+        <div class="row" style="margin-top:8px"><span>Automatic updates</span><button id="btn-feed-toggle" class="btn small ghost">…</button></div>
+        <div class="row" style="margin-top:8px"><span>Poll interval (ms, min 2000)</span>
+          <span><input id="feed-poll" type="number" min="2000" step="500" style="width:110px" /><button id="btn-feed-poll" class="btn small primary">Set</button></span>
+        </div>
+      </div>
       <div class="card"><h3>Pending deposits</h3><div id="admin-deposits"></div></div>
       <div class="card"><h3>Pending withdrawals</h3><div id="admin-withdrawals"></div></div>
       <div class="card"><h3>ID verifications (KYC)</h3><div id="admin-kyc"></div></div>
@@ -1003,6 +1009,20 @@ function viewAdmin(el, isUpdate) {
       el.querySelectorAll('[data-seed]').forEach((i) => { if (Number(i.value) > 0) prices[i.dataset.seed] = Number(i.value); });
       try { await api('admin/seed', 'POST', { prices }); toast('Prices seeded'); refreshMarkets(); }
       catch (e) { toast(e.message, true); }
+    };
+    $('#btn-feed-toggle').onclick = async () => {
+      try {
+        const r = await api('admin/autoprices', 'POST', { enabled: !(S.feedState && S.feedState.enabled) });
+        S.feedState = r.priceFeed; toast(r.priceFeed.enabled ? 'Auto world prices ON' : 'Auto world prices OFF'); viewAdmin(el, true);
+      } catch (e) { toast(e.message, true); }
+    };
+    $('#btn-feed-poll').onclick = async () => {
+      const ms = Number($('#feed-poll').value);
+      if (!(ms >= 2000)) { toast('Minimum interval is 2000 ms', true); return; }
+      try {
+        const r = await api('admin/autoprices', 'POST', { pollMs: ms });
+        S.feedState = r.priceFeed; toast(`Feed interval set to ${r.priceFeed.pollMs} ms`); viewAdmin(el, true);
+      } catch (e) { toast(e.message, true); }
     };
   }
 
@@ -1059,6 +1079,26 @@ function viewAdmin(el, isUpdate) {
     if (seed && !seed.children.length) {
       seed.innerHTML = S.commodities.map((c) => `
         <div class="row" style="margin-top:6px"><span>${c.name}</span><input data-seed="${c.symbol}" type="number" value="${c.ugx}" style="width:120px" /></div>`).join('');
+    }
+    const feedEl = $('#feed-status');
+    if (feedEl) {
+      S.feedState = w.priceFeed;
+      const f = w.priceFeed;
+      const status = f.offline ? '<span class="badge pending">offline mode</span>' : f.enabled ? '<span class="badge approved">ON</span>' : '<span class="badge rejected">OFF</span>';
+      const health = f.lastError ? `<span class="badge rejected">error: ${esc(f.lastError)}</span>` : f.lastOkAt ? '<span class="badge approved">healthy</span>' : '<span class="badge pending">waiting for first fetch</span>';
+      const worldRows = Object.entries(f.world || {}).map(([sym, v]) => {
+        const c = S.commodities.find((x) => x.symbol === sym);
+        return `<div class="row" style="font-size:12px"><span>${c ? c.name : sym} <span class="muted">(world ${fmt(v.usdPerKg)} USD/kg)</span></span><span class="muted">${fmt(v.ugxPerKg)} UGX/kg × factor ${Number(f.factors[sym] || 1).toFixed(3)} → ref ${c ? fmt(c.ugx) : '—'}</span></div>`;
+      }).join('<hr class="divider"/>');
+      feedEl.innerHTML = `
+        <div class="row" style="font-size:13px"><span>Status</span><span>${status} ${health}</span></div>
+        <div class="row" style="font-size:13px"><span>USD/UGX (fx)</span><span>${f.usdUgx ? Number(f.usdUgx).toFixed(2) : '—'}</span></div>
+        <div class="row" style="font-size:13px"><span>Poll interval</span><span>${f.pollMs} ms</span></div>
+        <div class="row" style="font-size:13px"><span>Last successful fetch</span><span>${f.lastOkAt ? new Date(f.lastOkAt).toLocaleTimeString() : '—'}</span></div>
+        ${worldRows ? `<hr class="divider"/>${worldRows}` : ''}`;
+      $('#btn-feed-toggle').textContent = f.enabled ? 'Auto: ON (turn off)' : 'Auto: OFF (turn on)';
+      const pollInput = $('#feed-poll');
+      if (pollInput && !pollInput.value) pollInput.value = f.pollMs;
     }
   }).catch((e) => { if ($('#wt-stats')) $('#wt-stats').innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
 
@@ -1197,6 +1237,7 @@ async function boot() {
     const r = await api('config');
     S.countries = r.countries;
     S.tzMap = r.timezones;
+    S.autoPrices = r.autoPrices || {};
   } catch (_) { /* select stays empty; server default UG applies */ }
   const sel = $('#auth-country');
   if (sel && S.countries.length) {

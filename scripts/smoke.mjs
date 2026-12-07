@@ -21,7 +21,8 @@ async function loginAs(username, phrase) {
 const cfg = await j('/config');
 if (!cfg.countries?.some((c) => c.code === 'UG' && c.currency === 'UGX')) throw new Error('config must list Uganda/UGX');
 if (!cfg.countries?.some((c) => c.code === 'KE' && c.currency === 'KES')) throw new Error('config must list Kenya/KES');
-console.log('config ok:', cfg.countries.length, 'countries,', Object.keys(cfg.timezones).length, 'timezones');
+if (!cfg.autoPrices || typeof cfg.autoPrices.enabled !== 'boolean') throw new Error('config must expose autoPrices');
+console.log('config ok:', cfg.countries.length, 'countries,', Object.keys(cfg.timezones).length, 'timezones, autoPrices', cfg.autoPrices.enabled);
 
 // --- registration: country + location verification ---
 const reg = await j('/auth/register', 'POST', { username: 'joseph', country: 'UG', tz: 'Africa/Kampala' });
@@ -165,6 +166,27 @@ console.log('re-login with fresh sample ok');
   if (mk2.referenceUgx !== 1300) throw new Error('seed must update reference, got ' + mk2.referenceUgx);
   await j('/admin/seed', 'POST', { prices: { MAIZE: 1200 } }, A);
   console.log('oracle: reference set + band enforced, band', mk.referenceBandPct + '%');
+}
+
+// ---- automated world price feed ----
+{
+  const wt = await j('/admin/watchtower', 'GET', null, A);
+  if (!wt.priceFeed || typeof wt.priceFeed.enabled !== 'boolean' || !Array.isArray(Object.keys(wt.priceFeed.factors || {})) || wt.priceFeed.pollMs == null) throw new Error('watchtower must expose priceFeed state');
+  console.log('price feed state: enabled', wt.priceFeed.enabled, '| offline', wt.priceFeed.offline, '| poll', wt.priceFeed.pollMs + 'ms');
+  const off = await j('/admin/autoprices', 'POST', { enabled: false }, A);
+  if (off.priceFeed.enabled !== false) throw new Error('autoprices disable failed');
+  const nonAdmin = await j('/admin/autoprices', 'POST', { enabled: true }, T);
+  if (!nonAdmin.error) throw new Error('autoprices must be admin-only');
+  const clamp = await j('/admin/autoprices', 'POST', { pollMs: 100 }, A);
+  if (clamp.priceFeed.pollMs < 2000) throw new Error('poll interval must clamp to 2000ms min, got ' + clamp.priceFeed.pollMs);
+  const on = await j('/admin/autoprices', 'POST', { enabled: true, pollMs: 2000 }, A);
+  if (on.priceFeed.enabled !== true || on.priceFeed.pollMs !== 2000) throw new Error('autoprices re-enable failed');
+  const mkBefore = (await j('/markets')).markets.find((x) => x.id === 'MAIZE-BEANS');
+  await j('/admin/seed', 'POST', { prices: { MAIZE: Math.round(mkBefore.referenceUgx * 1.1) } }, A);
+  const mkAfter = (await j('/markets')).markets.find((x) => x.id === 'MAIZE-BEANS');
+  if (Math.abs(mkAfter.thetaUgx / mkAfter.referenceUgx - mkBefore.thetaUgx / mkBefore.referenceUgx) > 0.02) throw new Error('theta attractor must rescale with the reference');
+  await j('/admin/seed', 'POST', { prices: { MAIZE: 1200 } }, A);
+  console.log('world feed: toggle + admin gate + 2000ms clamp + theta rescale ok');
 }
 
 // ---- risk limits: new account max leverage, daily loss cap fields ----

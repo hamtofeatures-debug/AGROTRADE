@@ -121,8 +121,13 @@ your win rate looks respectable.
   their first 72 hours.
 - Unverified accounts can deposit 50,000 UGX and withdraw 20,000 UGX per day. Verify
   your National ID in the Wallet tab to raise this to 5,000,000 UGX/day.
-- House prices can never stray more than **±15% from the operator's reference price**
-  (shown on every market row) — you always know what "fair" is.
+- House prices can never stray more than **±15% from the reference price** (shown on
+  every market row) — you always know what "fair" is.
+- Reference prices are **anchored to real world markets automatically**: the app pulls
+  live corn, coffee, soybeans and rice futures plus the USD/UGX exchange rate and
+  updates its references as world prices move (look for the 🌍 auto badge on market
+  rows). The buying and selling of traders still decides where the price sits within
+  the band from moment to moment.
 
 ## 8. Withdrawing your money
 

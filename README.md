@@ -86,7 +86,7 @@ Fees (hardcoded): 30 bps to the pair's LP pool + 10 bps to the treasury per trad
 | Liquidity provision | Per-pair pools (seeded in code) earn 30 bps of every trade pro-rata |
 | Strategy Vaults | 3 **live** strategies trading against the house: Harvest Protection (long maize with −8% protective stop), Range Income (yield while price stays within 3% of reference), Breakout (long/short on 30-tick range breaks). Unit-value model (tvl/units); treasury earns a 10% performance fee on vault profits |
 | Price alerts | Fire when a market's UGX price crosses the user's level, delivered in-app **and by SMS** |
-| Reference prices (oracle) | Operator sets daily commodity reference prices; the house may drift max ±15% around them (`applySeedPrices`) |
+| Reference prices (oracle) | **Automated**: the app polls real world futures (corn `ZC=F`, coffee `KC=F`, soybeans `ZS=F`, rice `ZR=F` on Yahoo Finance) plus live USD/UGX FX every 2s and re-anchors the references; the operator can still seed manually and toggle auto mode |
 | Risk engine | Daily loss cap (−30% of day-start equity blocks new trades), max position 20M UGX, accounts <72h old capped at 2x |
 | KYC tiers | Level 0: 50k/day deposit, 20k/day withdrawal. Level 1 (operator-approved National ID): 5M/day both |
 | Practice mode | Full paper trading against live prices (1M UGX funny money) — no house impact, no real risk |
@@ -149,6 +149,7 @@ GET  /api/admin/deposits             POST /api/admin/deposits/:id/review      { 
 GET  /api/admin/withdrawals          POST /api/admin/withdrawals/:id/review   { approve }
 GET  /api/admin/kyc                  POST /api/admin/kyc/:userId/review       { approve }
 POST /api/admin/seed                 { prices }  (sets oracle reference prices)
+POST /api/admin/autoprices           { enabled, pollMs }  (world price feed on/off + interval)
 ```
 
 ## Notes / roadmap
@@ -160,3 +161,4 @@ POST /api/admin/seed                 { prices }  (sets oracle reference prices)
   and challenge expiry.
 - Deploying: `docker build -t agrotrade . && docker run -p 80:3000 -e AGRO_ADMIN_PHRASE=... -v $(pwd)/data:/app/data agrotrade`. Put HTTPS in front (e.g. Caddy: `your.domain { reverse_proxy localhost:3000 }`). State is persisted atomically to `data/state.json` with daily backups in `data/backups/`.
 - SMS: set `AT_USERNAME`, `AT_API_KEY`, `AT_SENDER` (Africa's Talking) to enable real SMS; without them notifications are logged to state and the Watchtower.
+- Automated world prices: every poll, the app converts each futures price to UGX per kg and multiplies it by a **calibration factor** locked on the first successful fetch (`factor = hardcoded seed ÷ world UGX/kg`), so references stay at Ugandan farmgate levels while still tracking world moves. The demand/supply engine keeps driving intraday price action within ±15% of the reference. Env vars: `AGRO_PRICE_POLL_MS` (default `2000`, minimum `2000`) and `AGRO_PRICE_OFFLINE=1` to disable fetching. Failures back off exponentially (2s → 5min) and recover automatically; status, world prices, factors and errors are visible in the Watchtower's **World price feed** card.

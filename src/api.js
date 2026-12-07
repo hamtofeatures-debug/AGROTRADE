@@ -225,6 +225,12 @@ class Api {
         kycLimitsUgx: KYC_LIMITS_UGX,
         referralBonusUgx: REFERRAL_BONUS_UGX,
         paperStartUgx: PAPER_START_UGX,
+        autoPrices: {
+          enabled: !!s.priceFeed.enabled,
+          offline: !!s.priceFeed.offline,
+          pollMs: s.priceFeed.pollMs || 2000,
+          lastOkAt: s.priceFeed.lastOkAt || null,
+        },
       });
     }
 
@@ -521,6 +527,18 @@ class Api {
             lpUgx: round(m.lp.totalUgx, 0),
           })),
           recentUsers: users.slice(-20).reverse().map((u) => ({ username: u.username, balance: u.balance, currency: u.currency || 'UGX', country: u.country || 'UG', locStatus: u.locStatus || 'unknown', positions: u.positions.length })),
+          priceFeed: {
+            enabled: !!s.priceFeed.enabled,
+            offline: !!s.priceFeed.offline,
+            pollMs: s.priceFeed.pollMs || 2000,
+            usdUgx: s.priceFeed.usdUgx || null,
+            world: s.priceFeed.world || {},
+            factors: s.priceFeed.factors || {},
+            lastFetchAt: s.priceFeed.lastFetchAt || null,
+            lastOkAt: s.priceFeed.lastOkAt || null,
+            lastError: s.priceFeed.lastError || null,
+            consecutiveErrors: s.priceFeed.consecutiveErrors || 0,
+          },
           auditLog: (s.auditLog || []).slice(0, 15),
           notifications: (s.notifications || []).slice(0, 10),
         });
@@ -547,6 +565,12 @@ class Api {
         }
         this.engine.save();
         return this.ok({ treasury: s.treasury });
+      }
+
+      if (method === 'POST' && path === '/api/admin/autoprices') {
+        const f = this.engine.configurePriceFeed({ enabled: body.enabled, pollMs: body.pollMs });
+        this.engine.save();
+        return this.ok({ priceFeed: f });
       }
 
       if (method === 'POST' && path === '/api/admin/seed') {
