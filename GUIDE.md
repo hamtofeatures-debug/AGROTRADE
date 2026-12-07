@@ -26,14 +26,20 @@ Rice and Soybeans — in three markets:
 
 ## 2. Getting started (5 steps)
 
-1. **Create an account** — enter a username. You receive a **12-word phrase**.
+1. **Create an account** — enter a username and **choose your country**. Your wallet
+   currency is assigned from your country (Uganda → UGX, Kenya → KES, Tanzania → TZS,
+   Rwanda → RWF, and more). AGROTRADE checks your location (phone GPS and your phone's
+   timezone) to confirm the country is right. If they disagree with your choice, you
+   must pick the detected country or explicitly confirm your choice.
 2. **Write the phrase on paper.** It is your password. It is shown **once** and cannot
    be recovered. Every login asks for 3 random words from it — so will every withdrawal.
 3. **Deposit** — open the Wallet tab, send mobile money to the operator's number, and
-   submit the transaction ID. When the operator confirms receipt, your UGX balance is
-   credited.
+   submit the transaction ID. Enter the amount in **your currency**; the app converts it
+   (fixed rates are set by the operator). When the operator confirms receipt, your
+   balance is credited.
 4. **Read the markets** — the Markets tab shows live prices, 24-hour change, volume,
-   and the current spread.
+   and the current spread. Market prices are quoted in UGX; your balance, deposits,
+   withdrawals and amounts you type are in **your currency** with a UGX equivalent shown.
 5. **Start small.** Your first trades should be small while you learn how prices move.
 
 ## 3. How prices are set (know this before you trade)

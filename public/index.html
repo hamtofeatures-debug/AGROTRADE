@@ -13,15 +13,26 @@
     <section id="auth-screen" class="screen">
       <div class="auth-card">
         <div class="logo">🌾 AGROTRADE</div>
-        <p class="tagline">Trade maize, beans, coffee, rice &amp; soybean prices. Cash-settled in UGX. No delivery, pure price.</p>
+        <p class="tagline">Trade maize, beans, coffee, rice &amp; soybean prices. Cash-settled in your local currency. No delivery, pure price.</p>
 
         <!-- Step 1: username -->
         <div id="auth-step-username">
           <div class="field"><label>Username</label><input id="auth-username" autocomplete="username" placeholder="e.g. joseph" /></div>
+          <div class="field" id="country-field">
+            <label>Country <span class="muted" id="loc-detect-note"></span></label>
+            <select id="auth-country"></select>
+          </div>
           <label class="check-row" id="terms-row">
             <input type="checkbox" id="terms-accepted" />
             <span>I am 18+, I accept the <a href="#" id="link-terms" class="link">Terms &amp; Conditions</a> and I understand this is <b>high-risk</b>: I can lose some or all of my funds</span>
           </label>
+          <div id="loc-mismatch" class="hidden" style="margin:6px 0">
+            <div class="risk-note" id="loc-mismatch-msg"></div>
+            <div class="row" style="margin-top:8px">
+              <button id="btn-loc-detected" class="btn primary">Use detected country</button>
+              <button id="btn-loc-override" class="btn ghost">Keep my choice anyway</button>
+            </div>
+          </div>
           <div id="auth-error" class="error"></div>
           <button id="btn-login" class="btn primary">Log in</button>
           <button id="btn-register" class="btn ghost">Create account</button>
@@ -57,7 +68,7 @@
         <div class="topbar-right">
           <div class="balance-box">
             <span class="balance-label">Balance</span>
-            <span id="balance" class="balance">0</span><span class="cur">UGX</span>
+            <span id="balance" class="balance">0</span><span class="cur" id="cur-code">UGX</span>
           </div>
           <button id="btn-logout" class="icon-btn" title="Log out">⏻</button>
         </div>

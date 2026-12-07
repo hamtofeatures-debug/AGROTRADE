@@ -173,6 +173,24 @@ input[type=number]::-webkit-outer-spin-button, input[type=number]::-webkit-inner
 .doc-content { overflow-y: auto; padding: 16px; font-size: 13.5px; line-height: 1.55; color: var(--text); white-space: pre-wrap; }
 .doc-content h1, .doc-content h2 { font-size: 16px; margin: 14px 0 6px; color: #fff; }
 
+.field select {
+  width: 100%;
+  background: var(--card);
+  border: 1px solid var(--line);
+  color: var(--text);
+  padding: 11px 12px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+
+.loc-note {
+  font-size: 12px;
+  margin-top: 4px;
+}
+
+.loc-note.ok { color: var(--green); }
+.loc-note.warn { color: var(--amber); }
+
 .risk-note {
   background: #2b1505; border: 1px solid #7c2d12; color: #fed7aa;
   border-radius: 10px; padding: 9px 12px; font-size: 12px; line-height: 1.45; margin-top: 10px;
