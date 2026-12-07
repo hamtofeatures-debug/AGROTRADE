@@ -131,7 +131,11 @@ class Engine {
     const fs = require('fs');
     try {
       if (fs.existsSync(STATE_PATH)) {
-        const raw = JSON.parse(fs.readFileSync(STATE_PATH, 'utf8'));
+        let raw = JSON.parse(fs.readFileSync(STATE_PATH, 'utf8'));
+        if (raw && Object.values(raw.users || {}).some((u) => !u.phraseHashes)) {
+          console.error('[engine] state file uses the old PIN auth format — starting fresh');
+          raw = null;
+        }
         if (raw && raw.commodities && raw.markets) {
           // Hardcoded seeds always win: reset market microstructure to code values.
           for (const s of MARKET_SEEDS) {

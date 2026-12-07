@@ -16,6 +16,7 @@ const S = {
   selectedPair: localStorage.getItem('agro_pair') || 'MAIZE-BEANS',
   tradeSide: 'long',
   orderType: 'market',
+  pendingChallenge: null, // { challengeId, positions, username }
   timers: [],
 };
 
@@ -48,19 +49,64 @@ function clearTimers() {
 
 /* ================= AUTH ================= */
 
-async function login(register) {
+function showAuthStep(step) {
+  ['username', 'phrase', 'challenge'].forEach((x) => {
+    $(`#auth-step-${x}`).classList.toggle('hidden', x !== step);
+  });
+  $('#auth-error').textContent = '';
+}
+
+async function register() {
   const username = $('#auth-username').value.trim();
-  const pin = $('#auth-pin').value.trim();
   $('#auth-error').textContent = '';
   try {
-    const r = await api(`auth/${register ? 'register' : 'login'}`, 'POST', { username, pin });
-    S.token = r.token;
-    S.user = r.user;
-    localStorage.setItem('agro_token', r.token);
-    enterApp();
-    if (r.welcome) toast('Welcome to AGROTRADE! Deposit to start trading.');
+    const r = await api('auth/register', 'POST', { username });
+    $('#phrase-grid').innerHTML = r.phrase
+      .map((w, i) => `<div class="phrase-word"><span>${i + 1}</span>${esc(w)}</div>`)
+      .join('');
+    $('#phrase-written').checked = false;
+    $('#btn-phrase-done').disabled = true;
+    showAuthStep('phrase');
+    $('#auth-username').value = '';
   } catch (e) {
     $('#auth-error').textContent = e.message;
+  }
+}
+
+async function startLogin() {
+  const username = $('#auth-username').value.trim();
+  $('#auth-error').textContent = '';
+  if (!username) { $('#auth-error').textContent = 'Enter your username'; return; }
+  try {
+    const r = await api('auth/challenge', 'POST', { username });
+    S.pendingChallenge = { ...r, username };
+    $('#challenge-inputs').innerHTML = r.positions
+      .map((p, i) => `<div class="field"><label>Word #${p}</label><input id="chal-word-${i}" autocomplete="off" autocapitalize="none" placeholder="word ${p} of your phrase" /></div>`)
+      .join('');
+    $('#challenge-error').textContent = '';
+    showAuthStep('challenge');
+    $('#auth-username').value = username;
+    const first = $('#chal-word-0');
+    if (first) first.focus();
+  } catch (e) {
+    $('#auth-error').textContent = e.message;
+  }
+}
+
+async function verifyLogin() {
+  const c = S.pendingChallenge;
+  if (!c) return;
+  const words = c.positions.map((_, i) => $(`#chal-word-${i}`).value);
+  $('#challenge-error').textContent = '';
+  try {
+    const r = await api('auth/login', 'POST', { username: c.username, challengeId: c.challengeId, words });
+    S.token = r.token;
+    S.user = r.user;
+    S.pendingChallenge = null;
+    localStorage.setItem('agro_token', r.token);
+    enterApp();
+  } catch (e) {
+    $('#challenge-error').textContent = e.message;
   }
 }
 
@@ -145,7 +191,7 @@ function viewMarkets(el, isUpdate) {
       <div class="market-row" data-pair="${m.id}">
         <div>
           <div class="market-name">${m.base} / ${m.quote}</div>
-          <div class="market-sub">${m.base} priced in ${m.quote} • vol ${fmt(m.volume24h)} UGX/24h</div>
+          <div class="market-sub">vol ${fmt(m.volume24h)} UGX/24h • spread ${m.spreadBps} bps</div>
         </div>
         <div class="market-price">
           <div class="p">${fmt(m.priceUgx)}</div>
@@ -232,7 +278,7 @@ function viewTrade(el, isUpdate) {
         </div>
         <div id="limit-fields" class="hidden field"><label>Limit price (UGX)</label><input id="t-limit" type="number" step="any" placeholder="1250" /></div>
         <div class="field"><label>Stop-loss price (UGX, optional)</label><input id="t-sl" type="number" step="any" placeholder="auto for market orders" /></div>
-        <div class="field"><label>Take-profit price (optional)</label><input id="t-tp" type="number" step="any" /></div>
+        <div class="field"><label>Take-profit price (UGX, optional)</label><input id="t-tp" type="number" step="any" /></div>
         <button id="btn-submit-order" class="btn primary">Place order</button>
       </div>
       <div class="card"><h3>Open positions</h3><div id="pos-list"></div></div>
@@ -266,7 +312,6 @@ function viewTrade(el, isUpdate) {
   updateTradeHeader();
   drawMainChart();
 
-  const m = S.markets.find((x) => x.id === S.selectedPair);
   const posList = $('#pos-list');
   if (posList) {
     const positions = (S.user?.positions || []).slice().reverse();
@@ -355,7 +400,6 @@ function drawMainChart() {
   const y = (p) => h - 24 - ((p - lo) / range) * (h - pad - 24);
   const cw = w / cs.length;
 
-  // grid
   ctx.strokeStyle = '#24332b';
   ctx.fillStyle = '#8aa596';
   ctx.font = '20px monospace';
@@ -366,7 +410,6 @@ function drawMainChart() {
     ctx.fillText(fmt(p), 4, yy - 4);
   }
 
-  // candles
   cs.forEach((c, i) => {
     const x = i * cw + cw / 2;
     const up = c.c >= c.o;
@@ -378,7 +421,6 @@ function drawMainChart() {
     ctx.fillRect(x - bw / 2, top, bw, Math.max(2, bot - top));
   });
 
-  // SMAs
   const sma = (n, color) => {
     if (cs.length < n) return;
     ctx.strokeStyle = color;
@@ -506,7 +548,7 @@ function viewEarn(el, isUpdate) {
   if (!isUpdate || !el.dataset.tabMatch) {
     el.innerHTML = `
       <div class="card"><h3>Liquidity pools</h3>
-        <p class="sub">Add liquidity to a market and earn a share of its swap fees, pro-rata.</p>
+        <p class="sub">Add liquidity to a market and earn a share of its trading fees, pro-rata.</p>
         <div id="pools"></div>
       </div>
       <div class="card"><h3>Strategy Vaults <span class="badge dev">in development</span></h3>
@@ -591,16 +633,19 @@ function viewWallet(el, isUpdate) {
       </div>
       <div class="card">
         <h3>Withdraw</h3>
-        <p class="sub">The operator pays you from the Admin Treasury, then approves the payout in the system.</p>
-        <div class="field" style="margin-top:10px"><label>Amount (UGX)</label><input id="wd-amount" type="number" inputmode="numeric" placeholder="50000" /></div>
-        <div class="field"><label>Mobile money number</label><input id="wd-phone" inputmode="tel" placeholder="25677xxxxxxx" /></div>
-        <button id="btn-withdraw" class="btn ghost">Request withdrawal</button>
+        <p class="sub">For your security, sending money is confirmed with words from your secret phrase. The operator then pays you from the Admin Treasury.</p>
+        <div id="wd-form">
+          <div class="field" style="margin-top:10px"><label>Amount (UGX)</label><input id="wd-amount" type="number" inputmode="numeric" placeholder="50000" /></div>
+          <div class="field"><label>Mobile money number</label><input id="wd-phone" inputmode="tel" placeholder="25677xxxxxxx" /></div>
+          <button id="btn-withdraw" class="btn ghost">Continue — verify with phrase</button>
+        </div>
+        <div id="wd-confirm" class="hidden"></div>
         <div id="my-withdrawals" style="margin-top:10px"></div>
       </div>
       <div class="card"><h3>History</h3><div id="tx-list"></div></div>`;
     el.dataset.tabMatch = '1';
     $('#btn-deposit').onclick = submitDeposit;
-    $('#btn-withdraw').onclick = submitWithdrawal;
+    $('#btn-withdraw').onclick = prepareWithdrawal;
     el.querySelectorAll('[data-net]').forEach((b) => {
       b.onclick = () => el.querySelectorAll('[data-net]').forEach((x) => x.classList.toggle('active', x === b));
     });
@@ -649,15 +694,51 @@ async function submitDeposit() {
   } catch (e) { toast(e.message, true); }
 }
 
-async function submitWithdrawal() {
+async function prepareWithdrawal() {
   const amount = Number($('#wd-amount').value);
   const phone = $('#wd-phone').value.trim();
   try {
-    await api('withdrawals', 'POST', { amountUgx: amount, phone });
-    toast('Withdrawal requested — operator will pay you shortly');
+    const r = await api('withdrawals/prepare', 'POST', { amountUgx: amount, phone });
+    S.wdTxn = { txnId: r.txnId, amount, phone };
+    const conf = $('#wd-confirm');
+    conf.classList.remove('hidden');
+    conf.innerHTML = `
+      <hr class="divider" />
+      <h3 style="font-size:14px">Confirm sending ${fmt(amount)} UGX to ${esc(r.phone || phone)}</h3>
+      <p class="muted" style="font-size:12px;margin:6px 0 10px">Enter these words from your secret phrase, in this order:</p>
+      ${r.positions.map((p, i) => `<div class="field"><label>Word #${p}</label><input id="wd-word-${i}" autocomplete="off" autocapitalize="none" placeholder="word ${p}" /></div>`).join('')}
+      <div id="wd-error" class="error"></div>
+      <div class="row">
+        <button id="btn-wd-confirm" class="btn primary" style="margin-top:0">Confirm &amp; submit</button>
+        <button id="btn-wd-cancel" class="btn ghost" style="margin-top:0">Cancel</button>
+      </div>`;
+    $('#btn-wd-confirm').onclick = confirmWithdrawal;
+    $('#btn-wd-cancel').onclick = () => { conf.classList.add('hidden'); conf.innerHTML = ''; };
+    conf.scrollIntoView({ behavior: 'smooth' });
+  } catch (e) { toast(e.message, true); }
+}
+
+async function confirmWithdrawal() {
+  const r0 = S.wdTxn;
+  if (!r0) return;
+  const positions = [...$('#wd-confirm').querySelectorAll('input')].filter((i) => i.id.startsWith('wd-word-'));
+  const words = positions.map((i) => i.value);
+  $('#wd-error') && ($('#wd-error').textContent = '');
+  try {
+    await api('withdrawals/confirm', 'POST', { txnId: r0.txnId, words });
+    toast('Withdrawal submitted — the operator will pay you shortly');
+    S.wdTxn = null;
+    const conf = $('#wd-confirm');
+    conf.classList.add('hidden');
+    conf.innerHTML = '';
+    $('#wd-form').classList.remove('hidden');
     $('#wd-amount').value = ''; $('#wd-phone').value = '';
     refreshMe();
-  } catch (e) { toast(e.message, true); }
+  } catch (e) {
+    const err = $('#wd-error');
+    if (err) err.textContent = e.message;
+    else toast(e.message, true);
+  }
 }
 
 /* ================= ADMIN (Watchtower) ================= */
@@ -710,7 +791,7 @@ function viewAdmin(el, isUpdate) {
     if (!st) return;
     st.innerHTML = `
       <div class="stat"><div class="v">${fmt(w.treasury.balanceUgx)}</div><div class="k">Treasury UGX</div></div>
-      <div class="stat"><div class="v">${fmt(w.bots.capitalUgx)}</div><div class="k">Bots capital</div></div>
+      <div class="stat"><div class="v">${fmt(w.bots.capitalUgx)}</div><div class="k">House equity</div></div>
       <div class="stat"><div class="v">${w.stats.users}</div><div class="k">Users</div></div>
       <div class="stat"><div class="v">${w.stats.openPositions}</div><div class="k">Open positions</div></div>
       <div class="stat"><div class="v">${fmt(w.stats.openNotionalUgx)}</div><div class="k">Open notional</div></div>
@@ -720,14 +801,14 @@ function viewAdmin(el, isUpdate) {
     $('#wt-markets').innerHTML = w.markets.map((m) => `
       <div class="row" style="font-size:13px">
         <span><b>${m.id}</b></span>
-        <span class="muted">${fmt(m.priceUgx)} UGX • 24h vol ${fmt(m.volume24h)} • LP ${fmt(m.lpUgx)}</span>
+        <span class="muted">${fmt(m.priceUgx)} UGX (θ ${fmt(m.thetaUgx)}) • spr ${m.spreadBps}bps • inv ${fmt(m.houseInventoryUgx)} • vol ${fmt(m.volume24h)} • LP ${fmt(m.lpUgx)}</span>
       </div>`).join('<hr class="divider"/>');
     $('#btn-pause').textContent = w.paused ? '▶ Resume market' : '⏸ Pause market';
     $('#btn-bots').textContent = w.bots.enabled ? 'Bots: ON (turn off)' : 'Bots: OFF (turn on)';
     const seed = $('#seed-list');
     if (seed && !seed.children.length) {
-      seed.innerHTML = Object.values(w.markets).length ? S.commodities.map((c) => `
-        <div class="row" style="margin-top:6px"><span>${c.name}</span><input data-seed="${c.symbol}" type="number" value="${c.ugx}" style="width:120px" /></div>`).join('') : '';
+      seed.innerHTML = S.commodities.map((c) => `
+        <div class="row" style="margin-top:6px"><span>${c.name}</span><input data-seed="${c.symbol}" type="number" value="${c.ugx}" style="width:120px" /></div>`).join('');
     }
   }).catch((e) => { if ($('#wt-stats')) $('#wt-stats').innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
 
@@ -779,11 +860,15 @@ async function reviewWithdrawal(id, approve) {
 
 /* ================= BOOT ================= */
 
-$('#btn-login').onclick = () => login(false);
-$('#btn-register').onclick = () => login(true);
+$('#btn-login').onclick = startLogin;
+$('#btn-register').onclick = register;
+$('#btn-verify').onclick = verifyLogin;
+$('#btn-challenge-back').onclick = () => showAuthStep('username');
+$('#phrase-written').onchange = (e) => { $('#btn-phrase-done').disabled = !e.target.checked; };
+$('#btn-phrase-done').onclick = () => { showAuthStep('username'); $('#auth-username').focus(); };
 $('#btn-logout').onclick = logout;
 document.querySelectorAll('.nav-btn').forEach((b) => b.onclick = () => setTab(b.dataset.tab));
-$('#auth-pin').addEventListener('keydown', (e) => { if (e.key === 'Enter') login(false); });
+$('#auth-username').addEventListener('keydown', (e) => { if (e.key === 'Enter') startLogin(); });
 
 (async function boot() {
   if (S.token) {
@@ -797,4 +882,5 @@ $('#auth-pin').addEventListener('keydown', (e) => { if (e.key === 'Enter') login
       localStorage.removeItem('agro_token');
     }
   }
+  showAuthStep('username');
 })();

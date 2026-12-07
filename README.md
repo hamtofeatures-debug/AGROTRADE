@@ -14,7 +14,27 @@ node src/server.js
 
 No dependencies. Node 18+ only. State persists to `data/state.json`.
 
-Demo admin account: **admin / admin1234** (change it for real deployments).
+## Authentication — word-phrase login
+
+There are no passwords. Your password **is a phrase of 12 words**:
+
+1. **Register** with just a username. The server generates a 12-word phrase from a
+   ~800-word list and shows it **exactly once**. Only per-position scrypt hashes are
+   stored (`scrypt(word, salt:position)`) — the server can never reconstruct or display
+   your phrase.
+2. **Log in** with your username. The server asks for a **random sample of 3 of your
+   12 words** (e.g. word #2, #7, #11), different every time. Type them in order and
+   you're in. A new login = a new sample.
+3. **Sending money** works the same way: a withdrawal is prepared, then confirmed by
+   typing another random sample of 3 words. Wrong words = no transfer.
+
+Hardening included: challenges expire after 5 minutes, max 5 attempts per challenge,
+per-IP rate limiting, generic error messages (no word-by-word feedback, no account
+enumeration — unknown usernames get an unverifiable challenge), timing-safe comparison.
+
+The admin account is bootstrapped the same way: on first boot the server prints the
+admin's recovery phrase to the console **once** (or seed it deterministically with the
+`AGRO_ADMIN_PHRASE` environment variable — 12+ words).
 
 ## Price model — every trade is against the house
 
@@ -79,11 +99,12 @@ Fees (hardcoded): 30 bps to the pair's LP pool + 10 bps to the treasury per trad
 src/
   engine.js   Trading engine: house/dealer model, theta demand/supply pricing,
               10ms bot loop, positions, pending orders, alerts, candles, tick loop
-  api.js      JSON REST API: auth, markets, trade, swap, pools, vaults,
-              deposits/withdrawals, alerts, admin endpoints
+  auth.js     Wordlist, phrase generation, per-position scrypt hashing
+  api.js      JSON REST API: phrase-challenge auth, markets, trade, swap, pools,
+              vaults, deposits, phrase-confirmed withdrawals, alerts, admin
   server.js   Zero-dependency HTTP server: static files + API routing
 public/
-  index.html  Mobile-first shell (login, topbar, bottom nav)
+  index.html  Mobile-first shell (register, phrase display, login, bottom nav)
   app.js      SPA: Markets / Trade / Swap / Earn / Wallet / Watchtower views
   styles.css  Dark mobile theme
 scripts/
@@ -95,7 +116,10 @@ data/
 ## API sketch
 
 ```
-POST /api/auth/register | login | logout
+POST /api/auth/register              { username }  -> { phrase } (shown once)
+POST /api/auth/challenge             { username }  -> { challengeId, positions }
+POST /api/auth/login                 { username, challengeId, words } -> { token }
+POST /api/auth/logout
 GET  /api/markets                    GET /api/me
 POST /api/positions                  { pair, side, notionalUgx, leverage, stopLoss?, takeProfit? }
 POST /api/positions/:id/close
@@ -103,7 +127,8 @@ POST /api/orders                     { pair, side, type:'limit', triggerPrice, n
 DEL  /api/orders/:id
 POST /api/swap                       { pair, direction, amountUgx }
 POST /api/deposits                   { amountUgx, network, txId }
-POST /api/withdrawals                { amountUgx, phone }
+POST /api/withdrawals/prepare        { amountUgx, phone } -> { txnId, challengeId, positions }
+POST /api/withdrawals/confirm        { txnId, words }    -> phrase-verified payout request
 GET  /api/pools                      POST /api/pools/:pair/add | remove
 GET  /api/vaults                     POST /api/vaults/:id/join | leave
 POST /api/alerts                     { pair, direction, priceUgx }
@@ -114,9 +139,10 @@ GET  /api/admin/withdrawals          POST /api/admin/withdrawals/:id/review   { 
 
 ## Notes / roadmap
 
-- This is a simulation-grade core: the house, theta pricing and flows are an in-memory
-  model suitable for a pilot/demo. For production, move state to a database, harden auth
-  (the demo uses username + PIN with scrypt hashing and bearer tokens), and replace the
-  simulated flow dynamics with real market data if hedging becomes real.
+- This is a simulation-grade matching core: the house, theta pricing and flows are an
+  in-memory model. For production, move state to a database and replace the simulated
+  flow dynamics with real market data if hedging becomes real. Sessions are bearer
+  tokens; phrase words are verified via per-position scrypt hashes with rate limiting
+  and challenge expiry.
 - Strategy Vault strategy engines are stubbed with proportional accrual — real engines
   are the next milestone.

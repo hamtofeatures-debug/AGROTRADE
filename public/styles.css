@@ -153,6 +153,12 @@ input[type=number]::-webkit-outer-spin-button, input[type=number]::-webkit-inner
 .badge.triggered { background: #1e3a5f; color: #93c5fd; }
 .badge.dev { background: #1e293b; color: #93c5fd; }
 
+.phrase-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin: 10px 0; }
+.phrase-word { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 6px; font-weight: 700; font-size: 13px; text-align: center; }
+.phrase-word span { display: block; font-size: 10px; color: var(--muted); font-weight: 400; margin-bottom: 2px; }
+.check-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); margin: 8px 0; cursor: pointer; }
+.check-row input { width: auto; }
+
 .section-title { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; margin: 16px 0 8px; }
 .divider { border: none; border-top: 1px solid var(--line); margin: 12px 0; }
 .empty { color: var(--muted); text-align: center; padding: 18px 8px; font-size: 13px; }
