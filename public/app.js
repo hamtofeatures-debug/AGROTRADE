@@ -80,10 +80,12 @@ function clearTimers() {
 /* ================= AUTH ================= */
 
 function showAuthStep(step) {
-  ['username', 'phrase', 'challenge'].forEach((x) => {
+  ['choice', 'username', 'phrase', 'challenge', 'demo'].forEach((x) => {
     $(`#auth-step-${x}`).classList.toggle('hidden', x !== step);
   });
   $('#auth-error').textContent = '';
+  $('#demo-error').textContent = '';
+  if (step === 'username') $('#auth-username').focus();
 }
 
 async function register(override = false) {
@@ -1441,6 +1443,10 @@ $('#demo-exit').onclick = (e) => { e.preventDefault(); logout(); };
 $('#btn-register').onclick = register;
 $('#btn-verify').onclick = verifyLogin;
 $('#btn-challenge-back').onclick = () => showAuthStep('username');
+$('#btn-choice-real').onclick = () => showAuthStep('username');
+$('#btn-choice-demo').onclick = () => showAuthStep('demo');
+$('#btn-back-choice-real').onclick = () => showAuthStep('choice');
+$('#btn-back-choice-demo').onclick = () => showAuthStep('choice');
 $('#phrase-written').onchange = (e) => { $('#btn-phrase-done').disabled = !e.target.checked; };
 $('#btn-phrase-done').onclick = () => { showAuthStep('username'); $('#auth-username').focus(); };
 $('#btn-logout').onclick = logout;
@@ -1487,7 +1493,7 @@ async function boot() {
       localStorage.removeItem('agro_token');
     }
   }
-  showAuthStep('username');
+  showAuthStep('choice');
 }
 
 boot();

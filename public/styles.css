@@ -126,6 +126,18 @@ input:focus, select:focus { border-color: var(--green-dim); }
 
 .demo-banner { background: var(--warn-bg); color: var(--warn-fg); text-align: center; padding: 7px; font-size: 13px; }
 .demo-card { background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin-bottom: 14px; }
+.choice-card {
+  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 14px; margin-bottom: 10px; cursor: pointer; color: var(--text); font: inherit;
+  transition: border-color 0.15s ease, transform 0.1s ease;
+}
+.choice-card:active { transform: scale(0.98); }
+.choice-ic { width: 26px; height: 26px; color: var(--green); flex-shrink: 0; }
+.choice-txt { display: flex; flex-direction: column; gap: 2px; }
+.choice-txt b { font-size: 15px; }
+.choice-txt small { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.back-choice { background: none; border: none; color: var(--green); font: inherit; font-size: 13px; cursor: pointer; padding: 0 0 10px; }
 .or-sep { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; margin: 14px 0; }
 .or-sep::before, .or-sep::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
 
