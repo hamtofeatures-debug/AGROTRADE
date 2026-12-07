@@ -231,6 +231,7 @@ class Api {
           pollMs: s.priceFeed.pollMs || 2000,
           lastOkAt: s.priceFeed.lastOkAt || null,
         },
+        marketHours: this.engine.marketHoursState(),
       });
     }
 
@@ -297,6 +298,7 @@ class Api {
       });
       return this.ok({
         paused: s.paused,
+        marketHours: this.engine.marketHoursState(),
         commodities: Object.values(s.commodities).map((c) => ({ symbol: c.symbol, name: c.name, ugx: round(c.ugx, 2) })),
         markets,
       });
@@ -565,6 +567,11 @@ class Api {
         }
         this.engine.save();
         return this.ok({ treasury: s.treasury });
+      }
+
+      if (method === 'POST' && path === '/api/admin/markethours') {
+        const r = this.engine.setMarketForce(body.force);
+        return r.error ? this.bad(r.error) : this.ok(r);
       }
 
       if (method === 'POST' && path === '/api/admin/autoprices') {

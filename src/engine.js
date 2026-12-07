@@ -38,6 +38,13 @@ const PRICE_POLL_DEFAULT_MS = Number(process.env.AGRO_PRICE_POLL_MS) || 2000;
 const PRICE_FEED_OFFLINE = process.env.AGRO_PRICE_OFFLINE === '1';
 const PRICE_BACKOFF_MAX_MS = 5 * 60_000; // on repeated failures, slow down to 5 min
 
+// ---- trading hours: open Monday 00:00, close Saturday 00:00 (East Africa Time) ----
+const MARKET_TZ_OFFSET_HOURS = 3;                    // Africa/Kampala (EAT, UTC+3, no DST)
+const MARKET_OPEN_DOW = 1;                           // Monday
+const MARKET_CLOSE_DOW = 6;                          // Saturday
+const MARKET_FORCE_ENV = process.env.AGRO_MARKET_FORCE || ''; // '', 'open', 'closed'
+const MARKET_CLOSED_MSG = 'Market is closed — trading opens Monday 00:00 EAT';
+
 const COMMODITIES = {
   MAIZE:    { name: 'Maize',    refUgx: 1200 },
   BEANS:    { name: 'Beans',    refUgx: 5000 },
@@ -85,6 +92,27 @@ function round(x, dp = 2) {
 
 function clamp(x, lo, hi) {
   return Math.min(hi, Math.max(lo, x));
+}
+
+// ---- market hours helpers (East Africa Time) ----
+function eatParts(t) {
+  const d = new Date(t + MARKET_TZ_OFFSET_HOURS * 3600_000);
+  return {
+    dow: d.getUTCDay(),
+    msIntoDay: (d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeconds()) * 1000 + d.getUTCMilliseconds(),
+  };
+}
+function isMarketOpenAt(t) {
+  const { dow } = eatParts(t);
+  return dow >= MARKET_OPEN_DOW && dow < MARKET_CLOSE_DOW; // Mon 00:00 → Sat 00:00 EAT
+}
+function nextMarketBoundaryAt(t) {
+  const { dow, msIntoDay } = eatParts(t);
+  const midnight = t - msIntoDay;
+  const target = isMarketOpenAt(t) ? MARKET_CLOSE_DOW : MARKET_OPEN_DOW;
+  let days = (target - dow + 7) % 7;
+  if (days === 0) days = 7;
+  return { open: !isMarketOpenAt(t), at: midnight + days * 24 * 3600_000 };
 }
 
 function freshState() {
@@ -141,6 +169,7 @@ function freshState() {
       lastError: null, consecutiveErrors: 0,
     },
     vaultAccounts: {},
+    marketHours: { force: MARKET_FORCE_ENV },
     vaults: VAULTS.map((v) => ({
       id: v.id, name: v.name, desc: v.desc, status: v.status, strategy: v.strategy, apyHint: v.apyHint,
       tvlUgx: 0, yieldPaidUgx: 0, members: {}, units: 0, refUgx: 0,
@@ -186,6 +215,7 @@ class Engine {
           this.state.auditLog = this.state.auditLog || [];
           this.state.notifications = this.state.notifications || [];
           this.state.vaultAccounts = this.state.vaultAccounts || {};
+          this.state.marketHours = Object.assign({ force: MARKET_FORCE_ENV }, this.state.marketHours || {});
           this.state.priceFeed = Object.assign({
             enabled: true, pollMs: PRICE_POLL_DEFAULT_MS, offline: PRICE_FEED_OFFLINE,
             usdUgx: null, world: {}, factors: {}, lastFetchAt: null, lastOkAt: null,
@@ -294,11 +324,47 @@ class Engine {
   }
 
   botLoop() {
-    if (this.state.paused) return;
+    if (this.state.paused || !this.marketOpen()) return;
     for (const m of Object.values(this.state.markets)) {
       this.botsReact(m);
     }
     this.markHouse();
+  }
+
+  // ---- trading hours: Mon 00:00 → Sat 00:00 EAT; admin may force open/closed ----
+  marketForce() {
+    if (this.state.marketHours && typeof this.state.marketHours.force === 'string') return this.state.marketHours.force;
+    return MARKET_FORCE_ENV;
+  }
+
+  setMarketForce(force) {
+    const f = String(force || '');
+    if (!['', 'open', 'closed'].includes(f)) return { error: 'force must be "", "open" or "closed"' };
+    this.state.marketHours = this.state.marketHours || {};
+    this.state.marketHours.force = f;
+    this.audit(f === '' ? 'markethours_schedule' : f === 'open' ? 'markethours_force_open' : 'markethours_force_closed', 'admin');
+    this.save();
+    return { ok: true, marketHours: this.marketHoursState() };
+  }
+
+  marketOpen(t = now()) {
+    const f = this.marketForce();
+    if (f === 'open') return true;
+    if (f === 'closed') return false;
+    return isMarketOpenAt(t);
+  }
+
+  marketHoursState() {
+    const t = now();
+    const b = nextMarketBoundaryAt(t);
+    return {
+      open: this.marketOpen(t),
+      force: this.marketForce(),
+      schedule: 'Mon 00:00 – Sat 00:00 EAT',
+      tz: 'Africa/Kampala (UTC+3)',
+      nextChangeAt: b.at,
+      nextChangeOpens: b.open,
+    };
   }
 
   houseEquityUgx() {
@@ -353,6 +419,7 @@ class Engine {
     const m = s.markets[marketId];
     if (!m) return { error: 'Unknown market' };
     if (s.paused && !opts.bot) return { error: 'Market is paused' };
+    if (!opts.bot && !this.marketOpen()) return { error: MARKET_CLOSED_MSG };
 
     const notional = Math.max(1000, Number(notionalUgx) || 0);
     let lev = Math.min(5, Math.max(1, Number(leverage) || 1));
@@ -502,6 +569,7 @@ class Engine {
     const s = this.state;
     const m = s.markets[pair];
     if (!m) return { error: 'Unknown market' };
+    if (!this.marketOpen()) return { error: MARKET_CLOSED_MSG };
     if (type !== 'limit') return { error: 'Unsupported order type (use limit; attach SL/TP on positions)' };
     const margin = round((Number(notionalUgx) || 0) / Math.max(1, Number(leverage) || 1), 2);
     if (margin < 1000) return { error: 'Minimum order value is 1,000 UGX' };
@@ -543,6 +611,7 @@ class Engine {
     const m = s.markets[pairId];
     if (!m) return { error: 'Unknown market' };
     if (s.paused) return { error: 'Market is paused' };
+    if (!this.marketOpen()) return { error: MARKET_CLOSED_MSG };
     const amount = Number(amountUgx) || 0;
     if (amount < 1000) return { error: 'Minimum swap is 1,000 UGX' };
 
@@ -810,11 +879,12 @@ class Engine {
   tick() {
     const s = this.state;
     const t = now();
+    const open = this.marketOpen();
 
     for (const m of Object.values(s.markets)) {
       m.netDemandUgx = round(m.netDemandUgx * NET_DEMAND_DECAY, 2); // old flow fades
       this.updateTheta(m);
-      this.botsReact(m);
+      if (open) this.botsReact(m);
       const p = round(this.midUgx(m), 2);
       m.lastUgxPrice = p;
       m.tickHistory.push({ t, p });
@@ -858,7 +928,7 @@ class Engine {
         if (!m) continue;
         const price = this.midUgx(m);
         const hit = (o.side === 'long' && price <= o.triggerPriceUgx) || (o.side === 'short' && price >= o.triggerPriceUgx);
-        if (hit && !s.paused) {
+        if (hit && !s.paused && this.marketOpen()) {
           const r = this.executeMarketOrder(user, o.pair, o.side, o.notionalUgx, o.leverage, {});
           if (r.error) remaining.push(o);
           else {
@@ -994,7 +1064,7 @@ class Engine {
 
   runVaultStrategies() {
     const s = this.state;
-    if (s.paused) return;
+    if (s.paused || !this.marketOpen()) return;
     for (const v of s.vaults) {
       if ((v.units || 0) <= 0) continue;
       const acc = this.vaultAccount(v);
@@ -1290,6 +1360,9 @@ function fmtFee(x, dp = 0) {
 
 module.exports = {
   Engine,
+  isMarketOpenAt,
+  nextMarketBoundaryAt,
+  MARKET_CLOSED_MSG,
   COMMODITIES,
   MARKET_SEEDS,
   VAULTS,

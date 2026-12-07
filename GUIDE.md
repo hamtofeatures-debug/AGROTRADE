@@ -115,6 +115,10 @@ your win rate looks respectable.
 
 ### Protecting you (limits)
 
+- The market keeps **trading hours**: it opens **Monday 00:00** and closes **Saturday
+  00:00** (Uganda time). Over the weekend you cannot open new trades or swaps, but you
+  can still close positions you already have. Prices rest, then reopen Monday at the
+  latest world market levels.
 - You can lose at most **30% of your day's starting equity** in one day — then trading
   pauses until tomorrow.
 - Max position size is 20,000,000 UGX; new accounts are capped at **2x leverage** for
