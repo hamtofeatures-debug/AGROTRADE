@@ -306,7 +306,7 @@ function viewMarkets(el, isUpdate) {
       ? '<div class="card"><h3>Commodity reference prices</h3><div id="commodity-list" class="muted"></div></div>'
       : '';
     el.innerHTML = `
-      <div class="card risk-note">⚠️ <b>Risk warning:</b> trading commodity prices is high-risk. You can lose some or <b>all</b> of your funds. Read the <a href="#" data-doc="GUIDE.md" class="link">📖 how-to-trade guide</a> and <a href="#" data-doc="TERMS.md" class="link">📜 Terms &amp; Conditions</a>.</div>
+      <div class="card risk-note">⚠️ <b>Risk warning:</b> trading commodity prices is high-risk. You can lose some or <b>all</b> of your funds.</div>
       <div class="card" id="markets-card"><h3>Markets</h3><div id="market-list"></div></div>
       ${refCard}
       <div class="card"><h3>🏆 Leaderboard — top traders</h3><div id="leader-list" class="muted"></div></div>
@@ -330,13 +330,11 @@ function viewMarkets(el, isUpdate) {
           <div class="p">${fmt(m.priceUgx)}</div>
           <div class="chg ${cls}">${sig} ${Math.abs(chg).toFixed(2)}%</div>
         </div>
-        <canvas class="spark" data-spark="${m.id}" width="148" height="56"></canvas>
       </div>`;
     }).join('');
     list.querySelectorAll('.market-row').forEach((row) => {
       row.onclick = () => { S.selectedPair = row.dataset.pair; localStorage.setItem('agro_pair', S.selectedPair); setTab('trade'); };
     });
-    list.querySelectorAll('canvas[data-spark]').forEach((c) => drawSpark(c));
   }
   const cl = $('#commodity-list');
   if (cl) cl.innerHTML = S.commodities.map((c) => `<span class="chip">${c.name}: <b class="green">${fmt(c.ugx)}</b> UGX/unit</span>`).join('');
@@ -361,47 +359,6 @@ function viewMarkets(el, isUpdate) {
       b.onclick = async () => { try { await api(`alerts/${b.dataset.delAlert}`, 'DELETE'); refreshMe(); } catch (e) { toast(e.message, true); } };
     });
   }
-}
-
-function drawSpark(canvas) {
-  const id = canvas.dataset.spark;
-  const m = S.markets.find((x) => x.id === id);
-  if (!m || m.sparkline.length < 2) return;
-  const ctx = canvas.getContext('2d');
-  const w = canvas.width, h = canvas.height;
-  ctx.clearRect(0, 0, w, h);
-  const candles = (m.candles || []).slice(-24);
-  const last = candles[candles.length - 1];
-  const up = last ? last.c >= last.o : m.sparkline[m.sparkline.length - 1] >= m.sparkline[0];
-  if (candles.length >= 2) {
-    const lo = Math.min(...candles.map((c) => c.l)), hi = Math.max(...candles.map((c) => c.h));
-    const range = hi - lo || 1;
-    const y = (p) => h - 5 - ((p - lo) / range) * (h - 10);
-    const cw = w / candles.length;
-    ctx.lineWidth = 1.5;
-    candles.forEach((c, i) => {
-      const x = i * cw + cw / 2;
-      ctx.strokeStyle = c.c >= c.o ? '#22c55e' : '#ef4444';
-      ctx.beginPath();
-      ctx.moveTo(x, y(c.h)); ctx.lineTo(x, y(c.l));
-      ctx.stroke();
-      ctx.fillStyle = c.c >= c.o ? '#22c55e' : '#ef4444';
-      const top = y(Math.max(c.o, c.c)), bot = y(Math.min(c.o, c.c));
-      ctx.fillRect(x - cw * 0.28, top, cw * 0.56, Math.max(1.5, bot - top));
-    });
-    return;
-  }
-  const data = m.sparkline;
-  const min = Math.min(...data), max = Math.max(...data), range = max - min || 1;
-  ctx.strokeStyle = up ? '#22c55e' : '#ef4444';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  data.forEach((p, i) => {
-    const x = (i / (data.length - 1)) * w;
-    const y = h - 6 - ((p - min) / range) * (h - 12);
-    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
-  });
-  ctx.stroke();
 }
 
 /* ================= TRADE ================= */
@@ -443,7 +400,7 @@ function viewTrade(el, isUpdate) {
         <label class="check-row"><input type="checkbox" id="practice-mode" /> 🧪 Practice mode (funny money, no risk, no house impact)</label>
         <div class="muted" id="practice-info" style="font-size:11px;margin:4px 0"></div>
         <button id="btn-submit-order" class="btn primary">Place order</button>
-        <div class="risk-note">⚠️ Trading is risky — you can lose your entire margin. Leverage up to 5x magnifies losses. By placing orders you accept the <a href="#" data-doc="TERMS.md" class="link">Terms &amp; Conditions</a>.</div>
+        <div class="risk-note">⚠️ Trading is risky — you can lose your entire margin. Leverage up to 5x magnifies losses. By placing orders you accept the Terms &amp; Conditions.</div>
       </div>
       <div class="card"><h3 id="pos-list-title">Open positions</h3><div id="pos-list"></div></div>
       <div class="card"><h3>Pending orders</h3><div id="order-list"></div></div>`;
@@ -1456,47 +1413,14 @@ async function reviewWithdrawal(id, approve) {
   catch (e) { toast(e.message, true); }
 }
 
-/* ================= DOCUMENT OVERLAY (Guide / Terms) ================= */
+/* ================= WELCOME SLIDES ================= */
 
-let docCache = {};
-
-async function openDoc(file) {
-  const overlay = $('#doc-overlay');
-  $('#doc-title').textContent = file === 'TERMS.md' ? '📜 Terms & Conditions' : '📖 How to Trade';
-  $('#doc-content').textContent = 'Loading…';
-  overlay.classList.remove('hidden');
-  try {
-    if (!docCache[file]) {
-      const res = await fetch(`/${file}`);
-      let text = await res.text();
-      text = text.replace(/^# (.+)$/m, '■ $1').replace(/^## (.+)$/gm, '\n▪ $1').replace(/^> \*\*(.+)\*\*$/gm, '⚠️ $1');
-      docCache[file] = text;
-    }
-    $('#doc-content').textContent = docCache[file];
-    $('#doc-content').scrollTop = 0;
-  } catch (_) {
-    $('#doc-content').textContent = 'Could not load the document. Please try again.';
-  }
-}
-
-function closeDoc() {
-  $('#doc-overlay').classList.add('hidden');
-}
-
-$('#doc-close').onclick = closeDoc;
-$('#doc-overlay').addEventListener('click', (e) => { if (e.target.id === 'doc-overlay') closeDoc(); });
 $('#w-next').onclick = () => {
   const total = $('#w-track').children.length;
   if (WELCOME_N < total - 1) { WELCOME_N++; renderWelcomeSlide(); }
   else closeWelcome();
 };
 $('#w-skip').onclick = closeWelcome;
-document.addEventListener('click', (e) => {
-  const a = e.target.closest('[data-doc]');
-  if (a) { e.preventDefault(); openDoc(a.dataset.doc); }
-});
-$('#link-terms').onclick = (e) => { e.preventDefault(); openDoc('TERMS.md'); };
-$('#link-guide').onclick = (e) => { e.preventDefault(); openDoc('GUIDE.md'); };
 
 /* ================= BOOT ================= */
 
