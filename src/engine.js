@@ -1067,6 +1067,43 @@ class Engine {
     return { ok: true, withdrawal: w };
   }
 
+  // DEMO ACCOUNTS — a separate, phrase-free practice mode picked at the very
+  // first screen. Demo users live in the same persisted state (their paper
+  // balance, positions and history survive re-login) but can never move real
+  // money: deposits, withdrawals, KYC and LP/vault stakes are blocked.
+  loginDemo(nickname) {
+    const name = String(nickname || '').trim().toLowerCase();
+    if (!/^[a-z0-9_]{3,20}$/.test(name)) return { error: 'Demo nickname: 3-20 letters, numbers or _' };
+    const username = `demo_${name}`;
+    let u = Object.values(this.state.users).find((x) => x.username === username);
+    const created = !u;
+    if (!u) {
+      u = {
+        id: newId('usr'),
+        username,
+        role: 'user',
+        demo: true,
+        balance: 0,
+        country: 'UG',
+        currency: 'UGX',
+        locStatus: 'demo',
+        locSource: 'demo',
+        refCode: newId('ref').slice(4, 10).toUpperCase(),
+        positions: [],
+        pendingOrders: [],
+        liquidity: {},
+        txs: [],
+        createdAt: now(),
+      };
+      this.state.users[u.id] = u;
+      this.audit('demo_created', username, 'practice account');
+    }
+    this.paperWallet(u);
+    this.audit('demo_login', username, created ? 'first visit' : 'returning');
+    this.save();
+    return { user: u };
+  }
+
   autoPayStatus() {
     return { configured: require('./exchange').autoPayConfigured(), exchange: 'Binance' };
   }
