@@ -1064,6 +1064,34 @@ class Engine {
     return { ok: true, withdrawal: w };
   }
 
+  autoPayStatus() {
+    return { configured: require('./exchange').autoPayConfigured(), exchange: 'Binance' };
+  }
+
+  // Submits a pending crypto withdrawal to the operator's Binance account.
+  // The payout is NOT approved here — the operator still reviews the withdrawal
+  // and clicks approve, which debits the treasury and marks it paid.
+  async autoPayCryptoWithdrawal(adminUser, wdId) {
+    const w = this.state.withdrawals.find((x) => x.id === wdId);
+    if (!w || w.status !== 'pending' || w.method !== 'crypto') return { error: 'Crypto withdrawal not found or already processed' };
+    const submitter = this._exchangeWithdraw || require('./exchange').binanceWithdraw;
+    const r = await submitter({ asset: w.asset, address: w.address, amountUsd: w.amountUsd, withdrawOrderId: w.id });
+    if (!r.ok) {
+      this.audit('crypto_withdrawal_autopay_fail', adminUser.username, `${w.id} ${w.asset} $${w.amountUsd}: ${String(r.error).slice(0, 90)}`);
+      this.save();
+      return { error: r.error };
+    }
+    w.autoPayId = r.id;
+    if (r.txId) {
+      w.txId = r.txId;
+      try { w.explorer = CRYPTO_ASSETS[w.asset].explorer(w.txId); } catch (e) { /* leave without link */ }
+    }
+    w.autoNote = 'Payout submitted to Binance — confirm it arrived, then approve';
+    this.audit('crypto_withdrawal_autopay', adminUser.username, `${w.id} ${w.asset} $${w.amountUsd} → ${w.address.slice(0, 14)}… (binance id ${r.id})`);
+    this.save();
+    return { ok: true, withdrawal: w };
+  }
+
   submitKyc(user, { fullName, idNumber, phone }) {
     if (!fullName || String(fullName).trim().length < 3) return { error: 'Enter your full name as it appears on your ID' };
     if (!idNumber || String(idNumber).trim().length < 6) return { error: 'Enter a valid National ID / passport number' };
