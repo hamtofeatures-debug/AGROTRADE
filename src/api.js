@@ -31,6 +31,7 @@ function publicUser(u) {
     kycStatus: u.kyc ? u.kyc.status : 'none',
     refCode: u.refCode || '',
     refEarned: u.refEarned || 0,
+    demo: !!u.demo,
     paper: { balance: u.paper ? u.paper.balance : 0, positions: u.paper ? u.paper.positions : [] },
     txs: (u.txs || []).slice(0, 50),
     createdAt: u.createdAt,
@@ -252,6 +253,7 @@ class Api {
         const c = this.createChallenge(null, 'login');
         return this.ok({ challengeId: c.challengeId, positions: c.positions, ttl: CHALLENGE_TTL_MS });
       }
+      if (user.demo) return this.bad('That is a demo nickname — use the demo button on the login screen');
       const c = this.createChallenge(user.id, 'login');
       return this.ok({ challengeId: c.challengeId, positions: c.positions, ttl: CHALLENGE_TTL_MS });
     }
@@ -262,6 +264,17 @@ class Api {
       const r = this.verifyChallenge(body.challengeId, body.words, 'login');
       if (r.error) return this.bad(r.error, 401);
       if (!r.user || r.user.username !== username) return this.bad('Incorrect words — check your phrase and try again', 401);
+      const token = this.issueToken(r.user);
+      return this.ok({ token, user: publicUser(r.user) });
+    }
+
+    // ----- auth: demo (practice) accounts — phrase-free, real-money-blocked -----
+    if (method === 'POST' && path === '/api/auth/demo') {
+      if (!this.rateLimit(`demo:${this.ip(req)}`, 20, 3600_000)) {
+        return { status: 429, json: { error: 'Too many demo attempts — try again later' } };
+      }
+      const r = this.engine.loginDemo(body.username);
+      if (r.error) return this.bad(r.error);
       const token = this.issueToken(r.user);
       return this.ok({ token, user: publicUser(r.user) });
     }

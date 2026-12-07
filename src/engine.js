@@ -206,7 +206,7 @@ class Engine {
     try {
       if (fs.existsSync(STATE_PATH)) {
         let raw = JSON.parse(fs.readFileSync(STATE_PATH, 'utf8'));
-        if (raw && Object.values(raw.users || {}).some((u) => !u.phraseHashes)) {
+        if (raw && Object.values(raw.users || {}).some((u) => !u.phraseHashes && !u.demo)) {
           console.error('[engine] state file uses the old PIN auth format — starting fresh');
           raw = null;
         }
@@ -863,6 +863,7 @@ class Engine {
   }
 
   requestDeposit(user, { amountUgx, network, txId }) {
+    if (user.demo) return { error: 'Demo accounts cannot move real money — create a real account to deposit' };
     const amount = round(Number(amountUgx) || 0, 2);
     if (amount < 1000) return { error: 'Minimum deposit is 1,000 UGX' };
     const cap = this.kycLimitUgx(user, 'deposit');
@@ -921,6 +922,7 @@ class Engine {
   }
 
   requestCryptoDeposit(user, { asset, txHash, amountUsd }) {
+    if (user.demo) return { error: 'Demo accounts cannot move real money — create a real account to deposit' };
     const cfg = CRYPTO_ASSETS[asset];
     if (!cfg) return { error: 'Unsupported asset' };
     const address = this.state.cryptoWallets[asset];
@@ -1000,6 +1002,7 @@ class Engine {
   }
 
   requestWithdrawal(user, { amountUgx, phone }) {
+    if (user.demo) return { error: 'Demo accounts cannot move real money — create a real account to withdraw' };
     const amount = round(Number(amountUgx) || 0, 2);
     if (amount < 5000) return { error: 'Minimum withdrawal is 5,000 UGX' };
     const cap = this.kycLimitUgx(user, 'withdraw');
@@ -1093,6 +1096,7 @@ class Engine {
   }
 
   submitKyc(user, { fullName, idNumber, phone }) {
+    if (user.demo) return { error: 'Demo accounts cannot verify ID — create a real account first' };
     if (!fullName || String(fullName).trim().length < 3) return { error: 'Enter your full name as it appears on your ID' };
     if (!idNumber || String(idNumber).trim().length < 6) return { error: 'Enter a valid National ID / passport number' };
     if (user.kyc && user.kyc.status === 'pending') return { error: 'Your verification is already awaiting review' };

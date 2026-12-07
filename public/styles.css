@@ -124,6 +124,11 @@ input:focus, select:focus { border-color: var(--green-dim); }
 
 .paused-banner { background: #7c2d12; color: #fed7aa; text-align: center; padding: 7px; font-size: 13px; }
 
+.demo-banner { background: var(--warn-bg); color: var(--warn-fg); text-align: center; padding: 7px; font-size: 13px; }
+.demo-card { background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin-bottom: 14px; }
+.or-sep { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; margin: 14px 0; }
+.or-sep::before, .or-sep::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
+
 /* ---------- main ---------- */
 #view { flex: 1; padding: 14px 14px 90px; overflow-y: auto; }
 
