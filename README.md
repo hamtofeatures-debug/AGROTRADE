@@ -14,27 +14,7 @@ node src/server.js
 
 No dependencies. Node 18+ only. State persists to `data/state.json`.
 
-## Authentication — word-phrase login
 
-There are no passwords. Your password **is a phrase of 12 words**:
-
-1. **Register** with just a username. The server generates a 12-word phrase from a
-   ~800-word list and shows it **exactly once**. Only per-position scrypt hashes are
-   stored (`scrypt(word, salt:position)`) — the server can never reconstruct or display
-   your phrase.
-2. **Log in** with your username. The server asks for a **random sample of 3 of your
-   12 words** (e.g. word #2, #7, #11), different every time. Type them in order and
-   you're in. A new login = a new sample.
-3. **Sending money** works the same way: a withdrawal is prepared, then confirmed by
-   typing another random sample of 3 words. Wrong words = no transfer.
-
-Hardening included: challenges expire after 5 minutes, max 5 attempts per challenge,
-per-IP rate limiting, generic error messages (no word-by-word feedback, no account
-enumeration — unknown usernames get an unverifiable challenge), timing-safe comparison.
-
-The admin account is bootstrapped the same way: on first boot the server prints the
-admin's recovery phrase to the console **once** (or seed it deterministically with the
-`AGRO_ADMIN_PHRASE` environment variable — 12+ words).
 
 ## Countries & currencies — location-verified
 
