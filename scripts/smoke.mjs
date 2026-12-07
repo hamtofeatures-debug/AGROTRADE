@@ -318,6 +318,33 @@ console.log('re-login with fresh sample ok');
   console.log('crypto deposits: admin wallets + GET /wallets + pending request + offline gate + manual approval ok (+' + (balAfter - balBefore).toFixed(0) + ' UGX)');
 }
 
+// ---- crypto withdrawals: prepare (phrase challenge) -> confirm -> operator pays on-chain & approves ----
+{
+  const badAddr = await j('/withdrawals/prepare', 'POST', { method: 'crypto', asset: 'USDT-TRC20', address: 'not-a-real-address', amountUsd: 10 }, T);
+  if (!badAddr.error) throw new Error('invalid address must be rejected at prepare');
+  const tooSmall = await j('/withdrawals/prepare', 'POST', { method: 'crypto', asset: 'USDT-TRC20', address: 'TUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU', amountUsd: 5 }, T);
+  if (!tooSmall.error || !/10 USD/.test(tooSmall.error)) throw new Error('crypto withdrawal minimum must be enforced');
+  const me0 = await j('/me', 'GET', null, T);
+  const prep = await j('/withdrawals/prepare', 'POST', { method: 'crypto', asset: 'USDT-TRC20', address: 'TUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU', amountUsd: 10 }, T);
+  if (prep.error) throw new Error('crypto wd prepare failed: ' + prep.error);
+  const words = prep.positions.map((p) => USER_PHRASE[p - 1]);
+  const conf = await j('/withdrawals/confirm', 'POST', { txnId: prep.txnId, words }, T);
+  if (conf.error) throw new Error('crypto wd confirm failed: ' + conf.error);
+  const w = conf.withdrawal;
+  if (w.status !== 'pending' || w.method !== 'crypto' || !w.address) throw new Error('crypto wd not pending: ' + JSON.stringify(w));
+  if (Math.abs(w.feeUgx - w.amount * 0.01) > 1 || Math.abs(w.netUgx - (w.amount - w.feeUgx)) > 1) throw new Error('fee must be 1% of amount');
+  const me1 = await j('/me', 'GET', null, T);
+  if (!(me1.user.balance < me0.user.balance)) throw new Error('balance not deducted at request');
+  const tr0 = (await j('/admin/withdrawals', 'GET', null, A)).treasuryBalance;
+  const appr = await j(`/admin/withdrawals/${w.id}/review`, 'POST', { approve: true, txId: 'SMOKEPAYOUTTXHASH0001' }, A);
+  if (appr.error) throw new Error('crypto wd approve failed: ' + JSON.stringify(appr));
+  if (!appr.withdrawal.txId || !appr.withdrawal.explorer) throw new Error('payout txId/explorer not recorded');
+  const tr1 = (await j('/admin/withdrawals', 'GET', null, A)).treasuryBalance;
+  const netExpected = w.amount - w.feeUgx;
+  if (Math.abs((tr0 - tr1) - netExpected) > 1) throw new Error(`treasury must be debited net (${tr0 - tr1} vs ${netExpected})`);
+  console.log('crypto withdrawals: address/minimum gates + phrase confirm + balance hold + operator payout tx + net treasury debit ok');
+}
+
 // ---- PWA assets served ----
 {
   const man = await fetch(`http://localhost:${process.env.PORT || 3111}/manifest.webmanifest`);

@@ -159,10 +159,20 @@ your win rate looks respectable.
 
 ## 8. Withdrawing your money
 
-1. Wallet → **Withdraw** — enter amount and your mobile money number.
+1. Wallet → **Withdraw** — choose a method:
+   - **📱 Mobile Money** — enter amount and your mobile money number.
+   - **₿ Crypto wallet** — enter the amount in USD and **your own wallet address**
+     (USDT or BTC — the address must match the asset's network, e.g. a TRON address
+     for USDT-TRC20). A 1% network fee is deducted; the app shows what you receive.
+     Minimum 10 USD.
 2. **Confirm with your phrase** — type the 3 requested words. This proves it's you.
-3. The operator pays you from the Admin Treasury and approves the payout. Payouts are
-   manual and can take time — plan ahead.
+3. The operator pays you from the Admin Treasury (mobile money or on-chain transfer)
+   and approves the payout. Crypto payouts show a transaction link you can follow on
+   the block explorer. Payouts are manual and can take time — plan ahead.
+
+**Address safety:** if you paste a wrong address, the funds cannot be recovered —
+blockchain payments are irreversible. Always copy the address from your wallet app,
+never type it from memory, and check the first and last characters after pasting.
 
 ## 9. Fees (summary)
 
