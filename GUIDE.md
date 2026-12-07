@@ -1,0 +1,135 @@
+# 📖 AGROTRADE User Manual — How to Trade
+
+> ⚠️ **READ THIS FIRST — RISK WARNING**
+> AGROTRADE is a **price-trading platform, not a savings account**. Prices move fast and
+> both directions. **You can lose some or ALL of the money you trade with.** Only trade
+> money you can afford to lose. Full details in the [Terms & Conditions](TERMS.md).
+
+---
+
+## 1. What AGROTRADE is
+
+AGROTRADE lets you trade the **prices** of Ugandan commodities — Maize, Beans, Coffee,
+Rice and Soybeans — in three markets:
+
+| Market | What the price means |
+| --- | --- |
+| MAIZE / BEANS | the value of 1 unit of maize, quoted in UGX |
+| COFFEE / RICE | the value of 1 unit of coffee, quoted in UGX |
+| SOYBEANS / RICE | the value of 1 unit of soybeans, quoted in UGX |
+
+- **No goods are delivered. Ever.** No maize arrives at your house. Everything is
+  **cash-settled in UGX** — you profit or lose based purely on whether the price moved
+  the way you predicted.
+- **You always trade against the house** (our market-making bots). When you buy, the
+  house sells to you. When you sell, the house buys from you.
+
+## 2. Getting started (5 steps)
+
+1. **Create an account** — enter a username. You receive a **12-word phrase**.
+2. **Write the phrase on paper.** It is your password. It is shown **once** and cannot
+   be recovered. Every login asks for 3 random words from it — so will every withdrawal.
+3. **Deposit** — open the Wallet tab, send mobile money to the operator's number, and
+   submit the transaction ID. When the operator confirms receipt, your UGX balance is
+   credited.
+4. **Read the markets** — the Markets tab shows live prices, 24-hour change, volume,
+   and the current spread.
+5. **Start small.** Your first trades should be small while you learn how prices move.
+
+## 3. How prices are set (know this before you trade)
+
+- **Demand and supply move prices.** When many people buy, the price rises. When many
+  people sell, it falls. The market constantly seeks its equilibrium, called **theta (θ)**.
+- **Every fill has two costs:**
+  - the **spread** — a small difference between the buy (ask) and sell (bid) price
+    (roughly 0.4%–0.6%+);
+  - **impact** — big orders move the price against you. A 2,000,000 UGX order pays more
+    than a 20,000 UGX order for the same move.
+- **Practical meaning:** after you open a position, the price must move **in your
+  favour by roughly the spread + impact** before you break even. Fast in-and-out
+  trading usually loses to these costs.
+
+## 4. Placing your first trade (Trade tab)
+
+1. Pick a market (e.g. MAIZE / BEANS).
+2. Choose **BUY / Long** if you think the price will **rise**, or **SELL / Short** if
+   you think it will **fall**. You can profit either way — and lose either way.
+3. Choose **Market** (fills immediately at the current quote) or **Limit**
+   (fills only if the price reaches your chosen level).
+4. Enter the **amount in UGX** you want to trade.
+5. Choose **leverage**: 1x (safest), 2x, or 5x.
+6. **Strongly recommended:** set a **Stop-loss** (auto-closes you at your maximum
+   acceptable loss) and/or **Take-profit** (auto-closes at your target gain).
+7. Tap **Place order**. Your fill price is shown in the confirmation.
+
+### Leverage — read carefully
+
+Leverage multiplies both profit AND loss. At 5x, a 10% move against you wipes out
+**half** your margin; a ~18-20% move against you triggers **liquidation** (automatic
+closure and you lose almost everything in that position). Beginners should stay at 1x.
+
+### Liquidation
+
+If your losses approach your margin (equity falls to ~10% of it), the position is
+closed automatically. This protects the market but **the loss is yours**.
+
+## 5. Managing open positions
+
+- The **Trade tab** lists your open positions with live PnL (profit/loss) in UGX.
+- **Close position** settles immediately: your margin returns plus/minus the PnL minus
+  closing fees.
+- **Pending orders** (limits) are listed with a ✕ to cancel any time.
+- Stop-loss / take-profit levels are checked continuously by the system.
+
+## 6. Simple Swap (easiest way in)
+
+Not ready for charts? The **Swap tab** is one tap:
+- **UGX → Commodity**: your shillings instantly become commodity exposure.
+- **Commodity → UGX**: swap it back at the current price any time.
+Same price rules, same risks — but no leverage, no charts, no orders to manage.
+
+## 7. Earn tab (for money you are NOT trading)
+
+- **Liquidity pools** — deposit UGX into a market's pool and earn a share of the fees
+  other traders pay (30 bps of every trade, shared pro-rata). You can exit any time.
+  Note: pools earn from fees, **not** from guaranteed interest.
+- **Strategy Vaults (beta)** — Harvest Protection, Range Income and Breakout. One-tap
+  structured products still in development. Treat vault yields as **targets, not
+  promises**.
+
+## 8. Withdrawing your money
+
+1. Wallet → **Withdraw** — enter amount and your mobile money number.
+2. **Confirm with your phrase** — type the 3 requested words. This proves it's you.
+3. The operator pays you from the Admin Treasury and approves the payout. Payouts are
+   manual and can take time — plan ahead.
+
+## 9. Fees (summary)
+
+| Fee | Amount | Who gets it |
+| --- | --- | --- |
+| Trading/pool fee | 30 bps (0.30%) of each trade | Liquidity pool of that market |
+| Treasury fee | 10 bps (0.10%) of each trade | Operator treasury |
+| Spread + impact | varies (~0.4%–0.6%+ round trip) | The house |
+
+## 10. Security — protect your phrase
+
+- Your phrase **is** your account. Anyone with it can take your money.
+- Write it on paper. Never store it in a photo, chat, or cloud note.
+- We will **never** ask for all 12 words at once. Login and withdrawals always ask for
+  only 3 random positions.
+- **Lost your phrase = lost your account and funds.** There is no reset.
+
+## 11. Golden rules
+
+1. Only trade money you can afford to lose — **total loss is possible**.
+2. Start with 1x leverage and small amounts.
+3. Always set a stop-loss.
+4. Don't chase losses. Prices can keep falling after you're out.
+5. Understand spread + impact before trading frequently.
+6. Withdraw profits to mobile money instead of leaving them in the market.
+
+---
+
+*Questions or problems? Contact the operator. Trading on AGROTRADE is governed by the
+[Terms & Conditions](TERMS.md).*

@@ -59,6 +59,10 @@ function showAuthStep(step) {
 async function register() {
   const username = $('#auth-username').value.trim();
   $('#auth-error').textContent = '';
+  if (!$('#terms-accepted').checked) {
+    $('#auth-error').textContent = 'You must accept the Terms & Conditions and confirm you understand the risks before creating an account';
+    return;
+  }
   try {
     const r = await api('auth/register', 'POST', { username });
     $('#phrase-grid').innerHTML = r.phrase
@@ -176,6 +180,7 @@ function renderTab(tab, isUpdate = false) {
 function viewMarkets(el, isUpdate) {
   if (!isUpdate || !el.dataset.tabMatch) {
     el.innerHTML = `
+      <div class="card risk-note">⚠️ <b>Risk warning:</b> trading commodity prices is high-risk. You can lose some or <b>all</b> of your funds. Read the <a href="#" data-doc="GUIDE.md" class="link">📖 how-to-trade guide</a> and <a href="#" data-doc="TERMS.md" class="link">📜 Terms &amp; Conditions</a>.</div>
       <div class="card" id="markets-card"><h3>Markets</h3><div id="market-list"></div></div>
       <div class="card"><h3>Commodity reference prices</h3><div id="commodity-list" class="muted"></div></div>
       <div class="card"><h3>My price alerts</h3><div id="alerts-list"></div></div>`;
@@ -280,6 +285,7 @@ function viewTrade(el, isUpdate) {
         <div class="field"><label>Stop-loss price (UGX, optional)</label><input id="t-sl" type="number" step="any" placeholder="auto for market orders" /></div>
         <div class="field"><label>Take-profit price (UGX, optional)</label><input id="t-tp" type="number" step="any" /></div>
         <button id="btn-submit-order" class="btn primary">Place order</button>
+        <div class="risk-note">⚠️ Trading is risky — you can lose your entire margin. Leverage up to 5x magnifies losses. By placing orders you accept the <a href="#" data-doc="TERMS.md" class="link">Terms &amp; Conditions</a>.</div>
       </div>
       <div class="card"><h3>Open positions</h3><div id="pos-list"></div></div>
       <div class="card"><h3>Pending orders</h3><div id="order-list"></div></div>`;
@@ -857,6 +863,42 @@ async function reviewWithdrawal(id, approve) {
   try { await api(`admin/withdrawals/${id}/review`, 'POST', { approve }); toast(approve ? 'Withdrawal paid from treasury' : 'Withdrawal rejected & refunded'); renderTab('admin', true); }
   catch (e) { toast(e.message, true); }
 }
+
+/* ================= DOCUMENT OVERLAY (Guide / Terms) ================= */
+
+let docCache = {};
+
+async function openDoc(file) {
+  const overlay = $('#doc-overlay');
+  $('#doc-title').textContent = file === 'TERMS.md' ? '📜 Terms & Conditions' : '📖 How to Trade';
+  $('#doc-content').textContent = 'Loading…';
+  overlay.classList.remove('hidden');
+  try {
+    if (!docCache[file]) {
+      const res = await fetch(`/${file}`);
+      let text = await res.text();
+      text = text.replace(/^# (.+)$/m, '■ $1').replace(/^## (.+)$/gm, '\n▪ $1').replace(/^> \*\*(.+)\*\*$/gm, '⚠️ $1');
+      docCache[file] = text;
+    }
+    $('#doc-content').textContent = docCache[file];
+    $('#doc-content').scrollTop = 0;
+  } catch (_) {
+    $('#doc-content').textContent = 'Could not load the document. Please try again.';
+  }
+}
+
+function closeDoc() {
+  $('#doc-overlay').classList.add('hidden');
+}
+
+$('#doc-close').onclick = closeDoc;
+$('#doc-overlay').addEventListener('click', (e) => { if (e.target.id === 'doc-overlay') closeDoc(); });
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('[data-doc]');
+  if (a) { e.preventDefault(); openDoc(a.dataset.doc); }
+});
+$('#link-terms').onclick = (e) => { e.preventDefault(); openDoc('TERMS.md'); };
+$('#link-guide').onclick = (e) => { e.preventDefault(); openDoc('GUIDE.md'); };
 
 /* ================= BOOT ================= */
 

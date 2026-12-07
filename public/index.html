@@ -18,9 +18,14 @@
         <!-- Step 1: username -->
         <div id="auth-step-username">
           <div class="field"><label>Username</label><input id="auth-username" autocomplete="username" placeholder="e.g. joseph" /></div>
+          <label class="check-row" id="terms-row">
+            <input type="checkbox" id="terms-accepted" />
+            <span>I am 18+, I accept the <a href="#" id="link-terms" class="link">Terms &amp; Conditions</a> and I understand this is <b>high-risk</b>: I can lose some or all of my funds</span>
+          </label>
           <div id="auth-error" class="error"></div>
           <button id="btn-login" class="btn primary">Log in</button>
           <button id="btn-register" class="btn ghost">Create account</button>
+          <p class="hint">New here? Read the <a href="#" id="link-guide" class="link">📖 How-to-trade guide</a></p>
         </div>
 
         <!-- Step 2a: your phrase (registration) -->
@@ -70,6 +75,17 @@
     </section>
 
     <div id="toast" class="toast hidden"></div>
+
+    <!-- Document overlay (Guide / Terms) -->
+    <div id="doc-overlay" class="doc-overlay hidden">
+      <div class="doc-sheet">
+        <div class="doc-header">
+          <h3 id="doc-title">…</h3>
+          <button id="doc-close" class="icon-btn">✕</button>
+        </div>
+        <div id="doc-content" class="doc-content"></div>
+      </div>
+    </div>
   </div>
   <script src="/app.js"></script>
 </body>

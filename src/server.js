@@ -60,6 +60,18 @@ function readBody(req) {
 }
 
 function serveStatic(req, res, pathname) {
+  if (pathname === '/GUIDE.md' || pathname === '/TERMS.md' || pathname === '/README.md') {
+    const rootDoc = path.join(__dirname, '..', pathname.slice(1));
+    fs.readFile(rootDoc, (err, data) => {
+      if (err) {
+        res.writeHead(404);
+        return res.end('Not found');
+      }
+      res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8' });
+      res.end(data);
+    });
+    return;
+  }
   let file = pathname === '/' ? '/index.html' : pathname;
   const full = path.normalize(path.join(PUBLIC_DIR, file));
   if (!full.startsWith(PUBLIC_DIR)) {
