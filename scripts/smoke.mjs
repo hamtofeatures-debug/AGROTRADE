@@ -237,6 +237,25 @@ console.log('re-login with fresh sample ok');
   console.log('risk limits: maxLeverage', me.risk.maxLeverage + 'x, notional cap ->', huge.error);
 }
 
+// ---- demo accounts: chosen at the entry screen, separate from real accounts ----
+{
+  const dlog = await j('/auth/demo', 'POST', { username: 'joseph' });
+  if (dlog.error) throw new Error('demo login failed: ' + dlog.error);
+  if (!dlog.user.demo || !dlog.user.username.startsWith('demo_')) throw new Error('demo flags wrong');
+  if (dlog.user.paper.balance !== 1_000_000) throw new Error('demo paper balance must be 1M, got ' + dlog.user.paper.balance);
+  const dme = await j('/me', 'GET', null, dlog.token);
+  if (dme.user.demo !== true) throw new Error('/me must carry demo flag');
+  const dOrder = await j('/paper/order', 'POST', { pair: 'MAIZE-BEANS', side: 'short', notionalUgx: 50_000, leverage: 2 }, dlog.token);
+  if (!dOrder.position) throw new Error('demo paper order failed: ' + JSON.stringify(dOrder));
+  const dDep = await j('/deposits', 'POST', { amountUgx: 100_000, network: 'mtn', txId: 'DEMO123456' }, dlog.token);
+  if (!dDep.error || !/Demo/.test(dDep.error)) throw new Error('demo deposit must be blocked, got: ' + JSON.stringify(dDep));
+  const dChal = await j('/auth/challenge', 'POST', { username: 'demo_joseph' });
+  if (!dChal.error || !/demo/.test(dChal.error)) throw new Error('demo phrase login must be blocked, got: ' + JSON.stringify(dChal));
+  const dme2 = await j('/me', 'GET', null, dlog.token);
+  if (dme2.user.paper.positions.length !== 1) throw new Error('demo practice position must persist');
+  console.log('demo account: entry login + 1M paper + practice trade + real-money blocked + phrase login blocked ok');
+}
+
 // ---- practice (paper) trading ----
 {
   const po = await j('/paper/order', 'POST', { pair: 'MAIZE-BEANS', side: 'long', notionalUgx: 100_000, leverage: 2 }, T);

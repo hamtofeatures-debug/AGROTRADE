@@ -176,6 +176,23 @@ async function logout() {
   location.reload();
 }
 
+async function enterDemo() {
+  const nick = $('#demo-nick').value.trim().toLowerCase();
+  $('#demo-error').textContent = '';
+  try {
+    const r = await api('auth/demo', 'POST', { username: nick });
+    S.token = r.token;
+    S.user = r.user;
+    S.practice = true;
+    localStorage.setItem('agro_token', r.token);
+    $('#demo-nick').value = '';
+    $('#cur-code').textContent = cur();
+    enterApp();
+  } catch (e) {
+    $('#demo-error').textContent = e.message;
+  }
+}
+
 async function refreshMe() {
   try {
     const r = await api('me');
@@ -184,7 +201,8 @@ async function refreshMe() {
     S.risk = r.risk;
     S.perf = r.performance;
     $('#cur-code').textContent = cur();
-    $('#balance').textContent = moneyNum(S.user.balance);
+    $('#demo-banner').classList.toggle('hidden', !S.user.demo);
+    $('#balance').textContent = moneyNum(S.user.demo ? (S.user.paper?.balance || 0) : S.user.balance);
     renderViewIfDynamic();
   } catch (e) {
     if (String(e.message).includes('Unauthorized')) { S.token = null; localStorage.removeItem('agro_token'); location.reload(); }
@@ -224,6 +242,9 @@ function enterApp() {
   $('#auth-screen').classList.add('hidden');
   $('#main-screen').classList.remove('hidden');
   $('.admin-only').classList.toggle('hidden', S.user.role !== 'admin');
+  const demo = !!S.user.demo;
+  $('#demo-banner').classList.toggle('hidden', !demo);
+  if (demo) S.practice = true;
   clearTimers();
   S.timers.push(setInterval(refreshMe, 2500));
   S.timers.push(setInterval(refreshMarkets, 2500));
@@ -314,9 +335,29 @@ function drawSpark(canvas) {
   const ctx = canvas.getContext('2d');
   const w = canvas.width, h = canvas.height;
   ctx.clearRect(0, 0, w, h);
+  const candles = (m.candles || []).slice(-24);
+  const last = candles[candles.length - 1];
+  const up = last ? last.c >= last.o : m.sparkline[m.sparkline.length - 1] >= m.sparkline[0];
+  if (candles.length >= 2) {
+    const lo = Math.min(...candles.map((c) => c.l)), hi = Math.max(...candles.map((c) => c.h));
+    const range = hi - lo || 1;
+    const y = (p) => h - 5 - ((p - lo) / range) * (h - 10);
+    const cw = w / candles.length;
+    ctx.lineWidth = 1.5;
+    candles.forEach((c, i) => {
+      const x = i * cw + cw / 2;
+      ctx.strokeStyle = c.c >= c.o ? '#22c55e' : '#ef4444';
+      ctx.beginPath();
+      ctx.moveTo(x, y(c.h)); ctx.lineTo(x, y(c.l));
+      ctx.stroke();
+      ctx.fillStyle = c.c >= c.o ? '#22c55e' : '#ef4444';
+      const top = y(Math.max(c.o, c.c)), bot = y(Math.min(c.o, c.c));
+      ctx.fillRect(x - cw * 0.28, top, cw * 0.56, Math.max(1.5, bot - top));
+    });
+    return;
+  }
   const data = m.sparkline;
   const min = Math.min(...data), max = Math.max(...data), range = max - min || 1;
-  const up = data[data.length - 1] >= data[0];
   ctx.strokeStyle = up ? '#22c55e' : '#ef4444';
   ctx.lineWidth = 3;
   ctx.beginPath();
@@ -402,8 +443,14 @@ function viewTrade(el, isUpdate) {
 
   const pm = $('#practice-mode');
   if (pm) {
-    pm.checked = !!S.practice;
-    pm.onchange = () => { S.practice = pm.checked; renderTab('trade', true); };
+    if (S.user?.demo) {
+      S.practice = true;
+      pm.checked = true;
+      pm.disabled = true;
+    } else {
+      pm.checked = !!S.practice;
+      pm.onchange = () => { S.practice = pm.checked; renderTab('trade', true); };
+    }
   }
   const pinfo = $('#practice-info');
   if (pinfo) {
@@ -749,7 +796,14 @@ function viewEarn(el, isUpdate) {
 
 function viewWallet(el, isUpdate) {
   if (!isUpdate || !el.dataset.tabMatch) {
-    el.innerHTML = `
+    const demo = !!S.user?.demo;
+    const moneyCards = demo ? `
+      <div class="card risk-note">🧪 <b>Demo account</b> — you are trading with practice money. Deposits, withdrawals and ID verification are disabled. Log out and create a real account to trade with actual funds.</div>
+      <div class="card">
+        <h3>Practice balance</h3>
+        <div class="stat-grid"><div class="stat"><div class="v">${fmt(S.user?.paper?.balance || 0)} UGX</div><div class="k">paper money</div></div><div class="stat"><div class="v">${(S.user?.paper?.positions || []).length}</div><div class="k">practice positions</div></div></div>
+        <p class="sub" style="margin-top:8px">Your demo trades and PnL are saved — come back any time with the same nickname.</p>
+      </div>` : `
       <div class="card">
         <h3>Deposit</h3>
         <div class="seg" id="dep-method-seg"><button data-dm="momo" class="active">📱 Mobile Money</button><button data-dm="crypto">₿ Crypto (Binance, OKX, wallets)</button></div>
@@ -782,8 +836,8 @@ function viewWallet(el, isUpdate) {
         </div>
         <div id="wd-confirm" class="hidden"></div>
         <div id="my-withdrawals" style="margin-top:10px"></div>
-      </div>
-      <div class="card"><h3>My performance</h3><div id="perf-box" class="muted">…</div></div>
+      </div>`;
+    const accountCards = demo ? '' : `
       <div class="card">
         <h3>Verify your ID — higher limits</h3>
         <div id="kyc-box"></div>
@@ -798,12 +852,19 @@ function viewWallet(el, isUpdate) {
         <h3>Invite friends — earn together</h3>
         <p class="sub">Share your code. When a friend signs up with it, you both receive a bonus credited to your balances.</p>
         <div id="ref-box" class="muted" style="font-size:14px"></div>
-      </div>
+      </div>`;
+    el.innerHTML = `
+      ${moneyCards}
+      <div class="card"><h3>My performance</h3><div id="perf-box" class="muted">…</div></div>
+      ${accountCards}
       <div class="card"><h3>History</h3><div id="tx-list"></div></div>`;
-    el.dataset.tabMatch = '1';
-    $('#btn-deposit').onclick = submitDeposit;
-    $('#btn-withdraw').onclick = prepareWithdrawal;
-    $('#btn-save-phone').onclick = savePhone;
+
+    const depBtn = $('#btn-deposit');
+    if (depBtn) depBtn.onclick = submitDeposit;
+    const wdBtn = $('#btn-withdraw');
+    if (wdBtn) wdBtn.onclick = prepareWithdrawal;
+    const savePhoneBtn = $('#btn-save-phone');
+    if (savePhoneBtn) savePhoneBtn.onclick = savePhone;
     el.querySelectorAll('[data-net]').forEach((b) => {
       b.onclick = () => el.querySelectorAll('[data-net]').forEach((x) => x.classList.toggle('active', x === b));
     });
@@ -818,8 +879,10 @@ function viewWallet(el, isUpdate) {
     });
     S.depAsset = S.depAsset || null;
   }
-  renderKycBox();
-  renderRefBox();
+  if (!S.user?.demo) {
+    renderKycBox();
+    renderRefBox();
+  }
   const perf = S.perf;
   const pb = $('#perf-box');
   if (pb && perf) {
@@ -1317,6 +1380,9 @@ $('#btn-loc-detected').onclick = () => {
 $('#btn-loc-override').onclick = () => register(true);
 
 $('#btn-login').onclick = startLogin;
+$('#btn-demo').onclick = enterDemo;
+$('#demo-nick').addEventListener('keydown', (e) => { if (e.key === 'Enter') enterDemo(); });
+$('#demo-exit').onclick = (e) => { e.preventDefault(); logout(); };
 $('#btn-register').onclick = register;
 $('#btn-verify').onclick = verifyLogin;
 $('#btn-challenge-back').onclick = () => showAuthStep('username');

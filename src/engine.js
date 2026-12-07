@@ -203,7 +203,7 @@ class Engine {
     try {
       if (fs.existsSync(STATE_PATH)) {
         let raw = JSON.parse(fs.readFileSync(STATE_PATH, 'utf8'));
-        if (raw && Object.values(raw.users || {}).some((u) => !u.phraseHashes)) {
+        if (raw && Object.values(raw.users || {}).some((u) => !u.phraseHashes && !u.demo)) {
           console.error('[engine] state file uses the old PIN auth format — starting fresh');
           raw = null;
         }
@@ -860,6 +860,7 @@ class Engine {
   }
 
   requestDeposit(user, { amountUgx, network, txId }) {
+    if (user.demo) return { error: 'Demo accounts cannot move real money — create a real account to deposit' };
     const amount = round(Number(amountUgx) || 0, 2);
     if (amount < 1000) return { error: 'Minimum deposit is 1,000 UGX' };
     const cap = this.kycLimitUgx(user, 'deposit');
@@ -918,6 +919,7 @@ class Engine {
   }
 
   requestCryptoDeposit(user, { asset, txHash, amountUsd }) {
+    if (user.demo) return { error: 'Demo accounts cannot move real money — create a real account to deposit' };
     const cfg = CRYPTO_ASSETS[asset];
     if (!cfg) return { error: 'Unsupported asset' };
     const address = this.state.cryptoWallets[asset];
@@ -997,6 +999,7 @@ class Engine {
   }
 
   requestWithdrawal(user, { amountUgx, phone }) {
+    if (user.demo) return { error: 'Demo accounts cannot move real money — create a real account to withdraw' };
     const amount = round(Number(amountUgx) || 0, 2);
     if (amount < 5000) return { error: 'Minimum withdrawal is 5,000 UGX' };
     const cap = this.kycLimitUgx(user, 'withdraw');
@@ -1021,7 +1024,45 @@ class Engine {
     return { ok: true, withdrawal: w };
   }
 
+  // DEMO ACCOUNTS — a separate, phrase-free practice mode picked at the very
+  // first screen. Demo users live in the same persisted state (their paper
+  // balance, positions and history survive re-login) but can never move real
+  // money: deposits, withdrawals, KYC and LP/vault stakes are blocked.
+  loginDemo(nickname) {
+    const name = String(nickname || '').trim().toLowerCase();
+    if (!/^[a-z0-9_]{3,20}$/.test(name)) return { error: 'Demo nickname: 3-20 letters, numbers or _' };
+    const username = `demo_${name}`;
+    let u = Object.values(this.state.users).find((x) => x.username === username);
+    const created = !u;
+    if (!u) {
+      u = {
+        id: newId('usr'),
+        username,
+        role: 'user',
+        demo: true,
+        balance: 0,
+        country: 'UG',
+        currency: 'UGX',
+        locStatus: 'demo',
+        locSource: 'demo',
+        refCode: newId('ref').slice(4, 10).toUpperCase(),
+        positions: [],
+        pendingOrders: [],
+        liquidity: {},
+        txs: [],
+        createdAt: now(),
+      };
+      this.state.users[u.id] = u;
+      this.audit('demo_created', username, 'practice account');
+    }
+    this.paperWallet(u);
+    this.audit('demo_login', username, created ? 'first visit' : 'returning');
+    this.save();
+    return { user: u };
+  }
+
   submitKyc(user, { fullName, idNumber, phone }) {
+    if (user.demo) return { error: 'Demo accounts cannot verify ID — create a real account first' };
     if (!fullName || String(fullName).trim().length < 3) return { error: 'Enter your full name as it appears on your ID' };
     if (!idNumber || String(idNumber).trim().length < 6) return { error: 'Enter a valid National ID / passport number' };
     if (user.kyc && user.kyc.status === 'pending') return { error: 'Your verification is already awaiting review' };
