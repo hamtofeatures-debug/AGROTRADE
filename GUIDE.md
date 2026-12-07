@@ -120,8 +120,10 @@ your win rate looks respectable.
   can still close positions you already have. Prices rest, then reopen Monday at the
   latest world market levels.
 - Just like real commodity markets, prices can **jump suddenly** (⚡ shock badge) when
-  big supply or demand pressure builds. These moves are part of trading — use stop-losses
-  to protect yourself, and never risk more than you can afford to lose.
+  big supply or demand pressure builds. A shock can **force-close positions that have
+  lost 10% or more of their margin** at the shocked price — you get a notification, and
+  the loss counts toward your daily −30% limit. Use lower leverage, set stop-losses, and
+  never risk more than you can afford to lose.
 - You can lose at most **30% of your day's starting equity** in one day — then trading
   pauses until tomorrow.
 - Max position size is 20,000,000 UGX; new accounts are capped at **2x leverage** for

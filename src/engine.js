@@ -79,6 +79,7 @@ const SHOCK_BASE_CHANCE = 0.003;         // per slow tick (1s) at calm markets; 
 const SHOCK_MAX_PCT = 2.5;               // max theta move per shock (%)
 const SHOCK_MIN_RATIO = 0.06;            // no shock while the house is nearly flat (nothing to protect)
 const SHOCK_FRESH_MS = 90_000;           // how long the ⚡ shock badge stays visible
+const SHOCK_CLOSE_LOSS_PCT = 10;         // on a shock, positions that have lost this share of margin are force-closed
 const NET_DEMAND_DECAY = 0.995; // per slow tick; old flow fades
 
 const VAULTS = [
@@ -343,17 +344,45 @@ class Engine {
     if (Math.random() > chance) return;
     const band = REFERENCE_DRIFT_BAND_PCT / 100;
     const mag = (SHOCK_MAX_PCT * (0.35 + 0.65 * Math.max(demand, stress))) / 100;
-    const target = clamp(m.thetaUgx * (1 + dir * mag), ref * (1 - band), ref * (1 + band));
-    if (Math.abs(target - m.thetaUgx) / m.thetaUgx < 0.0005) return;
-    const before = m.thetaUgx;
-    // Express the shock as a sudden net-demand surge so the normal rule carries it.
-    m.netDemandUgx = round((Math.log(target / m.thetaSeedUgx) / THETA_FLOW_K) * m.depthUgx, 2);
+    // Apply the shock to the QUOTED mid (what users see and are marked on), not the
+    // raw theta — the dealer skew shades mid against house inventory, which would
+    // otherwise cushion the move. Theta is backed out so the normal rule carries it.
+    const mid0 = this.midUgx(m);
+    const skewFactor = Math.exp(-m.skewK * clamp(ratio, -2, 2));
+    const midTarget = clamp(mid0 * (1 + dir * mag), ref * (1 - band), ref * (1 + band));
+    const thetaTarget = midTarget / skewFactor;
+    if (Math.abs(midTarget - mid0) / mid0 < 0.0005) return;
+    m.netDemandUgx = round((Math.log(thetaTarget / m.thetaSeedUgx) / THETA_FLOW_K) * m.depthUgx, 2);
     this.updateTheta(m);
-    const pct = round(((m.thetaUgx - before) / before) * 100, 2);
+    const pct = round(((this.midUgx(m) - mid0) / mid0) * 100, 2);
     if (Math.abs(pct) < 0.05) return;
     m.lastShock = { t: now(), pct };
     this.audit('market_shock', 'house', `${m.id} ${pct > 0 ? '+' : ''}${pct}% (${dir > 0 ? 'house long' : 'house short'} protected)`);
     this.botsReact(m);
+    this.shockSweep(m, pct);
+  }
+
+  // A shock shakes out heavily-losing positions: anything that has lost 30%+ of its
+  // margin is force-closed at the shocked price, exactly like a violent market
+  // catching stops. Losses book into the user's day so the −30% daily cap still applies.
+  shockSweep(m, pct) {
+    const s = this.state;
+    let closed = 0, realized = 0;
+    for (const u of Object.values(s.users)) {
+      for (const pos of [...(u.positions || [])]) {
+        if (pos.pair !== m.id) continue;
+        const { pnl } = this.positionPnlUgx(m, pos);
+        const lossPct = pnl < 0 && pos.margin > 0 ? (-pnl / pos.margin) * 100 : 0;
+        if (lossPct < SHOCK_CLOSE_LOSS_PCT) continue;
+        const r = this.closePosition(u, pos.id);
+        if (r.error) continue;
+        closed++;
+        realized += r.pnl;
+        this.logTx(u, 'shock_close', r.pnl, `⚡ Market shock (${pct > 0 ? '+' : ''}${pct}% ${m.id}) force-closed your ${pos.side.toUpperCase()} position at ${r.pnl >= 0 ? '+' : ''}${r.pnl.toFixed(0)} UGX`);
+        this.notifyUser(u, `AGROTRADE: sudden market shock on ${m.id}. Your ${pos.side.toUpperCase()} position was closed automatically at ${r.pnl >= 0 ? '+' : ''}${r.pnl.toFixed(0)} UGX.`);
+      }
+    }
+    if (closed) this.audit('shock_sweep', 'house', `${m.id}: ${closed} position(s) force-closed, user PnL ${realized >= 0 ? '+' : ''}${realized.toFixed(0)} UGX`);
   }
 
   freshShock(m) {
@@ -1489,6 +1518,7 @@ module.exports = {
   HOUSE_EQUITY_FLOOR_PCT,
   SHOCK_MAX_PCT,
   SHOCK_FRESH_MS,
+  SHOCK_CLOSE_LOSS_PCT,
   COMMODITIES,
   MARKET_SEEDS,
   VAULTS,
