@@ -2,10 +2,12 @@
 
 const crypto = require('crypto');
 const { newId, round, now } = require('./engine');
+const { generatePhrase, hashPhrase, verifyWord, PHRASE_LENGTH, SAMPLE_SIZE } = require('./auth');
 
-function hashPin(username, pin) {
-  return crypto.scryptSync(String(pin), `agrotrade:${username}`, 16).toString('hex');
-}
+const CHALLENGE_TTL_MS = 5 * 60_000;
+const MAX_ATTEMPTS_PER_CHALLENGE = 5;
+const RATE_LIMIT_CHALLENGES_PER_HOUR = 30;
+const WITHDRAWAL_INTENT_TTL_MS = 10 * 60_000;
 
 function publicUser(u) {
   return {
@@ -26,10 +28,20 @@ function publicUser(u) {
 class Api {
   constructor(engine) {
     this.engine = engine;
+    this.challenges = new Map();
+    this.intents = new Map();
+    this.rate = new Map();
+    setInterval(() => this.sweep(), 60_000).unref();
   }
 
   s() {
     return this.engine.state;
+  }
+
+  sweep() {
+    const t = Date.now();
+    for (const [id, c] of this.challenges) if (t > c.expiresAt) this.challenges.delete(id);
+    for (const [id, w] of this.intents) if (t > w.expiresAt) this.intents.delete(id);
   }
 
   userFromToken(req) {
@@ -38,25 +50,85 @@ class Api {
     return this.s().tokens[token] || null;
   }
 
-  requireUser(req) {
-    return this.userFromToken(req);
+  ip(req) {
+    return (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
   }
 
-  requireAdmin(req) {
-    const u = this.userFromToken(req);
-    if (!u || u.role !== 'admin') return null;
-    return u;
+  rateLimit(key, max, windowMs) {
+    const t = Date.now();
+    let e = this.rate.get(key);
+    if (!e || t > e.resetAt) {
+      e = { count: 0, resetAt: t + windowMs };
+      this.rate.set(key, e);
+    }
+    e.count++;
+    return e.count <= max;
   }
 
-  // ---------- routes ----------
+  // ----------------------------------------------------------------------
+  // Phrase challenges: pick SAMPLE_SIZE random positions from the 12-word
+  // phrase; the user must type exactly those words. Used for login AND for
+  // confirming money movements (withdrawals).
+  // ----------------------------------------------------------------------
+
+  createChallenge(userId, kind, meta = {}) {
+    const positions = [];
+    while (positions.length < SAMPLE_SIZE) {
+      const p = 1 + crypto.randomInt(PHRASE_LENGTH);
+      if (!positions.includes(p)) positions.push(p);
+    }
+    const id = crypto.randomBytes(16).toString('hex');
+    this.challenges.set(id, { userId, kind, positions, meta, attempts: 0, expiresAt: Date.now() + CHALLENGE_TTL_MS });
+    return { challengeId: id, positions };
+  }
+
+  // Never reveals WHICH word failed; constant generic error on mismatch.
+  verifyChallenge(challengeId, words, expectKind) {
+    const c = this.challenges.get(String(challengeId || ''));
+    if (!c) return { error: 'Invalid or expired challenge — start again' };
+    if (Date.now() > c.expiresAt) {
+      this.challenges.delete(challengeId);
+      return { error: 'Challenge expired — start again' };
+    }
+    if (c.attempts >= MAX_ATTEMPTS_PER_CHALLENGE) {
+      this.challenges.delete(challengeId);
+      return { error: 'Too many failed attempts — start again' };
+    }
+    c.attempts++;
+    if (expectKind && c.kind !== expectKind) return { error: 'Invalid challenge for this action' };
+    if (!Array.isArray(words) || words.length !== c.positions.length) {
+      return { error: `Provide exactly ${c.positions.length} words` };
+    }
+
+    const user = c.userId ? this.s().users[c.userId] : null;
+    if (!user || !Array.isArray(user.phraseHashes)) {
+      return { error: 'Incorrect words — check your phrase and try again' };
+    }
+    for (let i = 0; i < c.positions.length; i++) {
+      const pos = c.positions[i] - 1;
+      if (!verifyWord(words[i], user.salt, pos, user.phraseHashes[pos])) {
+        return { error: 'Incorrect words — check your phrase and try again' };
+      }
+    }
+    this.challenges.delete(challengeId);
+    return { ok: true, challenge: c, user };
+  }
+
+  issueToken(user) {
+    const token = crypto.randomBytes(24).toString('hex');
+    this.s().tokens[token] = user;
+    this.engine.save();
+    return token;
+  }
+
+  // ----------------------------------------------------------------------
+  // Routing
+  // ----------------------------------------------------------------------
 
   async handle(req, res, body) {
     const path = req.url.pathname.replace(/\/+$/, '') || '/';
-    const method = req.method;
-
     try {
-      const r = await this.route(req, method, path, body || {});
-      return r;
+      return await this.route(req, req.method, path, body || {});
     } catch (e) {
       console.error('[api]', e);
       return { status: 500, json: { error: 'Internal error' } };
@@ -65,22 +137,26 @@ class Api {
 
   route(req, method, path, body) {
     const s = this.s();
-    const seg = path.split('/').filter(Boolean); // e.g. ['api','positions','pos_x','close']
+    const seg = path.split('/').filter(Boolean);
 
     if (seg[0] !== 'api') return null;
 
-    // ----- auth -----
+    // ----- auth: registration issues the phrase exactly once -----
     if (method === 'POST' && path === '/api/auth/register') {
+      if (!this.rateLimit(`reg:${this.ip(req)}`, 10, 3600_000)) {
+        return { status: 429, json: { error: 'Too many attempts — try again later' } };
+      }
       const username = String(body.username || '').trim().toLowerCase();
-      const pin = String(body.pin || '');
       if (!/^[a-z0-9_]{3,20}$/.test(username)) return this.bad('Username: 3-20 letters, numbers or _');
-      if (!/^\d{4,6}$/.test(pin)) return this.bad('PIN must be 4-6 digits');
       if (Object.values(s.users).some((u) => u.username === username)) return this.bad('Username taken');
+      const phrase = generatePhrase();
+      const salt = crypto.randomBytes(16).toString('hex');
       const user = {
         id: newId('usr'),
         username,
-        pinHash: hashPin(username, pin),
         role: 'user',
+        salt,
+        phraseHashes: hashPhrase(phrase, salt),
         balance: 0,
         positions: [],
         pendingOrders: [],
@@ -89,21 +165,33 @@ class Api {
         createdAt: now(),
       };
       s.users[user.id] = user;
-      const token = crypto.randomBytes(24).toString('hex');
-      s.tokens[token] = user;
       this.engine.save();
-      return this.ok({ token, user: publicUser(user), welcome: true });
+      return this.ok({ username, phrase, note: 'Write these 12 words down. They are your password and are shown only once.' });
     }
 
+    // ----- auth: step 1 of login — request which words to provide -----
+    if (method === 'POST' && path === '/api/auth/challenge') {
+      if (!this.rateLimit(`chal:${this.ip(req)}`, RATE_LIMIT_CHALLENGES_PER_HOUR, 3600_000)) {
+        return { status: 429, json: { error: 'Too many attempts — try again later' } };
+      }
+      const username = String(body.username || '').trim().toLowerCase();
+      const user = Object.values(s.users).find((u) => u.username === username);
+      if (!user) {
+        const c = this.createChallenge(null, 'login');
+        return this.ok({ challengeId: c.challengeId, positions: c.positions, ttl: CHALLENGE_TTL_MS });
+      }
+      const c = this.createChallenge(user.id, 'login');
+      return this.ok({ challengeId: c.challengeId, positions: c.positions, ttl: CHALLENGE_TTL_MS });
+    }
+
+    // ----- auth: step 2 of login — verify sampled words -----
     if (method === 'POST' && path === '/api/auth/login') {
       const username = String(body.username || '').trim().toLowerCase();
-      const pin = String(body.pin || '');
-      const user = Object.values(s.users).find((u) => u.username === username);
-      if (!user || user.pinHash !== hashPin(username, pin)) return this.bad('Wrong username or PIN', 401);
-      const token = crypto.randomBytes(24).toString('hex');
-      s.tokens[token] = user;
-      this.engine.save();
-      return this.ok({ token, user: publicUser(user) });
+      const r = this.verifyChallenge(body.challengeId, body.words, 'login');
+      if (r.error) return this.bad(r.error, 401);
+      if (!r.user || r.user.username !== username) return this.bad('Incorrect words — check your phrase and try again', 401);
+      const token = this.issueToken(r.user);
+      return this.ok({ token, user: publicUser(r.user) });
     }
 
     if (method === 'POST' && path === '/api/auth/logout') {
@@ -184,7 +272,7 @@ class Api {
       return r.error ? this.bad(r.error) : this.ok({ user: publicUser(me), result: r });
     }
 
-    // ----- deposits / withdrawals -----
+    // ----- deposits -----
     if (method === 'POST' && path === '/api/deposits' && me) {
       const r = this.engine.requestDeposit(me, body);
       return r.error ? this.bad(r.error) : this.ok({ deposit: r.deposit });
@@ -194,9 +282,35 @@ class Api {
       return this.ok({ deposits: s.deposits.filter((d) => d.userId === me.id) });
     }
 
-    if (method === 'POST' && path === '/api/withdrawals' && me) {
-      const r = this.engine.requestWithdrawal(me, body);
-      return r.error ? this.bad(r.error) : this.ok({ user: publicUser(me), withdrawal: r.withdrawal });
+    // ----- withdrawals: prepare issues a phrase challenge, confirm executes -----
+    if (method === 'POST' && path === '/api/withdrawals/prepare' && me) {
+      if (!this.rateLimit(`wd:${me.id}`, 10, 3600_000)) {
+        return { status: 429, json: { error: 'Too many withdrawal attempts — try again later' } };
+      }
+      const amount = round(Number(body.amountUgx) || 0, 2);
+      const phone = String(body.phone || '').replace(/\s/g, '');
+      if (amount < 5000) return this.bad('Minimum withdrawal is 5,000 UGX');
+      if (me.balance < amount) return this.bad('Insufficient balance');
+      if (!/^\+?256\d{9}$/.test(phone)) return this.bad('Enter a valid Ugandan number, e.g. 25677xxxxxxx');
+      const txnId = newId('txn');
+      const c = this.createChallenge(me.id, 'withdrawal', { txnId, amount, phone });
+      this.intents.set(txnId, { userId: me.id, amount, phone, challengeId: c.challengeId, expiresAt: Date.now() + WITHDRAWAL_INTENT_TTL_MS });
+      return this.ok({ txnId, challengeId: c.challengeId, positions: c.positions, ttl: WITHDRAWAL_INTENT_TTL_MS });
+    }
+
+    if (method === 'POST' && path === '/api/withdrawals/confirm' && me) {
+      const intent = this.intents.get(String(body.txnId || ''));
+      if (!intent || intent.userId !== me.id) return this.bad('No pending withdrawal found — start again');
+      if (Date.now() > intent.expiresAt) {
+        this.intents.delete(body.txnId);
+        return this.bad('Confirmation window expired — start again');
+      }
+      const r = this.verifyChallenge(intent.challengeId, body.words, 'withdrawal');
+      if (r.error) return this.bad(r.error, 401);
+      this.intents.delete(body.txnId);
+      const w = this.engine.requestWithdrawal(me, { amountUgx: intent.amount, phone: intent.phone });
+      if (w.error) return this.bad(w.error);
+      return this.ok({ user: publicUser(me), withdrawal: w.withdrawal });
     }
 
     if (method === 'GET' && path === '/api/withdrawals' && me) {
@@ -262,8 +376,8 @@ class Api {
 
     // ----- admin -----
     if (seg[1] === 'admin') {
-      const admin = this.requireAdmin(req);
-      if (!admin) return this.bad('Admin only', 403);
+      const admin = this.userFromToken(req);
+      if (!admin || admin.role !== 'admin') return this.bad('Admin only', 403);
 
       if (method === 'GET' && path === '/api/admin/watchtower') {
         const users = Object.values(s.users).filter((u) => u.role !== 'admin');
@@ -380,6 +494,10 @@ class Api {
     }
 
     return { status: 404, json: { error: 'Not found' } };
+  }
+
+  requireUser(req) {
+    return this.userFromToken(req);
   }
 
   ok(json) {

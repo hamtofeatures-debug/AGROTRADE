@@ -1,0 +1,60 @@
+'use strict';
+
+const crypto = require('crypto');
+
+// Wordlist for the recovery phrase. Common words, deduplicated at load.
+const RAW_WORDS = `
+able acid acorn actor adapt agent album alert alien alley amber anchor angel ankle apple arrow ash aspen atlas atom aunt autumn axe bacon badge bagel baker balloon bamboo banjo barge basil basin basket batch beach beacon bean beam bear beard beetle bell belt bench berry bike birch bison blade blaze bloom board bolt bone boot border bottle boulder bowl branch brass bread brick bridge bronze brook brush bubble bucket buffalo bugle bulb bunny burst bush butter cabin cable cactus camel candle canoe canvas canyon carbon cargo carpet carrot castle cattle cedar cello chair chalk charm cheese cherry chess chill chimney chisel cider circle citrus clamp clay cliff cloak clock cloud clover coach coast cobra cocoa comet compass copper coral cotton cougar cover coyote crab crane crate crayon cream creek crest cricket crown crumb crystal cube cup curl curtain cushion cycle dahlia daisy dance dawn decade decoy deer delta denim desert diamond dice diesel dime dingo ditch diver dock dolphin domino donkey donut dragon drift drum duck dune dusk eagle earth easel echo edge eel egret elbow elder elk elm ember emerald engine enigma equal escort ether exit fable fabric falcon fang farm feather fence fern ferry fever fiber fiddle fig filter finch finger firm fire fish flag flint flora flute foam fog forest fork fossil fox frame frost fudge fungus funnel gadget galaxy gallon garden garlic gauge gazelle gem gentle gecko giant gift ginger glacier glance glass glider globe glory glove glue goat gold goose gorge gourd grape gravel green grid grill grove guitar gulf gull hail halo hammer hamster harbor harvest hawk hazel heather hedge helmet heron hickory hill hive hollow honey hood horn horse hotel humble hunter hurdle hut hybrid iceberg icicle idol igloo inch indigo ingot inlet insect iron island ivory ivy jacket jade jaguar jar jasmine jazz jelly jet jewel jigsaw jockey joint journey judge juice jungle juniper jury kale kayak kelp kettle key kidney kiln king kiosk kite kitten kiwi knee knife knob knot koala lab lace ladder lagoon lake lamp lantern lapis larch lasso latch laurel lava lawn layer leaf leap ledger legend lemon lentil level lever lichen lilac lily lime linen lion lizard llama loaf locket lodge loft log loom lotus lumber lunar lynx lyric macaw magnet magnolia maize mango mantle maple marble margin marimba market marsh mask mast match meadow medal melon mentor mercy mesa metal meteor meter mimic mint mirror mist mitten moat modem molar mole monsoon moon moose morning mosaic moss motel motor mound mountain mouse muffin mulberry mural museum music mustang nacho napkin narrow nation native nature navy nectar needle neon nest net newt nickel night nimble noble nomad noodle north nose notch note nozzle novel nugget nut oak oasis oat ocean octave odor oil okra olive omen onion onyx opal opera orange orbit orchard orchid organ origami osprey otter outpost oval oven owl oxide oyster pace packet paddle pagoda paint palace palm panda panel pansy panther papaya paper parade parcel park parrot parsley pasta pastel patio pattern pause peach peak pearl pebble pecan pedal pelican pencil penguin pepper perch perfume petal pewter phantom phase phone photo piano pickle picnic pier pigeon pillow pilot pine pipe piston pitch pivot pizza plank plant plasma plateau plaza plum pocket poem point polar pollen pond pony poplar poppy porch portal potato pottery pouch powder prairie prawn press pretzel prism prize probe proof prose proton prune pudding puffin puma pumpkin puppet puzzle pylon pyramid quail quarry quart quartz queen quest quiet quill quilt quince quiver quota rabbit raccoon radar radio radish raft rail rainbow raisin rally ranch range rascal raven razor reef relay relic remedy resin rhino rhythm ribbon rice ridge ring ripple river road roast robin rocket rogue roller roof rooster root rose rotor royal rubber ruby rudder rugby ruler rumor runner runway rural rust saddle safari saffron sail salad salmon salute sand sapphire sardine sash satin sauce sauna scale scarf scenery scent school scoop scooter score scout screen scribe scroll sculpture scythe sea seal season seat seed seller senate sequel serene serpent shadow shale shark shawl sheep shelf shell shelter shepherd shield shingle ship shore shovel shrimp shrub shutter sienna sierra signal silica silk silver sinew siphon siren sketch skillet sky slate sled sleeve slope smoke snow soap socket sofa soil solar sonar sonnet sorrel sound soup soy space spade sparrow spatula spear spice spider spinach spiral splash sponge spool spruce sprout spur square squid stable stadium stall stamp stand star statue steam steel stem step sticker sting stone stool stork storm stove strand straw stream street stride strike string stripe stump stunt sugar summit sundial sunflower sunset surf survey swan sweater swift swim sword syrup table tackle taco tail talent tally tandem tangent tank tape tavern taxi tea team tease temple tenant tender tennis tent terrace texture theater thaw theme thicket thimble thistle thorn thread throne thunder ticket tide timber timer tint tissue toast toffee token tomato tonic topaz torch tornado tortoise totem toucan towel tower track trade trail train tram trap travel tray treasure treat tree trek trend tribe trick trio trout truce truck trumpet trunk trust truth tuba tulip tumble tundra tunnel turbine turmeric turnip turtle tutor tuxedo tweed twig twilight twine twist umpire uncle unicorn uniform union unique unit urban urgent urn usher utensil valley valve vanilla vapor vault velvet vendor verb verse vessel veteran veto vial view vigil village vine vinyl violet violin virtue vista vocal vogue volcano volume voyage waffle wagon waist walnut walrus wander warden warehouse wasp watch water wave wax weave web wedge weed week welcome whale wharf wheat wheel whisk widow width willow wind window winter wire wisdom wolf wonder wood wool world wreck wrench wrist yacht yard yarn yeast yellow yew yield yogurt yoke yolk zeal zebra zenith zero zest zinc zone zoo
+`.trim().split(/\s+/);
+
+const WORDS = [...new Set(RAW_WORDS)];
+
+if (WORDS.length < 128) {
+  throw new Error(`Wordlist too small: ${WORDS.length}`);
+}
+
+const PHRASE_LENGTH = 12;
+const SAMPLE_SIZE = 3;
+
+function generatePhrase() {
+  const pool = [...WORDS];
+  const phrase = [];
+  for (let i = 0; i < PHRASE_LENGTH; i++) {
+    const idx = crypto.randomInt(pool.length);
+    phrase.push(pool.splice(idx, 1)[0]);
+  }
+  return phrase;
+}
+
+function normalizeWord(word) {
+  return String(word || '').toLowerCase().trim();
+}
+
+function hashWord(word, salt, position) {
+  return crypto.scryptSync(normalizeWord(word), `${salt}:${position}`, 32, { N: 16384, r: 8, p: 1 }).toString('hex');
+}
+
+function verifyWord(word, salt, position, expectedHash) {
+  try {
+    const actual = Buffer.from(hashWord(word, salt, position), 'hex');
+    const expected = Buffer.from(expectedHash, 'hex');
+    return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+  } catch (_) {
+    return false;
+  }
+}
+
+function hashPhrase(phrase, salt) {
+  return phrase.map((w, i) => hashWord(w, salt, i));
+}
+
+module.exports = {
+  WORDS,
+  PHRASE_LENGTH,
+  SAMPLE_SIZE,
+  generatePhrase,
+  normalizeWord,
+  hashWord,
+  verifyWord,
+  hashPhrase,
+};

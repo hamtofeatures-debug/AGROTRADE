@@ -60,6 +60,18 @@ function readBody(req) {
 }
 
 function serveStatic(req, res, pathname) {
+  if (pathname === '/GUIDE.md' || pathname === '/TERMS.md' || pathname === '/README.md') {
+    const rootDoc = path.join(__dirname, '..', pathname.slice(1));
+    fs.readFile(rootDoc, (err, data) => {
+      if (err) {
+        res.writeHead(404);
+        return res.end('Not found');
+      }
+      res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8' });
+      res.end(data);
+    });
+    return;
+  }
   let file = pathname === '/' ? '/index.html' : pathname;
   const full = path.normalize(path.join(PUBLIC_DIR, file));
   if (!full.startsWith(PUBLIC_DIR)) {
@@ -111,17 +123,28 @@ server.listen(PORT, () => {
   console.log('Admin login: admin / admin1234 (change via PIN in production)');
 });
 
-// Seed admin account if missing
+// Seed admin account if missing. The admin's password is a 12-word phrase,
+// printed to this console exactly once (or supplied via AGRO_ADMIN_PHRASE).
 (function seedAdmin() {
   const crypto = require('crypto');
+  const { generatePhrase, hashPhrase, PHRASE_LENGTH } = require('./auth');
   const s = engine.state;
   if (!Object.values(s.users).some((u) => u.role === 'admin')) {
+    let phrase = null;
+    const envPhrase = (process.env.AGRO_ADMIN_PHRASE || '').trim().split(/\s+/).filter(Boolean);
+    if (envPhrase.length >= PHRASE_LENGTH) {
+      phrase = envPhrase.slice(0, PHRASE_LENGTH).map((w) => w.toLowerCase());
+    } else {
+      phrase = generatePhrase();
+    }
+    const salt = crypto.randomBytes(16).toString('hex');
     const id = `usr_${crypto.randomBytes(8).toString('hex')}`;
     s.users[id] = {
       id,
       username: 'admin',
-      pinHash: crypto.scryptSync('admin1234', 'agrotrade:admin', 16).toString('hex'),
       role: 'admin',
+      salt,
+      phraseHashes: hashPhrase(phrase, salt),
       balance: 0,
       positions: [],
       pendingOrders: [],
@@ -130,7 +153,11 @@ server.listen(PORT, () => {
       createdAt: Date.now(),
     };
     engine.save();
-    console.log('Seeded admin account: admin / admin1234');
+    console.log('=== ADMIN ACCOUNT CREATED ===');
+    console.log('Username: admin');
+    console.log('Recovery phrase (WRITE THIS DOWN - shown only this once):');
+    phrase.forEach((w, i) => console.log(`  ${i + 1}. ${w}`));
+    console.log('=============================');
   }
 })();
 

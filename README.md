@@ -79,11 +79,12 @@ Fees (hardcoded): 30 bps to the pair's LP pool + 10 bps to the treasury per trad
 src/
   engine.js   Trading engine: house/dealer model, theta demand/supply pricing,
               10ms bot loop, positions, pending orders, alerts, candles, tick loop
-  api.js      JSON REST API: auth, markets, trade, swap, pools, vaults,
-              deposits/withdrawals, alerts, admin endpoints
+  auth.js     Wordlist, phrase generation, per-position scrypt hashing
+  api.js      JSON REST API: phrase-challenge auth, markets, trade, swap, pools,
+              vaults, deposits, phrase-confirmed withdrawals, alerts, admin
   server.js   Zero-dependency HTTP server: static files + API routing
 public/
-  index.html  Mobile-first shell (login, topbar, bottom nav)
+  index.html  Mobile-first shell (register, phrase display, login, bottom nav)
   app.js      SPA: Markets / Trade / Swap / Earn / Wallet / Watchtower views
   styles.css  Dark mobile theme
 scripts/
@@ -95,7 +96,10 @@ data/
 ## API sketch
 
 ```
-POST /api/auth/register | login | logout
+POST /api/auth/register              { username }  -> { phrase } (shown once)
+POST /api/auth/challenge             { username }  -> { challengeId, positions }
+POST /api/auth/login                 { username, challengeId, words } -> { token }
+POST /api/auth/logout
 GET  /api/markets                    GET /api/me
 POST /api/positions                  { pair, side, notionalUgx, leverage, stopLoss?, takeProfit? }
 POST /api/positions/:id/close
@@ -103,7 +107,8 @@ POST /api/orders                     { pair, side, type:'limit', triggerPrice, n
 DEL  /api/orders/:id
 POST /api/swap                       { pair, direction, amountUgx }
 POST /api/deposits                   { amountUgx, network, txId }
-POST /api/withdrawals                { amountUgx, phone }
+POST /api/withdrawals/prepare        { amountUgx, phone } -> { txnId, challengeId, positions }
+POST /api/withdrawals/confirm        { txnId, words }    -> phrase-verified payout request
 GET  /api/pools                      POST /api/pools/:pair/add | remove
 GET  /api/vaults                     POST /api/vaults/:id/join | leave
 POST /api/alerts                     { pair, direction, priceUgx }
@@ -114,9 +119,10 @@ GET  /api/admin/withdrawals          POST /api/admin/withdrawals/:id/review   { 
 
 ## Notes / roadmap
 
-- This is a simulation-grade core: the house, theta pricing and flows are an in-memory
-  model suitable for a pilot/demo. For production, move state to a database, harden auth
-  (the demo uses username + PIN with scrypt hashing and bearer tokens), and replace the
-  simulated flow dynamics with real market data if hedging becomes real.
+- This is a simulation-grade matching core: the house, theta pricing and flows are an
+  in-memory model. For production, move state to a database and replace the simulated
+  flow dynamics with real market data if hedging becomes real. Sessions are bearer
+  tokens; phrase words are verified via per-position scrypt hashes with rate limiting
+  and challenge expiry.
 - Strategy Vault strategy engines are stubbed with proportional accrual — real engines
   are the next milestone.
