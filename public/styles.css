@@ -190,8 +190,6 @@ input:focus, select:focus { border-color: var(--green-dim); }
 .market-row { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
 .market-row:last-child { border-bottom: none; }
 .market-name { font-weight: 700; font-size: 15px; }
-.market-ref { font-size: 12.5px; margin-top: 2px; color: var(--text); }
-.market-ref b { color: var(--green); }
 .market-sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
 .market-price { text-align: right; }
 .market-price .p { font-weight: 800; font-size: 15px; }
