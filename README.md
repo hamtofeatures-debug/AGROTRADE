@@ -36,6 +36,25 @@ The admin account is bootstrapped the same way: on first boot the server prints 
 admin's recovery phrase to the console **once** (or seed it deterministically with the
 `AGRO_ADMIN_PHRASE` environment variable — 12+ words).
 
+## Countries & currencies — location-verified
+
+At registration the user **chooses a country**; the wallet currency is assigned from it
+(`src/countries.js`, 16 countries across East Africa, West Africa, Southern Africa,
+US/UK/Eurozone). Verification is layered:
+
+1. **GPS** — the browser's geolocation is checked against per-country bounding boxes.
+2. **Timezone** — fallback via the `Intl` timezone (23 zones mapped).
+3. **Mismatch handling** — if GPS/timezone clearly contradicts the selected country,
+   registration returns `409` with the detected country; the client offers "use detected
+   country" or an explicit override (recorded as `locStatus: 'overridden'` and visible to
+   the operator in the Watchtower).
+
+The trading ledger stays in UGX (markets are UGX markets). Each user's balance,
+deposits, withdrawals and typed amounts are in **their currency**, converted at fixed,
+hardcoded FX rates set by the operator (`fxUgx` per country); the UGX equivalent is
+always shown. Withdrawal phone numbers are validated against the selected country's
+dial code family. `GET /api/config` publishes the country/currency table.
+
 ## Price model — every trade is against the house
 
 All market microstructure is **hardcoded in `src/engine.js`** — seed prices, pool seeds,

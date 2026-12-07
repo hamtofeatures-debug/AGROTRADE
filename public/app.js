@@ -17,8 +17,38 @@ const S = {
   tradeSide: 'long',
   orderType: 'market',
   pendingChallenge: null, // { challengeId, positions, username }
+  countries: [],
+  locPending: null, // { username, country, lat, lon, tz }
   timers: [],
 };
+
+function curCountry() {
+  const code = S.user?.currency || 'UGX';
+  return S.countries.find((c) => c.currency === code) || { code: 'UG', currency: 'UGX', symbol: 'UGX', fxUgx: 1 };
+}
+const cur = () => curCountry().currency;
+const toUgx = (local) => Number(local || 0) * curCountry().fxUgx;
+function money(n, dp) {
+  const c = curCountry();
+  const v = Number(n || 0) / c.fxUgx;
+  const digits = dp != null ? dp : (Math.abs(v) > 0 && Math.abs(v) < 100 ? 2 : 0);
+  return `${fmt(v, digits)} ${c.symbol}`;
+}
+function moneyNum(n, dp) {
+  const c = curCountry();
+  const v = Number(n || 0) / c.fxUgx;
+  return fmt(v, dp != null ? dp : (Math.abs(v) > 0 && Math.abs(v) < 100 ? 2 : 0));
+}
+function getPosition(ms = 6000) {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error('no geolocation'));
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+      (err) => reject(err),
+      { timeout: ms, maximumAge: 300000 }
+    );
+  });
+}
 
 async function api(path, method = 'GET', body) {
   const res = await fetch(`/api/${path}`, {
@@ -30,7 +60,7 @@ async function api(path, method = 'GET', body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const json = await res.json();
-  if (!res.ok) throw new Error(json.error || 'Request failed');
+  if (!res.ok) throw Object.assign(new Error(json.error || 'Request failed'), { json });
   return json;
 }
 
@@ -56,15 +86,31 @@ function showAuthStep(step) {
   $('#auth-error').textContent = '';
 }
 
-async function register() {
+async function register(override = false) {
   const username = $('#auth-username').value.trim();
   $('#auth-error').textContent = '';
+  $('#loc-mismatch').classList.add('hidden');
   if (!$('#terms-accepted').checked) {
     $('#auth-error').textContent = 'You must accept the Terms & Conditions and confirm you understand the risks before creating an account';
     return;
   }
+  if (!S.locPending || S.locPending.username !== username || S.locPending.country !== $('#auth-country').value) {
+    S.locPending = { username, country: $('#auth-country').value, lat: null, lon: null };
+    try {
+      const pos = await getPosition();
+      S.locPending.lat = pos.latitude;
+      S.locPending.lon = pos.longitude;
+    } catch (_) { /* fall back to timezone check */ }
+  }
   try {
-    const r = await api('auth/register', 'POST', { username });
+    const r = await api('auth/register', 'POST', {
+      username,
+      country: S.locPending.country,
+      lat: S.locPending.lat,
+      lon: S.locPending.lon,
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      override,
+    });
     $('#phrase-grid').innerHTML = r.phrase
       .map((w, i) => `<div class="phrase-word"><span>${i + 1}</span>${esc(w)}</div>`)
       .join('');
@@ -72,8 +118,16 @@ async function register() {
     $('#btn-phrase-done').disabled = true;
     showAuthStep('phrase');
     $('#auth-username').value = '';
+    toast(`Account in ${r.currency} (${r.country}) — location ${r.locStatus === 'verified' ? 'verified via ' + r.locSource : r.locStatus}`);
   } catch (e) {
-    $('#auth-error').textContent = e.message;
+    if (e.json?.detectedCode) {
+      $('#loc-mismatch-msg').textContent = `📍 ${e.message}`;
+      $('#btn-loc-detected').textContent = `Use detected: ${e.json.detectedName}`;
+      $('#btn-loc-detected').dataset.code = e.json.detectedCode;
+      $('#loc-mismatch').classList.remove('hidden');
+    } else {
+      $('#auth-error').textContent = e.message;
+    }
   }
 }
 
@@ -108,6 +162,7 @@ async function verifyLogin() {
     S.user = r.user;
     S.pendingChallenge = null;
     localStorage.setItem('agro_token', r.token);
+    $('#cur-code').textContent = cur();
     enterApp();
   } catch (e) {
     $('#challenge-error').textContent = e.message;
@@ -125,7 +180,8 @@ async function refreshMe() {
     const r = await api('me');
     S.user = r.user;
     S.myAlerts = r.alerts;
-    $('#balance').textContent = fmt(S.user.balance);
+    $('#cur-code').textContent = cur();
+    $('#balance').textContent = moneyNum(S.user.balance);
     renderViewIfDynamic();
   } catch (e) {
     if (String(e.message).includes('Unauthorized')) { S.token = null; localStorage.removeItem('agro_token'); location.reload(); }
@@ -275,7 +331,7 @@ function viewTrade(el, isUpdate) {
           <button data-ot="market" class="active">Market</button>
           <button data-ot="limit">Limit</button>
         </div>
-        <div class="field"><label>Amount (UGX)</label><input id="t-amount" type="number" inputmode="numeric" placeholder="50000" /></div>
+        <div class="field"><label id="t-amt-label">Amount (UGX)</label><input id="t-amount" type="number" inputmode="numeric" placeholder="50000" /><div class="muted" style="font-size:11px;margin-top:4px" id="t-amt-hint"></div></div>
         <div class="field"><label>Leverage</label>
           <div class="seg" id="lev-seg">
             <button data-lev="1" class="active">1x</button><button data-lev="2">2x</button><button data-lev="5">5x</button>
@@ -342,7 +398,7 @@ function viewTrade(el, isUpdate) {
     }).join('');
     posList.querySelectorAll('[data-close]').forEach((b) => {
       b.onclick = async () => {
-        try { const r = await api(`positions/${b.dataset.close}/close`, 'POST'); toast(`Closed. PnL ${r.result.pnl >= 0 ? '+' : ''}${fmt(r.result.pnl)} UGX`); refreshMe(); }
+        try { const r = await api(`positions/${b.dataset.close}/close`, 'POST'); toast(`Closed. PnL ${r.result.pnl >= 0 ? '+' : ''}${money(r.result.pnl)}`); refreshMe(); }
         catch (e) { toast(e.message, true); }
       };
     });
@@ -384,6 +440,9 @@ function updateTradeHeader() {
   chgEl.className = `chg ${m.change24h >= 0 ? 'up' : 'down'}`;
   const meta = $('#trade-meta');
   if (meta) meta.textContent = `θ ${fmt(m.thetaUgx)} • spread ${m.spreadBps} bps • house inv ${fmt(m.houseInventoryUgx)} UGX`;
+  const label = $('#t-amt-label'), hint = $('#t-amt-hint'), amt = $('#t-amount');
+  if (label) label.textContent = `Amount (${cur()})`;
+  if (hint && amt) hint.textContent = amt.value ? `≈ ${fmt(toUgx(Number(amt.value)))} UGX` : '';
 }
 
 function drawMainChart() {
@@ -445,7 +504,7 @@ function drawMainChart() {
 }
 
 async function submitOrder() {
-  const amount = Number($('#t-amount').value);
+  const amount = toUgx(Number($('#t-amount').value));
   const lev = Number($('#lev-seg .active')?.dataset.lev || 1);
   if (!amount || amount <= 0) return toast('Enter an amount', true);
   try {
@@ -492,7 +551,7 @@ function viewSwap(el, isUpdate) {
         <h3>Simple Swap</h3>
         <p class="sub">One tap to exchange value. Turn UGX into commodity exposure instantly, or swap it back. Cash-settled, nothing is delivered.</p>
         <div class="field" style="margin-top:12px"><label>Market</label><select id="swap-pair"></select></div>
-        <div class="field"><label>You pay (UGX)</label><input id="swap-amount" type="number" inputmode="numeric" placeholder="50000" /></div>
+        <div class="field"><label id="swap-amt-label">You pay (UGX)</label><input id="swap-amount" type="number" inputmode="numeric" placeholder="50000" /><div class="muted" style="font-size:11px;margin-top:4px" id="swap-amt-hint"></div></div>
         <div class="row">
           <button id="btn-swap-buy" class="btn primary" style="margin-top:0">UGX → Commodity</button>
           <button id="btn-swap-sell" class="btn ghost" style="margin-top:0">Commodity → UGX</button>
@@ -507,6 +566,9 @@ function viewSwap(el, isUpdate) {
   if (sel && sel.options.length !== S.markets.length) {
     sel.innerHTML = S.markets.map((m) => `<option value="${m.id}">${m.base} / ${m.quote}</option>`).join('');
   }
+  const swapLabel = $('#swap-amt-label'), swapHint = $('#swap-amt-hint'), swapAmt = $('#swap-amount');
+  if (swapLabel) swapLabel.textContent = `You pay (${cur()})`;
+  if (swapHint && swapAmt) swapHint.textContent = swapAmt.value ? `≈ ${fmt(toUgx(Number(swapAmt.value)))} UGX` : '';
   const hold = $('#swap-holdings');
   if (hold) {
     const swaps = (S.user?.positions || []).filter((p) => p.tag === 'swap');
@@ -524,7 +586,7 @@ function viewSwap(el, isUpdate) {
       b.onclick = async () => {
         try {
           const r = await api('swap', 'POST', { pair: S.selectedPair || 'MAIZE-BEANS', direction: 'commodity-to-ugx', amountUgx: 1e12 });
-          toast(`Swapped back. PnL ${r.result.pnl >= 0 ? '+' : ''}${fmt(r.result.pnl)} UGX`);
+          toast(`Swapped back. PnL ${r.result.pnl >= 0 ? '+' : ''}${money(r.result.pnl)}`);
           refreshMe();
         } catch (e) { toast(e.message, true); }
       };
@@ -537,11 +599,11 @@ async function doSwap(direction) {
   const amount = Number($('#swap-amount').value);
   if (!amount || amount <= 0) return toast('Enter an amount', true);
   try {
-    const r = await api('swap', 'POST', { pair, direction, amountUgx: amount });
+    const r = await api('swap', 'POST', { pair, direction, amountUgx: toUgx(amount) });
     if (direction === 'ugx-to-commodity') {
       toast(`Swapped! You now hold ${fmt(r.position.qtyBase, 2)} ${pair.split('-')[0]}`);
     } else {
-      toast(`Swapped back. PnL ${r.result.pnl >= 0 ? '+' : ''}${fmt(r.result.pnl)} UGX`);
+      toast(`Swapped back. PnL ${r.result.pnl >= 0 ? '+' : ''}${money(r.result.pnl)}`);
     }
     $('#swap-amount').value = '';
     refreshMe();
@@ -571,21 +633,21 @@ function viewEarn(el, isUpdate) {
         <div class="row"><b>${p.pair}</b><span class="muted" style="font-size:12px">pool ${fmt(p.totalUgx)} UGX • fees accrued ${fmt(p.accruedUgx)}</span></div>
         <div class="row muted" style="font-size:12px"><span>my stake ${fmt(p.mySharesUgx)} UGX (value ≈ ${fmt(p.myValueUgx)})</span></div>
         <div class="row" style="margin-top:8px">
-          <input id="lp-amt-${p.pair}" type="number" inputmode="numeric" placeholder="Amount UGX" style="flex:2" />
+          <input id="lp-amt-${p.pair}" type="number" inputmode="numeric" placeholder="Amount ${cur()}" style="flex:2" />
           <button class="btn small primary" data-lp-add="${p.pair}">Add</button>
           <button class="btn small ghost" data-lp-remove="${p.pair}">Exit</button>
         </div>
       </div>`).join('');
     el2.querySelectorAll('[data-lp-add]').forEach((b) => {
       b.onclick = async () => {
-        const amt = Number($(`#lp-amt-${b.dataset.lpAdd}`).value);
+        const amt = toUgx(Number($(`#lp-amt-${b.dataset.lpAdd}`).value));
         try { await api(`pools/${b.dataset.lpAdd}/add`, 'POST', { amountUgx: amt }); toast('Liquidity added'); refreshMe(); renderTab('earn', true); }
         catch (e) { toast(e.message, true); }
       };
     });
     el2.querySelectorAll('[data-lp-remove]').forEach((b) => {
       b.onclick = async () => {
-        try { const r = await api(`pools/${b.dataset.lpRemove}/remove`, 'POST', { sharePct: 1 }); toast(`Exited pool, received ${fmt(r.result.payout)} UGX`); refreshMe(); renderTab('earn', true); }
+        try { const r = await api(`pools/${b.dataset.lpRemove}/remove`, 'POST', { sharePct: 1 }); toast(`Exited pool, received ${money(r.result.payout)}`); refreshMe(); renderTab('earn', true); }
         catch (e) { toast(e.message, true); }
       };
     });
@@ -600,14 +662,14 @@ function viewEarn(el, isUpdate) {
         <p class="muted" style="font-size:12px;margin-top:4px">${esc(v.desc)}</p>
         <div class="row muted" style="font-size:12px"><span>TVL ${fmt(v.tvlUgx)} UGX</span><span>my stake ${fmt(v.myStakeUgx)} UGX</span></div>
         <div class="row" style="margin-top:8px">
-          <input id="vault-amt-${v.id}" type="number" inputmode="numeric" placeholder="Amount UGX" style="flex:2" />
+          <input id="vault-amt-${v.id}" type="number" inputmode="numeric" placeholder="Amount ${cur()}" style="flex:2" />
           <button class="btn small primary" data-vault-join="${v.id}">Join</button>
           ${v.myStakeUgx > 0 ? `<button class="btn small ghost" data-vault-leave="${v.id}">Leave</button>` : ''}
         </div>
       </div>`).join('');
     el2.querySelectorAll('[data-vault-join]').forEach((b) => {
       b.onclick = async () => {
-        const amt = Number($(`#vault-amt-${b.dataset.vaultJoin}`).value);
+        const amt = toUgx(Number($(`#vault-amt-${b.dataset.vaultJoin}`).value));
         try { await api(`vaults/${b.dataset.vaultJoin}/join`, 'POST', { amountUgx: amt }); toast('Joined vault (beta)'); refreshMe(); renderTab('earn', true); }
         catch (e) { toast(e.message, true); }
       };
@@ -629,7 +691,7 @@ function viewWallet(el, isUpdate) {
       <div class="card">
         <h3>Deposit — Mobile Money</h3>
         <p class="sub">Send money to the operator's mobile money number, then submit the transaction ID. The operator confirms and your account is credited.</p>
-        <div class="field" style="margin-top:10px"><label>Amount (UGX)</label><input id="dep-amount" type="number" inputmode="numeric" placeholder="100000" /></div>
+        <div class="field" style="margin-top:10px"><label>Amount (<span class="dep-cur">UGX</span>)</label><input id="dep-amount" type="number" inputmode="numeric" placeholder="100000" /><div class="muted" style="font-size:11px;margin-top:4px" id="dep-hint"></div></div>
         <div class="field"><label>Network</label>
           <div class="seg"><button data-net="mtn" class="active">MTN MoMo</button><button data-net="airtel">Airtel Money</button></div>
         </div>
@@ -641,8 +703,8 @@ function viewWallet(el, isUpdate) {
         <h3>Withdraw</h3>
         <p class="sub">For your security, sending money is confirmed with words from your secret phrase. The operator then pays you from the Admin Treasury.</p>
         <div id="wd-form">
-          <div class="field" style="margin-top:10px"><label>Amount (UGX)</label><input id="wd-amount" type="number" inputmode="numeric" placeholder="50000" /></div>
-          <div class="field"><label>Mobile money number</label><input id="wd-phone" inputmode="tel" placeholder="25677xxxxxxx" /></div>
+          <div class="field" style="margin-top:10px"><label>Amount (<span class="wd-cur">UGX</span>)</label><input id="wd-amount" type="number" inputmode="numeric" placeholder="50000" /><div class="muted" style="font-size:11px;margin-top:4px" id="wd-hint"></div></div>
+          <div class="field"><label>Mobile money number (with country code)</label><input id="wd-phone" inputmode="tel" placeholder="25677xxxxxxx / 2547xxxxxxxx" /></div>
           <button id="btn-withdraw" class="btn ghost">Continue — verify with phrase</button>
         </div>
         <div id="wd-confirm" class="hidden"></div>
@@ -663,7 +725,7 @@ function viewWallet(el, isUpdate) {
     else tx.innerHTML = txs.map((t) => `
       <div class="row" style="font-size:13px">
         <span>${esc(t.note || t.type)}<br><span class="muted" style="font-size:11px">${new Date(t.t).toLocaleString()}</span></span>
-        <span class="${t.amount >= 0 ? 'green' : 'red'}">${t.amount >= 0 ? '+' : ''}${fmt(t.amount)}</span>
+        <span class="${t.amount >= 0 ? 'green' : 'red'}">${t.amount >= 0 ? '+' : ''}${money(t.amount)}</span>
       </div>`).join('<hr class="divider" />');
   }
   const deps = $('#my-deposits');
@@ -671,7 +733,7 @@ function viewWallet(el, isUpdate) {
     api('deposits').then((r) => {
       deps.innerHTML = r.deposits.slice(0, 5).map((d) => `
         <div class="row" style="font-size:13px">
-          <span>${fmt(d.amount)} UGX • ${d.network} • <code>${esc(d.txId)}</code></span>
+          <span>${money(d.amount)} • ${d.network} • <code>${esc(d.txId)}</code></span>
           <span class="badge ${d.status}">${d.status}</span>
         </div>`).join('');
     }).catch(() => {});
@@ -681,15 +743,21 @@ function viewWallet(el, isUpdate) {
     api('withdrawals').then((r) => {
       wds.innerHTML = r.withdrawals.slice(0, 5).map((w) => `
         <div class="row" style="font-size:13px">
-          <span>${fmt(w.amount)} UGX → ${esc(w.phone)}</span>
+          <span>${money(w.amount)} → ${esc(w.phone)}</span>
           <span class="badge ${w.status}">${w.status}</span>
         </div>`).join('');
     }).catch(() => {});
   }
+  const depCur = cur();
+  document.querySelectorAll('.dep-cur, .wd-cur').forEach((x) => { x.textContent = depCur; });
+  const depHint = $('#dep-hint'), depAmt = $('#dep-amount');
+  if (depHint && depAmt) depHint.textContent = depAmt.value ? `≈ ${fmt(toUgx(Number(depAmt.value)))} UGX` : '';
+  const wdHint = $('#wd-hint'), wdAmt = $('#wd-amount');
+  if (wdHint && wdAmt) wdHint.textContent = wdAmt.value ? `≈ ${fmt(toUgx(Number(wdAmt.value)))} UGX` : '';
 }
 
 async function submitDeposit() {
-  const amount = Number($('#dep-amount').value);
+  const amount = toUgx(Number($('#dep-amount').value));
   const txId = $('#dep-txid').value.trim();
   const network = $('#main-screen [data-net].active')?.dataset.net || 'mtn';
   try {
@@ -701,7 +769,7 @@ async function submitDeposit() {
 }
 
 async function prepareWithdrawal() {
-  const amount = Number($('#wd-amount').value);
+  const amount = toUgx(Number($('#wd-amount').value));
   const phone = $('#wd-phone').value.trim();
   try {
     const r = await api('withdrawals/prepare', 'POST', { amountUgx: amount, phone });
@@ -710,7 +778,7 @@ async function prepareWithdrawal() {
     conf.classList.remove('hidden');
     conf.innerHTML = `
       <hr class="divider" />
-      <h3 style="font-size:14px">Confirm sending ${fmt(amount)} UGX to ${esc(r.phone || phone)}</h3>
+      <h3 style="font-size:14px">Confirm sending ${money(amount)} to ${esc(r.phone || phone)}</h3>
       <p class="muted" style="font-size:12px;margin:6px 0 10px">Enter these words from your secret phrase, in this order:</p>
       ${r.positions.map((p, i) => `<div class="field"><label>Word #${p}</label><input id="wd-word-${i}" autocomplete="off" autocapitalize="none" placeholder="word ${p}" /></div>`).join('')}
       <div id="wd-error" class="error"></div>
@@ -765,7 +833,8 @@ function viewAdmin(el, isUpdate) {
       </div>
       <div class="card"><h3>Seed commodity prices (UGX)</h3><div id="seed-list"></div><button id="btn-seed" class="btn primary">Apply prices</button></div>
       <div class="card"><h3>Pending deposits</h3><div id="admin-deposits"></div></div>
-      <div class="card"><h3>Pending withdrawals</h3><div id="admin-withdrawals"></div></div>`;
+      <div class="card"><h3>Pending withdrawals</h3><div id="admin-withdrawals"></div></div>
+      <div class="card"><h3>Recent users — country &amp; location check</h3><div id="wt-users"></div></div>`;
     el.dataset.tabMatch = '1';
     $('#btn-pause').onclick = async () => {
       try { const r = await api('admin/pause', 'POST', { paused: !S.paused }); S.paused = r.paused; toast(r.paused ? 'Market paused' : 'Market resumed'); refreshMarkets(); viewAdmin(el, true); }
@@ -809,6 +878,15 @@ function viewAdmin(el, isUpdate) {
         <span><b>${m.id}</b></span>
         <span class="muted">${fmt(m.priceUgx)} UGX (θ ${fmt(m.thetaUgx)}) • spr ${m.spreadBps}bps • inv ${fmt(m.houseInventoryUgx)} • vol ${fmt(m.volume24h)} • LP ${fmt(m.lpUgx)}</span>
       </div>`).join('<hr class="divider"/>');
+    const wtUsers = $('#wt-users');
+    if (wtUsers) {
+      const badge = { verified: 'badge approved', overridden: 'badge pending', unknown: 'badge pending', mismatch: 'badge rejected' };
+      wtUsers.innerHTML = (w.recentUsers || []).slice(0, 10).map((u) => `
+        <div class="row" style="font-size:13px">
+          <span><b>${esc(u.username)}</b> <span class="muted">${esc(u.country)}</span></span>
+          <span class="muted">${fmt(u.balance)} ${esc(u.currency)} • loc <span class="${badge[u.locStatus] || 'badge pending'}">${esc(u.locStatus)}</span></span>
+        </div>`).join('<hr class="divider"/>') || '<div class="empty">No users yet</div>';
+    }
     $('#btn-pause').textContent = w.paused ? '▶ Resume market' : '⏸ Pause market';
     $('#btn-bots').textContent = w.bots.enabled ? 'Bots: ON (turn off)' : 'Bots: OFF (turn on)';
     const seed = $('#seed-list');
@@ -902,6 +980,14 @@ $('#link-guide').onclick = (e) => { e.preventDefault(); openDoc('GUIDE.md'); };
 
 /* ================= BOOT ================= */
 
+$('#btn-loc-detected').onclick = () => {
+  const code = $('#btn-loc-detected').dataset.code;
+  if (code) $('#auth-country').value = code;
+  S.locPending = null;
+  register(false);
+};
+$('#btn-loc-override').onclick = () => register(true);
+
 $('#btn-login').onclick = startLogin;
 $('#btn-register').onclick = register;
 $('#btn-verify').onclick = verifyLogin;
@@ -912,7 +998,24 @@ $('#btn-logout').onclick = logout;
 document.querySelectorAll('.nav-btn').forEach((b) => b.onclick = () => setTab(b.dataset.tab));
 $('#auth-username').addEventListener('keydown', (e) => { if (e.key === 'Enter') startLogin(); });
 
-(async function boot() {
+async function boot() {
+  try {
+    const r = await api('config');
+    S.countries = r.countries;
+    S.tzMap = r.timezones;
+  } catch (_) { /* select stays empty; server default UG applies */ }
+  const sel = $('#auth-country');
+  if (sel && S.countries.length) {
+    sel.innerHTML = S.countries.map((c) => `<option value="${c.code}">${c.flag} ${c.name} — ${c.currency}</option>`).join('');
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const code = S.tzMap[tz];
+      if (code) {
+        sel.value = code;
+        $('#loc-detect-note').textContent = `— we detected ${tz.replace(/_/g, ' ')}`;
+      }
+    } catch (_) { /* keep default */ }
+  }
   if (S.token) {
     try {
       const r = await api('me');
@@ -925,4 +1028,6 @@ $('#auth-username').addEventListener('keydown', (e) => { if (e.key === 'Enter') 
     }
   }
   showAuthStep('username');
-})();
+}
+
+boot();

@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const { newId, round, now } = require('./engine');
 const { generatePhrase, hashPhrase, verifyWord, PHRASE_LENGTH, SAMPLE_SIZE } = require('./auth');
+const countries = require('./countries');
 
 const CHALLENGE_TTL_MS = 5 * 60_000;
 const MAX_ATTEMPTS_PER_CHALLENGE = 5;
@@ -20,6 +21,10 @@ function publicUser(u) {
     pendingOrders: u.pendingOrders || [],
     liquidity: u.liquidity || {},
     vaultYieldAccrued: u.vaultYieldAccrued || 0,
+    country: u.country || 'UG',
+    currency: u.currency || 'UGX',
+    locStatus: u.locStatus || 'unknown',
+    locSource: u.locSource || 'none',
     txs: (u.txs || []).slice(0, 50),
     createdAt: u.createdAt,
   };
@@ -149,6 +154,23 @@ class Api {
       const username = String(body.username || '').trim().toLowerCase();
       if (!/^[a-z0-9_]{3,20}$/.test(username)) return this.bad('Username: 3-20 letters, numbers or _');
       if (Object.values(s.users).some((u) => u.username === username)) return this.bad('Username taken');
+      const loc = countries.resolveLocation(String(body.country || countries.DEFAULT_COUNTRY), {
+        lat: body.lat,
+        lon: body.lon,
+        tz: String(body.tz || '').slice(0, 64),
+      });
+      if (!loc) return this.bad('Unsupported country — pick one from the list');
+      if (loc.status === 'mismatch' && !body.override) {
+        const det = countries.getCountry(loc.detected);
+        return {
+          status: 409,
+          json: {
+            error: `Your location looks like ${det.name} (${det.currency}), not ${loc.selected.name}. Choose ${det.name}, or confirm you still want ${loc.selected.currency}.`,
+            detectedCode: det.code,
+            detectedName: det.name,
+          },
+        };
+      }
       const phrase = generatePhrase();
       const salt = crypto.randomBytes(16).toString('hex');
       const user = {
@@ -158,6 +180,10 @@ class Api {
         salt,
         phraseHashes: hashPhrase(phrase, salt),
         balance: 0,
+        country: loc.selected.code,
+        currency: loc.selected.currency,
+        locStatus: loc.status === 'mismatch' ? 'overridden' : loc.status,
+        locSource: loc.source,
         positions: [],
         pendingOrders: [],
         liquidity: {},
@@ -166,7 +192,22 @@ class Api {
       };
       s.users[user.id] = user;
       this.engine.save();
-      return this.ok({ username, phrase, note: 'Write these 12 words down. They are your password and are shown only once.' });
+      return this.ok({
+        username,
+        phrase,
+        country: user.country,
+        currency: user.currency,
+        symbol: loc.selected.symbol,
+        fxUgx: loc.selected.fxUgx,
+        locStatus: user.locStatus,
+        locSource: user.locSource,
+        note: 'Write these 12 words down. They are your password and are shown only once.',
+      });
+    }
+
+    // ----- public config: supported countries and their currencies -----
+    if (method === 'GET' && path === '/api/config') {
+      return this.ok({ countries: countries.publicCountries(), defaultCode: countries.DEFAULT_COUNTRY, timezones: countries.tzMap() });
     }
 
     // ----- auth: step 1 of login — request which words to provide -----
@@ -291,7 +332,7 @@ class Api {
       const phone = String(body.phone || '').replace(/\s/g, '');
       if (amount < 5000) return this.bad('Minimum withdrawal is 5,000 UGX');
       if (me.balance < amount) return this.bad('Insufficient balance');
-      if (!/^\+?256\d{9}$/.test(phone)) return this.bad('Enter a valid Ugandan number, e.g. 25677xxxxxxx');
+      if (!countries.isValidPhone(phone)) return this.bad('Enter a valid mobile money number with country code, e.g. 25677xxxxxxx or 2547xxxxxxxx');
       const txnId = newId('txn');
       const c = this.createChallenge(me.id, 'withdrawal', { txnId, amount, phone });
       this.intents.set(txnId, { userId: me.id, amount, phone, challengeId: c.challengeId, expiresAt: Date.now() + WITHDRAWAL_INTENT_TTL_MS });
@@ -410,7 +451,7 @@ class Api {
             volume24h: round(m.volumeUgx24h, 0),
             lpUgx: round(m.lp.totalUgx, 0),
           })),
-          recentUsers: users.slice(-20).reverse().map((u) => ({ username: u.username, balance: u.balance, positions: u.positions.length })),
+          recentUsers: users.slice(-20).reverse().map((u) => ({ username: u.username, balance: u.balance, currency: u.currency || 'UGX', country: u.country || 'UG', locStatus: u.locStatus || 'unknown', positions: u.positions.length })),
         });
       }
 

@@ -1,10 +1,10 @@
-const B = 'http://localhost:3111/api';
+const B = `http://localhost:${process.env.PORT || 3111}/api`;
 const ADMIN_PHRASE = process.env.AGRO_ADMIN_PHRASE.trim().split(/\s+/).slice(0, 12);
 
 const j = async (path, method = 'GET', body, token) => {
   const res = await fetch(B + path, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const json = await res.json();
-  if (!res.ok) return { error: json.error, status: res.status };
+  if (!res.ok) return { error: json.error, status: res.status, ...json };
   return json;
 };
 
@@ -17,12 +17,39 @@ async function loginAs(username, phrase) {
   return r.token;
 }
 
-// --- registration issues a one-time 12-word phrase ---
-const reg = await j('/auth/register', 'POST', { username: 'joseph' });
+// --- config: countries and currencies ---
+const cfg = await j('/config');
+if (!cfg.countries?.some((c) => c.code === 'UG' && c.currency === 'UGX')) throw new Error('config must list Uganda/UGX');
+if (!cfg.countries?.some((c) => c.code === 'KE' && c.currency === 'KES')) throw new Error('config must list Kenya/KES');
+console.log('config ok:', cfg.countries.length, 'countries,', Object.keys(cfg.timezones).length, 'timezones');
+
+// --- registration: country + location verification ---
+const reg = await j('/auth/register', 'POST', { username: 'joseph', country: 'UG', tz: 'Africa/Kampala' });
 if (reg.error) throw new Error('register: ' + reg.error);
 if (!Array.isArray(reg.phrase) || reg.phrase.length !== 12) throw new Error('phrase must have 12 words');
+if (reg.currency !== 'UGX' || reg.locStatus !== 'verified') throw new Error('UG registration should be UGX + verified, got ' + reg.currency + '/' + reg.locStatus);
 const USER_PHRASE = reg.phrase;
-console.log('registered; phrase issued once:', reg.phrase.join(' '), '...');
+console.log('registered; phrase issued once:', reg.phrase.join(' '), '... currency:', reg.currency, 'loc:', reg.locStatus, 'via', reg.locSource);
+
+// location mismatch is blocked until overridden
+{
+  const mis = await j('/auth/register', 'POST', { username: 'mismatchuser', country: 'UG', tz: 'America/New_York' });
+  if (!mis.detectedCode || mis.detectedCode !== 'US') throw new Error('mismatch should return detected country, got ' + JSON.stringify(mis));
+  const ov = await j('/auth/register', 'POST', { username: 'mismatchuser', country: 'UG', tz: 'America/New_York', override: true });
+  if (ov.error || ov.locStatus !== 'overridden') throw new Error('override registration failed: ' + JSON.stringify(ov));
+  console.log('location mismatch blocked, then override allowed:', ov.currency, ov.locStatus);
+  const gps = await j('/auth/register', 'POST', { username: 'gpsuser', country: 'KE', lat: -1.29, lon: 36.82, tz: 'Africa/Nairobi' });
+  if (gps.error || gps.currency !== 'KES' || gps.locStatus !== 'verified') throw new Error('GPS-verified KES registration failed: ' + JSON.stringify(gps));
+  console.log('GPS verification ok:', gps.currency, gps.locStatus, 'via', gps.locSource);
+}
+
+// /me carries currency
+{
+  const t0 = await loginAs('joseph', USER_PHRASE);
+  const me = await j('/me', 'GET', null, t0);
+  if (me.user.currency !== 'UGX' || me.user.country !== 'UG') throw new Error('me must carry country/currency');
+}
+console.log('me carries country/currency ok');
 
 // wrong words must fail
 {
