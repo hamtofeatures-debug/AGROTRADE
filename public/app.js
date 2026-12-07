@@ -230,6 +230,37 @@ function enterApp() {
   refreshMe();
   refreshMarkets();
   setTab('markets');
+  showWelcome();
+}
+
+let WELCOME_N = 0;
+function showWelcome() {
+  const box = $('#welcome');
+  if (!box) return;
+  WELCOME_N = 0;
+  renderWelcomeSlide();
+  box.classList.remove('hidden');
+}
+
+function renderWelcomeSlide() {
+  const track = $('#w-track'), dots = $('#w-dots'), next = $('#w-next');
+  const total = track.children.length;
+  track.style.transform = `translateX(-${WELCOME_N * 100}%)`;
+  dots.innerHTML = Array.from({ length: total }, (_, i) => `<span class="${i === WELCOME_N ? 'on' : ''}"></span>`).join('');
+  next.textContent = WELCOME_N === total - 1 ? 'I understand — start trading' : 'Next';
+  [...track.children].forEach((s, i) => {
+    if (i === WELCOME_N) {
+      [...s.children].forEach((el) => {
+        el.style.animation = 'none';
+        void el.offsetWidth;
+        el.style.animation = '';
+      });
+    }
+  });
+}
+
+function closeWelcome() {
+  $('#welcome').classList.add('hidden');
 }
 
 function setTab(tab) {
@@ -268,7 +299,8 @@ function viewMarkets(el, isUpdate) {
       <div class="market-row" data-pair="${m.id}">
         <div>
           <div class="market-name">${m.base} / ${m.quote}</div>
-          <div class="market-sub">ref ${fmt(m.referenceUgx)} • vol ${fmt(m.volume24h)} UGX/24h • spread ${m.spreadBps} bps${m.shock ? ` • <span class="red">⚡ shock ${m.shock.pct > 0 ? '+' : ''}${m.shock.pct}%</span>` : ''}${S.autoPrices && S.autoPrices.enabled && !S.autoPrices.offline ? ' • <span class="green">🌍 auto</span>' : ''}</div>
+          <div class="market-ref">Ref <b>${fmt(m.referenceUgx)} UGX</b></div>
+          <div class="market-sub">vol ${fmt(m.volume24h)} UGX/24h • spread ${m.spreadBps} bps${m.shock ? ` • <span class="red">⚡ shock ${m.shock.pct > 0 ? '+' : ''}${m.shock.pct}%</span>` : ''}${S.autoPrices && S.autoPrices.enabled && !S.autoPrices.offline ? ' • <span class="green">🌍 auto</span>' : ''}</div>
         </div>
         <div class="market-price">
           <div class="p">${fmt(m.priceUgx)}</div>
@@ -488,7 +520,7 @@ function updateTradeHeader() {
   chgEl.textContent = `${m.change24h >= 0 ? '▲' : '▼'} ${Math.abs(m.change24h).toFixed(2)}% / 24h`;
   chgEl.className = `chg ${m.change24h >= 0 ? 'up' : 'down'}`;
   const meta = $('#trade-meta');
-  if (meta) meta.textContent = `θ ${fmt(m.thetaUgx)} • ref ${fmt(m.referenceUgx)} (±${m.referenceBandPct}%) • spread ${m.spreadBps} bps • house inv ${fmt(m.houseInventoryUgx)} UGX`;
+  if (meta) meta.innerHTML = `Reference price: <b class="green">${fmt(m.referenceUgx)} UGX</b> (band ±${m.referenceBandPct}%) • θ ${fmt(m.thetaUgx)} • spread ${m.spreadBps} bps • house inv ${fmt(m.houseInventoryUgx)} UGX`;
   const label = $('#t-amt-label'), hint = $('#t-amt-hint'), amt = $('#t-amount');
   if (label) label.textContent = `Amount (${cur()})`;
   if (hint && amt) hint.textContent = amt.value ? `≈ ${fmt(toUgx(Number(amt.value)))} UGX` : '';
@@ -1299,6 +1331,12 @@ function closeDoc() {
 
 $('#doc-close').onclick = closeDoc;
 $('#doc-overlay').addEventListener('click', (e) => { if (e.target.id === 'doc-overlay') closeDoc(); });
+$('#w-next').onclick = () => {
+  const total = $('#w-track').children.length;
+  if (WELCOME_N < total - 1) { WELCOME_N++; renderWelcomeSlide(); }
+  else closeWelcome();
+};
+$('#w-skip').onclick = closeWelcome;
 document.addEventListener('click', (e) => {
   const a = e.target.closest('[data-doc]');
   if (a) { e.preventDefault(); openDoc(a.dataset.doc); }
