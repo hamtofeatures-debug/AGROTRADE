@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const { newId, round, now, REFERENCE_DRIFT_BAND_PCT, KYC_LIMITS_UGX, REFERRAL_BONUS_UGX, PAPER_START_UGX, HOUSE_EQUITY_FLOOR_PCT } = require('./engine');
 const { generatePhrase, hashPhrase, verifyWord, PHRASE_LENGTH, SAMPLE_SIZE } = require('./auth');
 const countries = require('./countries');
+const { isValidAddress } = require('./chaincheck');
 
 const CHALLENGE_TTL_MS = 5 * 60_000;
 const MAX_ATTEMPTS_PER_CHALLENGE = 5;
@@ -146,7 +147,7 @@ class Api {
     }
   }
 
-  route(req, method, path, body) {
+  async route(req, method, path, body) {
     const s = this.s();
     const seg = path.split('/').filter(Boolean);
 
@@ -408,6 +409,21 @@ class Api {
       if (!this.rateLimit(`wd:${me.id}`, 10, 3600_000)) {
         return { status: 429, json: { error: 'Too many withdrawal attempts — try again later' } };
       }
+      if (body.method === 'crypto') {
+        const asset = String(body.asset || '');
+        const configured = this.engine.cryptoAssetInfo().find((a) => a.id === asset && a.address);
+        if (!configured) return this.bad('This asset is not available for payouts yet — contact support');
+        const address = String(body.address || '').trim();
+        if (!isValidAddress(asset, address)) return this.bad('That does not look like a valid wallet address for this network');
+        const amountUsd = round(Number(body.amountUsd) || 0, 2);
+        if (!(amountUsd >= 10)) return this.bad('Minimum crypto withdrawal is 10 USD');
+        const amountUgx = round(amountUsd * this.engine.usdUgxRate(), 2);
+        if (me.balance < amountUgx) return this.bad('Insufficient balance');
+        const txnId = newId('txn');
+        const c = this.createChallenge(me.id, 'withdrawal', { txnId, amount: amountUgx, crypto: true });
+        this.intents.set(txnId, { userId: me.id, method: 'crypto', asset, address, amountUsd, amount: amountUgx, challengeId: c.challengeId, expiresAt: Date.now() + WITHDRAWAL_INTENT_TTL_MS });
+        return this.ok({ txnId, challengeId: c.challengeId, positions: c.positions, ttl: WITHDRAWAL_INTENT_TTL_MS });
+      }
       const amount = round(Number(body.amountUgx) || 0, 2);
       const phone = String(body.phone || '').replace(/\s/g, '');
       if (amount < 5000) return this.bad('Minimum withdrawal is 5,000 UGX');
@@ -429,7 +445,9 @@ class Api {
       const r = this.verifyChallenge(intent.challengeId, body.words, 'withdrawal');
       if (r.error) return this.bad(r.error, 401);
       this.intents.delete(body.txnId);
-      const w = this.engine.requestWithdrawal(me, { amountUgx: intent.amount, phone: intent.phone });
+      const w = intent.method === 'crypto'
+        ? this.engine.requestCryptoWithdrawal(me, { asset: intent.asset, address: intent.address, amountUsd: intent.amountUsd })
+        : this.engine.requestWithdrawal(me, { amountUgx: intent.amount, phone: intent.phone });
       if (w.error) return this.bad(w.error);
       return this.ok({ user: publicUser(me), withdrawal: w.withdrawal });
     }
@@ -517,6 +535,7 @@ class Api {
         return this.ok({
           paused: s.paused,
           treasury: s.treasury,
+          autopay: this.engine.autoPayStatus(),
           bots: { ...s.bots, capitalUgx: this.engine.houseEquityUgx() },
           stats: {
             users: users.length,
@@ -653,23 +672,34 @@ class Api {
         return this.ok({ withdrawals: s.withdrawals.slice(0, 100), treasuryBalance: s.treasury.balanceUgx });
       }
 
+      if (method === 'POST' && seg[2] === 'withdrawals' && seg[4] === 'autopay') {
+        const r = await this.engine.autoPayCryptoWithdrawal(admin, seg[3]);
+        return r.error ? this.bad(r.error) : this.ok(r);
+      }
+
       if (method === 'POST' && seg[2] === 'withdrawals' && seg[4] === 'review') {
         const w = s.withdrawals.find((x) => x.id === seg[3]);
         if (!w || w.status !== 'pending') return this.bad('Withdrawal not found or already processed');
         const approve = body.approve === true;
+        if (approve && w.method === 'crypto' && body.txId) {
+          w.txId = String(body.txId).trim().slice(0, 120);
+          try { w.explorer = require('./chaincheck').ASSETS[w.asset].explorer(w.txId); } catch (e) { /* leave without link */ }
+        }
+        const paidUgx = w.method === 'crypto' ? (w.netUgx != null ? w.netUgx : w.amount) : w.amount;
         w.status = approve ? 'paid' : 'rejected';
         w.reviewedAt = now();
         const u = s.users[w.userId];
         if (approve) {
-          if (s.treasury.balanceUgx < w.amount) {
+          if (s.treasury.balanceUgx < paidUgx) {
             w.status = 'pending';
             return this.bad('Treasury has insufficient funds to pay this withdrawal');
           }
-          s.treasury.balanceUgx = round(s.treasury.balanceUgx - w.amount, 2);
-          s.treasury.paidOutUgx = round(s.treasury.paidOutUgx + w.amount, 2);
+          s.treasury.balanceUgx = round(s.treasury.balanceUgx - paidUgx, 2);
+          s.treasury.paidOutUgx = round(s.treasury.paidOutUgx + paidUgx, 2);
           if (u) {
-            this.engine.logTx(u, 'withdraw', -w.amount, `Withdrawal paid to ${w.phone}`);
-            this.engine.notifyUser(u, `AGROTRADE: ${w.amount.toFixed(0)} UGX has been sent to ${w.phone}.`);
+            const dest = w.method === 'crypto' ? `${w.asset} address ${String(w.address).slice(0, 10)}…` : w.phone;
+            this.engine.logTx(u, 'withdraw', -paidUgx, `Withdrawal paid to ${dest}`);
+            this.engine.notifyUser(u, `AGROTRADE: your crypto withdrawal of ${w.amountUsd} USD (${w.asset}) has been sent to your address${w.txId ? ' — check the explorer link in your history' : ''}.`);
           }
         } else if (u) {
           u.balance = round(u.balance + w.amount, 2);

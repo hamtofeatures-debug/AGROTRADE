@@ -775,10 +775,18 @@ function viewWallet(el, isUpdate) {
       <div class="card">
         <h3>Withdraw</h3>
         <p class="sub">For your security, sending money is confirmed with words from your secret phrase. The operator then pays you from the Admin Treasury.</p>
+        <div class="seg" id="wd-method-seg"><button data-wm="momo" class="active">📱 Mobile Money</button><button data-wm="crypto">₿ Crypto wallet</button></div>
         <div id="wd-form">
           <div class="field" style="margin-top:10px"><label>Amount (<span class="wd-cur">UGX</span>)</label><input id="wd-amount" type="number" inputmode="numeric" placeholder="50000" /><div class="muted" style="font-size:11px;margin-top:4px" id="wd-hint"></div></div>
           <div class="field"><label>Mobile money number (with country code)</label><input id="wd-phone" inputmode="tel" placeholder="25677xxxxxxx / 2547xxxxxxxx" /></div>
           <button id="btn-withdraw" class="btn ghost">Continue — verify with phrase</button>
+        </div>
+        <div id="wd-crypto" class="hidden">
+          <p class="sub">Get paid in USDT or BTC straight to your own wallet (Binance, OKX, Trust, any address on that network).</p>
+          <div class="field" style="margin-top:10px"><label>Asset</label><div class="seg" id="wd-asset-seg"></div></div>
+          <div class="field"><label>Your wallet address (must match the network)</label><input id="wd-addr" placeholder="paste your address" style="font-size:12px" /></div>
+          <div class="field"><label>Amount (USD)</label><input id="wd-usd" type="number" step="any" inputmode="decimal" placeholder="50" /><div class="muted" style="font-size:11px;margin-top:4px" id="wd-crypto-note"></div></div>
+          <button id="btn-withdraw-crypto" class="btn ghost">Continue — verify with phrase</button>
         </div>
         <div id="wd-confirm" class="hidden"></div>
         <div id="my-withdrawals" style="margin-top:10px"></div>
@@ -803,7 +811,17 @@ function viewWallet(el, isUpdate) {
     el.dataset.tabMatch = '1';
     $('#btn-deposit').onclick = submitDeposit;
     $('#btn-withdraw').onclick = prepareWithdrawal;
+    $('#btn-withdraw-crypto').onclick = prepareWithdrawal;
     $('#btn-save-phone').onclick = savePhone;
+    el.querySelectorAll('[data-wm]').forEach((b) => {
+      b.onclick = () => {
+        el.querySelectorAll('[data-wm]').forEach((x) => x.classList.toggle('active', x === b));
+        const cm = b.dataset.wm === 'crypto';
+        $('#wd-form').classList.toggle('hidden', cm);
+        $('#wd-crypto').classList.toggle('hidden', !cm);
+        if (cm) loadWdCryptoAssets();
+      };
+    });
     el.querySelectorAll('[data-net]').forEach((b) => {
       b.onclick = () => el.querySelectorAll('[data-net]').forEach((x) => x.classList.toggle('active', x === b));
     });
@@ -859,7 +877,7 @@ function viewWallet(el, isUpdate) {
     api('withdrawals').then((r) => {
       wds.innerHTML = r.withdrawals.slice(0, 5).map((w) => `
         <div class="row" style="font-size:13px">
-          <span>${money(w.amount)} → ${esc(w.phone)}</span>
+          <span>${w.method === 'crypto' ? `₿ ${w.asset} ($${w.amountUsd}) → <code style="font-size:11px">${esc(String(w.address).slice(0, 12))}…</code>${w.txId ? ` <a class="link" href="${esc(w.explorer || '#')}" target="_blank" rel="noopener">tx ↗</a>` : ''}` : `${money(w.amount)} → ${esc(w.phone)}`}</span>
           <span class="badge ${w.status}">${w.status}</span>
         </div>`).join('');
     }).catch(() => {});
@@ -959,6 +977,32 @@ async function loadCryptoAssets() {
   } catch (e) { /* wallets endpoint not available */ }
 }
 
+async function loadWdCryptoAssets() {
+  try {
+    const r = await api('wallets');
+    S.cryptoAssets = r.assets || [];
+    S.usdUgx = r.usdUgx;
+    const seg = $('#wd-asset-seg');
+    if (!seg) return;
+    if (!S.cryptoAssets.length) {
+      seg.innerHTML = '<span class="muted">No crypto assets available for payouts yet</span>';
+      return;
+    }
+    if (!S.wdAsset || !S.cryptoAssets.some((a) => a.id === S.wdAsset)) S.wdAsset = S.cryptoAssets[0].id;
+    seg.innerHTML = S.cryptoAssets.map((a) => `<button data-wasset="${a.id}" class="${a.id === S.wdAsset ? 'active' : ''}">${a.id.replace('USDT-', 'USDT ')}</button>`).join('');
+    seg.querySelectorAll('[data-wasset]').forEach((b) => {
+      b.onclick = () => { S.wdAsset = b.dataset.wasset; loadWdCryptoAssets(); };
+    });
+    const a = S.cryptoAssets.find((x) => x.id === S.wdAsset);
+    const upd = () => {
+      const usd = Number($('#wd-usd').value || 0);
+      $('#wd-crypto-note').textContent = S.usdUgx ? `≈ ${fmt(usd * S.usdUgx)} UGX — 1% network fee, you receive ≈ ${fmt(usd * S.usdUgx * 0.99)} UGX in ${a.id.replace('USDT-', 'USDT ')}` : '';
+    };
+    upd();
+    $('#wd-usd').oninput = upd;
+  } catch (e) { /* wallets endpoint not available */ }
+}
+
 async function submitDeposit() {
   const cryptoMode = $('#dep-crypto') && !$('#dep-crypto').classList.contains('hidden');
   if (cryptoMode) {
@@ -988,27 +1032,46 @@ async function submitDeposit() {
 }
 
 async function prepareWithdrawal() {
+  const cryptoMode = $('#wd-crypto') && !$('#wd-crypto').classList.contains('hidden');
+  if (cryptoMode) {
+    const asset = S.wdAsset;
+    const address = $('#wd-addr').value.trim();
+    const amountUsd = Number($('#wd-usd').value);
+    if (!asset) return toast('Choose an asset', true);
+    if (address.length < 20) return toast('Paste your wallet address', true);
+    if (!(amountUsd >= 10)) return toast('Minimum crypto withdrawal is 10 USD', true);
+    try {
+      const r = await api('withdrawals/prepare', 'POST', { method: 'crypto', asset, address, amountUsd });
+      S.wdTxn = { txnId: r.txnId, crypto: true };
+      showWdConfirm(r, `sending ${amountUsd} USD in ${asset} to <code style="font-size:11px">${esc(address)}</code>`);
+    } catch (e) { toast(e.message, true); }
+    return;
+  }
   const amount = toUgx(Number($('#wd-amount').value));
   const phone = $('#wd-phone').value.trim();
   try {
     const r = await api('withdrawals/prepare', 'POST', { amountUgx: amount, phone });
     S.wdTxn = { txnId: r.txnId, amount, phone };
-    const conf = $('#wd-confirm');
-    conf.classList.remove('hidden');
-    conf.innerHTML = `
-      <hr class="divider" />
-      <h3 style="font-size:14px">Confirm sending ${money(amount)} to ${esc(r.phone || phone)}</h3>
-      <p class="muted" style="font-size:12px;margin:6px 0 10px">Enter these words from your secret phrase, in this order:</p>
-      ${r.positions.map((p, i) => `<div class="field"><label>Word #${p}</label><input id="wd-word-${i}" autocomplete="off" autocapitalize="none" placeholder="word ${p}" /></div>`).join('')}
-      <div id="wd-error" class="error"></div>
-      <div class="row">
-        <button id="btn-wd-confirm" class="btn primary" style="margin-top:0">Confirm &amp; submit</button>
-        <button id="btn-wd-cancel" class="btn ghost" style="margin-top:0">Cancel</button>
-      </div>`;
-    $('#btn-wd-confirm').onclick = confirmWithdrawal;
-    $('#btn-wd-cancel').onclick = () => { conf.classList.add('hidden'); conf.innerHTML = ''; };
-    conf.scrollIntoView({ behavior: 'smooth' });
+    showWdConfirm(r, `sending ${money(amount)} to ${esc(r.phone || phone)}`);
   } catch (e) { toast(e.message, true); }
+}
+
+function showWdConfirm(r, descHtml) {
+  const conf = $('#wd-confirm');
+  conf.classList.remove('hidden');
+  conf.innerHTML = `
+    <hr class="divider" />
+    <h3 style="font-size:14px">Confirm ${descHtml}</h3>
+    <p class="muted" style="font-size:12px;margin:6px 0 10px">Enter these words from your secret phrase, in this order:</p>
+    ${r.positions.map((p, i) => `<div class="field"><label>Word #${p}</label><input id="wd-word-${i}" autocomplete="off" autocapitalize="none" placeholder="word ${p}" /></div>`).join('')}
+    <div id="wd-error" class="error"></div>
+    <div class="row">
+      <button id="btn-wd-confirm" class="btn primary" style="margin-top:0">Confirm &amp; submit</button>
+      <button id="btn-wd-cancel" class="btn ghost" style="margin-top:0">Cancel</button>
+    </div>`;
+  $('#btn-wd-confirm').onclick = confirmWithdrawal;
+  $('#btn-wd-cancel').onclick = () => { conf.classList.add('hidden'); conf.innerHTML = ''; };
+  conf.scrollIntoView({ behavior: 'smooth' });
 }
 
 async function confirmWithdrawal() {
@@ -1025,7 +1088,9 @@ async function confirmWithdrawal() {
     conf.classList.add('hidden');
     conf.innerHTML = '';
     $('#wd-form').classList.remove('hidden');
+    $('#wd-crypto').classList.add('hidden');
     $('#wd-amount').value = ''; $('#wd-phone').value = '';
+    $('#wd-addr').value = ''; $('#wd-usd').value = '';
     refreshMe();
   } catch (e) {
     const err = $('#wd-error');
@@ -1058,7 +1123,7 @@ function viewAdmin(el, isUpdate) {
           <span><input id="feed-poll" type="number" min="2000" step="500" style="width:110px" /><button id="btn-feed-poll" class="btn small primary">Set</button></span>
         </div>
       </div>
-      <div class="card"><h3>₿ Crypto deposit wallets</h3><p class="sub">Paste your own receiving addresses. Users on Binance, OKX or any wallet send here and submit the TxID; USDT-TRC20 and BTC are auto-verified on-chain.</p><div id="admin-wallets"></div><button id="btn-save-wallets" class="btn primary" style="margin-top:8px">Save addresses</button></div>
+      <div class="card"><h3>₿ Crypto deposit wallets</h3><p class="sub">Paste your own receiving addresses. Users on Binance, OKX or any wallet send here and submit the TxID; USDT-TRC20 and BTC are auto-verified on-chain.</p><div id="admin-wallets"></div><button id="btn-save-wallets" class="btn primary" style="margin-top:8px">Save addresses</button><div id="autopay-status" class="muted" style="font-size:11px;margin-top:8px"></div></div>
       <div class="card"><h3>Pending deposits</h3><div id="admin-deposits"></div></div>
       <div class="card"><h3>Pending withdrawals</h3><div id="admin-withdrawals"></div></div>
       <div class="card"><h3>ID verifications (KYC)</h3><div id="admin-kyc"></div></div>
@@ -1114,7 +1179,11 @@ function viewAdmin(el, isUpdate) {
   }
 
   api('admin/watchtower').then((w) => {
-    S.adminBots = w.bots; S.adminTreasury = w.treasury;
+    S.adminBots = w.bots; S.adminTreasury = w.treasury; S.autopay = w.autopay;
+    const ap = $('#autopay-status');
+    if (ap) ap.textContent = w.autopay?.configured
+      ? '⚡ Binance auto-pay: connected — you can submit crypto payouts from pending withdrawals'
+      : 'Binance auto-pay: not connected — set BINANCE_API_KEY and BINANCE_API_SECRET on the server to submit payouts automatically (payouts stay manual until then)';
     const st = $('#wt-stats');
     if (!st) return;
     st.innerHTML = `
@@ -1249,14 +1318,17 @@ function viewAdmin(el, isUpdate) {
     if (!pend.length) { el2.innerHTML = '<div class="empty">No pending withdrawals</div>'; return; }
     el2.innerHTML = pend.map((x) => `
       <div class="pos-row">
-        <div class="row"><b>${esc(x.username)}</b><span>${fmt(x.amount)} UGX → ${esc(x.phone)}</span></div>
+        <div class="row"><b>${esc(x.username)}</b><span>${x.method === 'crypto' ? `₿ ${x.asset} — $${x.amountUsd} (net ${fmt(x.netUgx)} UGX after fee) → <code style="font-size:11px">${esc(x.address)}</code>` : `${fmt(x.amount)} UGX → ${esc(x.phone)}`}</span></div>
+        ${x.method === 'crypto' ? `<div class="row muted" style="font-size:11px">Send ${x.amountUsd} USD in ${x.asset} to this address, then paste the payout TxID when approving.</div>` : ''}
         <div class="row" style="margin-top:8px">
+          ${x.method === 'crypto' && S.autopay?.configured ? `<button class="btn small" data-autopay-wd="${x.id}">⚡ Auto-pay via Binance</button>` : ''}
           <button class="btn small primary" data-pay-wd="${x.id}">✓ Paid &amp; approve</button>
           <button class="btn small sell" data-reject-wd="${x.id}">✕ Reject</button>
         </div>
       </div>`).join('');
     el2.querySelectorAll('[data-pay-wd]').forEach((b) => b.onclick = () => reviewWithdrawal(b.dataset.payWd, true));
     el2.querySelectorAll('[data-reject-wd]').forEach((b) => b.onclick = () => reviewWithdrawal(b.dataset.rejectWd, false));
+    el2.querySelectorAll('[data-autopay-wd]').forEach((b) => b.onclick = () => autoPayWithdrawal(b.dataset.autopayWd));
   }).catch(() => {});
 }
 
@@ -1265,8 +1337,18 @@ async function reviewDeposit(id, approve) {
   catch (e) { toast(e.message, true); }
 }
 
+async function autoPayWithdrawal(id) {
+  try { const r = await api(`admin/withdrawals/${id}/autopay`, 'POST', {}); toast('⚡ Submitted to Binance' + (r.withdrawal.txId ? ' — tx recorded, verify then approve' : ' — confirm it arrived, then approve')); renderTab('admin', true); }
+  catch (e) { toast(e.message, true); }
+}
+
 async function reviewWithdrawal(id, approve) {
-  try { await api(`admin/withdrawals/${id}/review`, 'POST', { approve }); toast(approve ? 'Withdrawal paid from treasury' : 'Withdrawal rejected & refunded'); renderTab('admin', true); }
+  let txId;
+  if (approve) {
+    txId = prompt('Payout TxID (paste after sending on-chain — optional, Mobile Money payouts can leave blank):');
+    if (txId === null) return;
+  }
+  try { await api(`admin/withdrawals/${id}/review`, 'POST', { approve, txId }); toast(approve ? 'Withdrawal paid from treasury' : 'Withdrawal rejected & refunded'); renderTab('admin', true); }
   catch (e) { toast(e.message, true); }
 }
 
