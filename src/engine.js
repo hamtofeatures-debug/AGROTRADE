@@ -87,6 +87,13 @@ const SHOCK_FRESH_MS = 90_000;           // how long the ⚡ shock badge stays v
 const SHOCK_CLOSE_LOSS_PCT = 10;         // on a shock, positions that have lost this share of margin are force-closed
 const NET_DEMAND_DECAY = 0.995; // per slow tick; old flow fades
 
+// ---- background house flow: when users are quiet, the house keeps the market
+// alive by trading small clips against itself, so charts/volume keep moving ----
+const HOUSE_FLOW_MIN_GAP_MS = 1200;      // at least one clip per market every ~1.2s
+const HOUSE_FLOW_MAX_GAP_MS = 3600;      // ...and at most one every ~3.6s
+const HOUSE_FLOW_DEPTH_MIN = 0.02;       // clip size: 2%–7% of market depth
+const HOUSE_FLOW_DEPTH_MAX = 0.07;
+
 const VAULTS = [
   { id: 'harvest-protection', name: 'Harvest Protection', desc: 'Holds maize exposure with an automatic protective stop at −8%. Built to hedge harvest value until sell date.', status: 'live', strategy: 'protection', apyHint: 8 },
   { id: 'range-income',       name: 'Range Income',       desc: 'Earns yield while prices stay near their reference level. Yields drop when the market breaks out of range.', status: 'live', strategy: 'range', apyHint: 12 },
@@ -151,6 +158,7 @@ function freshState() {
       skewK: s.skewK,
       invLimitUgx: s.invLimitUgx,
       netDemandUgx: 0,
+      nextHouseFlow: 0,
       houseInvBase: 0,
       houseCashUgx: HOUSE_CAPITAL_UGX / MARKET_SEEDS.length,
       initialHouseEquityUgx: HOUSE_CAPITAL_UGX / MARKET_SEEDS.length,
@@ -226,6 +234,8 @@ class Engine {
             m.initialHouseEquityUgx = m.initialHouseEquityUgx ?? HOUSE_CAPITAL_UGX / MARKET_SEEDS.length;
             m.houseInvBase = m.houseInvBase ?? 0;
             m.netDemandUgx = m.netDemandUgx ?? 0;
+            m.nextHouseFlow = m.nextHouseFlow ?? 0;
+            m.lastHouseFlow = m.lastHouseFlow ?? null;
             m.effectiveSpreadBps = m.effectiveSpreadBps ?? s.spreadBps;
             m.lp = m.lp || { totalUgx: LP_SEED_UGX, accruedUgx: 0, shares: { house_seed: LP_SEED_UGX } };
           }
@@ -472,8 +482,31 @@ class Engine {
     if (this.state.paused || !this.marketOpen()) return;
     for (const m of Object.values(this.state.markets)) {
       this.botsReact(m);
+      this.houseFlow(m);
     }
     this.markHouse();
+  }
+
+  // BACKGROUND HOUSE FLOW — when users aren't trading, the house trades small
+  // clips against itself so charts, volume and candles keep moving. Sides are
+  // mean-reverting around the reference price and biased to work off house
+  // inventory, so the wander never runs to the band edges and the house earns
+  // the spread instead of bleeding it. Uses the same demand/supply fill path as
+  // every other trade ({ bot: true } → no user balance, fees still accrue).
+  houseFlow(m) {
+    if (this.state.bots.enabled === false) return;
+    const t = now();
+    if (m.nextHouseFlow && t < m.nextHouseFlow) return;
+    m.nextHouseFlow = t + HOUSE_FLOW_MIN_GAP_MS + Math.floor(Math.random() * (HOUSE_FLOW_MAX_GAP_MS - HOUSE_FLOW_MIN_GAP_MS));
+    const ref = this.referenceUgx(m);
+    const dev = ref > 0 ? clamp(this.midUgx(m) / ref - 1, -0.15, 0.15) : 0;
+    const ratio = clamp(this.invRatio(m), -1, 1);
+    let pLong = 0.5 + 0.9 * ratio - 3.5 * dev;
+    pLong = clamp(pLong, 0.12, 0.88);
+    const side = Math.random() < pLong ? 'long' : 'short';
+    const notional = round(m.depthUgx * (HOUSE_FLOW_DEPTH_MIN + Math.random() * (HOUSE_FLOW_DEPTH_MAX - HOUSE_FLOW_DEPTH_MIN)), 0);
+    const r = this.executeMarketOrder(null, m.id, side, notional, 1, { bot: true, tag: 'house-flow' });
+    if (r && r.ok) m.lastHouseFlow = { t, side, notionalUgx: notional };
   }
 
   // ---- trading hours: Mon 00:00 → Sat 00:00 EAT; admin may force open/closed ----
