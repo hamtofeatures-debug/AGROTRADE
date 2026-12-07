@@ -84,9 +84,19 @@ Fees (hardcoded): 30 bps to the pair's LP pool + 10 bps to the treasury per trad
 | Market-making bots | The house quotes both sides, manages inventory by skewing price toward theta, widens spreads under stress; admin can switch them off/on and fund them |
 | Shared wallet | One UGX balance for swaps, trading margin, LP stakes and vault entries |
 | Liquidity provision | Per-pair pools (seeded in code) earn 30 bps of every trade pro-rata |
-| Strategy Vaults | Harvest Protection, Range Income and Breakout — joinable beta products |
-| Price alerts | Fire when a market's UGX price crosses the user's level |
-| Deposits | User submits mobile money transaction ID; operator approves → wallet credited |
+| Strategy Vaults | 3 **live** strategies trading against the house: Harvest Protection (long maize with −8% protective stop), Range Income (yield while price stays within 3% of reference), Breakout (long/short on 30-tick range breaks). Unit-value model (tvl/units); treasury earns a 10% performance fee on vault profits |
+| Price alerts | Fire when a market's UGX price crosses the user's level, delivered in-app **and by SMS** |
+| Reference prices (oracle) | Operator sets daily commodity reference prices; the house may drift max ±15% around them (`applySeedPrices`) |
+| Risk engine | Daily loss cap (−30% of day-start equity blocks new trades), max position 20M UGX, accounts <72h old capped at 2x |
+| KYC tiers | Level 0: 50k/day deposit, 20k/day withdrawal. Level 1 (operator-approved National ID): 5M/day both |
+| Practice mode | Full paper trading against live prices (1M UGX funny money) — no house impact, no real risk |
+| Referrals | Both referrer and referee get 2,000 UGX from treasury on signup with a code |
+| Performance & leaderboard | Per-user PnL/win-rate stats; public top-10 leaderboard |
+| SMS notifications | Africa's Talking integration (`AT_USERNAME`/`AT_API_KEY`/`AT_SENDER` env); log-only mode without credentials |
+| Audit log | Every admin action recorded (500 entries) and shown in the Watchtower |
+| PWA | Installable home-screen app (manifest + service worker + icons) |
+| Deployment | Dockerfile included; daily state backups rotated (14 kept) in `data/backups/` |
+| Deposits | User submits mobile money transaction ID; operator approves → wallet credited (+SMS) |
 | Withdrawals | Operator pays from the **Admin Treasury** then approves; rejection refunds |
 | Admin Watchtower | Pause market, fund bots/treasury, approve deposits & withdrawals, monitor theta, spreads, house inventory, house PnL, open notional, LP & vault TVL |
 
@@ -129,9 +139,16 @@ POST /api/withdrawals/confirm        { txnId, words }    -> phrase-verified payo
 GET  /api/pools                      POST /api/pools/:pair/add | remove
 GET  /api/vaults                     POST /api/vaults/:id/join | leave
 POST /api/alerts                     { pair, direction, priceUgx }
+POST /api/kyc                        { fullName, idNumber, phone? } -> pending review
+POST /api/profile                    { phone }  (SMS notifications)
+POST /api/paper/order                { pair, side, notionalUgx, leverage }   (practice mode)
+POST /api/paper/:id/close
+GET  /api/performance                GET /api/leaderboard (public)
 GET  /api/admin/watchtower           POST /api/admin/pause | bots | treasury
 GET  /api/admin/deposits             POST /api/admin/deposits/:id/review      { approve }
 GET  /api/admin/withdrawals          POST /api/admin/withdrawals/:id/review   { approve }
+GET  /api/admin/kyc                  POST /api/admin/kyc/:userId/review       { approve }
+POST /api/admin/seed                 { prices }  (sets oracle reference prices)
 ```
 
 ## Notes / roadmap
@@ -141,5 +158,5 @@ GET  /api/admin/withdrawals          POST /api/admin/withdrawals/:id/review   { 
   flow dynamics with real market data if hedging becomes real. Sessions are bearer
   tokens; phrase words are verified via per-position scrypt hashes with rate limiting
   and challenge expiry.
-- Strategy Vault strategy engines are stubbed with proportional accrual — real engines
-  are the next milestone.
+- Deploying: `docker build -t agrotrade . && docker run -p 80:3000 -e AGRO_ADMIN_PHRASE=... -v $(pwd)/data:/app/data agrotrade`. Put HTTPS in front (e.g. Caddy: `your.domain { reverse_proxy localhost:3000 }`). State is persisted atomically to `data/state.json` with daily backups in `data/backups/`.
+- SMS: set `AT_USERNAME`, `AT_API_KEY`, `AT_SENDER` (Africa's Talking) to enable real SMS; without them notifications are logged to state and the Watchtower.

@@ -99,9 +99,30 @@ Same price rules, same risks — but no leverage, no charts, no orders to manage
 - **Liquidity pools** — deposit UGX into a market's pool and earn a share of the fees
   other traders pay (30 bps of every trade, shared pro-rata). You can exit any time.
   Note: pools earn from fees, **not** from guaranteed interest.
-- **Strategy Vaults (beta)** — Harvest Protection, Range Income and Breakout. One-tap
-  structured products still in development. Treat vault yields as **targets, not
-  promises**.
+- **Strategy Vaults (live)** — Harvest Protection, Range Income and Breakout. These are
+  now real strategies that trade against the market: Harvest Protection holds maize with
+  an automatic protective stop at −8%; Range Income earns while prices stay near their
+  reference level; Breakout goes long/short when coffee escapes its recent range. Your
+  stake is measured in **units** — its value moves with the strategy's results, up or
+  down. The platform charges vaults a small performance fee on profits. Treat APY
+  targets as **targets, not promises** — vaults can lose money.
+
+### Practice mode (learn with funny money)
+
+On the Trade tab, tick **🧪 Practice mode**. You get 1,000,000 UGX of practice money and
+trade against the same live prices. Nothing real is at stake. Move to real trading when
+your win rate looks respectable.
+
+### Protecting you (limits)
+
+- You can lose at most **30% of your day's starting equity** in one day — then trading
+  pauses until tomorrow.
+- Max position size is 20,000,000 UGX; new accounts are capped at **2x leverage** for
+  their first 72 hours.
+- Unverified accounts can deposit 50,000 UGX and withdraw 20,000 UGX per day. Verify
+  your National ID in the Wallet tab to raise this to 5,000,000 UGX/day.
+- House prices can never stray more than **±15% from the operator's reference price**
+  (shown on every market row) — you always know what "fair" is.
 
 ## 8. Withdrawing your money
 
