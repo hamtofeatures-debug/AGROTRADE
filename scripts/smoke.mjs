@@ -291,6 +291,33 @@ console.log('re-login with fresh sample ok');
   console.log('vaults: 3 live strategies, share value', shareValue, '-> my stake', mine.myStakeUgx, 'UGX');
 }
 
+// ---- crypto deposits: addresses, request, offline gate, manual admin approval ----
+{
+  const nonAdmin = await j('/admin/wallets', 'POST', { wallets: { 'USDT-TRC20': 'TFakeOperatorAddress123' } }, T);
+  if (!nonAdmin.error) throw new Error('admin/wallets must be admin-only');
+  const setW = await j('/admin/wallets', 'POST', { wallets: { 'USDT-TRC20': 'TFakeOperatorAddress123', 'BTC': 'bc1qexampleoperatoraddress000' } }, A);
+  if (setW.error || !setW.wallets['USDT-TRC20']) throw new Error('admin wallet save failed: ' + JSON.stringify(setW));
+  const w = await j('/wallets', 'GET', null, T);
+  if (!w.assets?.some((a) => a.id === 'USDT-TRC20' && a.address)) throw new Error('wallets must expose TRC20 address');
+  if (typeof w.usdUgx !== 'number') throw new Error('wallets must expose usdUgx');
+  const creg = await j('/auth/register', 'POST', { username: 'cryptouser', country: 'UG', tz: 'Africa/Kampala' });
+  if (creg.error) throw new Error('cryptouser register failed: ' + creg.error);
+  const CT = await loginAs('cryptouser', creg.phrase);
+  const balBefore = (await j('/me', 'GET', null, CT)).user.balance;
+  const cd = await j('/deposits', 'POST', { method: 'crypto', asset: 'USDT-TRC20', amountUsd: 5, txHash: 'SMOKEFAKETXHASH0001' }, CT);
+  if (cd.error) throw new Error('crypto deposit failed: ' + cd.error);
+  if (cd.deposit.status !== 'pending') throw new Error('offline crypto deposit must stay pending');
+  if (Math.abs(cd.deposit.amount - 5 * w.usdUgx) > 1) throw new Error('crypto amountUgx must be usd*rate');
+  if (!cd.deposit.explorer) throw new Error('explorer link missing');
+  const dup = await j('/deposits', 'POST', { method: 'crypto', asset: 'USDT-TRC20', amountUsd: 5, txHash: 'SMOKEFAKETXHASH0001' }, CT);
+  if (!dup.error || !/already used/.test(dup.error)) throw new Error('dup txHash must be rejected');
+  const appr = await j(`/admin/deposits/${cd.deposit.id}/review`, 'POST', { approve: true }, A);
+  if (appr.error) throw new Error('manual crypto approval failed: ' + JSON.stringify(appr));
+  const balAfter = (await j('/me', 'GET', null, CT)).user.balance;
+  if (!(balAfter > balBefore)) throw new Error('balance not credited after approval');
+  console.log('crypto deposits: admin wallets + GET /wallets + pending request + offline gate + manual approval ok (+' + (balAfter - balBefore).toFixed(0) + ' UGX)');
+}
+
 // ---- PWA assets served ----
 {
   const man = await fetch(`http://localhost:${process.env.PORT || 3111}/manifest.webmanifest`);

@@ -386,12 +386,21 @@ class Api {
 
     // ----- deposits -----
     if (method === 'POST' && path === '/api/deposits' && me) {
+      if (body.method === 'crypto') {
+        const r = this.engine.requestCryptoDeposit(me, body);
+        return r.error ? this.bad(r.error) : this.ok({ deposit: r.deposit });
+      }
       const r = this.engine.requestDeposit(me, body);
       return r.error ? this.bad(r.error) : this.ok({ deposit: r.deposit });
     }
 
     if (method === 'GET' && path === '/api/deposits' && me) {
       return this.ok({ deposits: s.deposits.filter((d) => d.userId === me.id) });
+    }
+
+    // ----- crypto deposit addresses (for international wallets/exchanges) -----
+    if (method === 'GET' && path === '/api/wallets' && me) {
+      return this.ok({ assets: this.engine.cryptoAssetInfo().filter((a) => a.address), usdUgx: this.engine.usdUgxRate() });
     }
 
     // ----- withdrawals: prepare issues a phrase challenge, confirm executes -----
@@ -582,6 +591,11 @@ class Api {
         }
         this.engine.save();
         return this.ok({ treasury: s.treasury });
+      }
+
+      if (method === 'POST' && path === '/api/admin/wallets') {
+        const r = this.engine.setCryptoWallets(body.wallets);
+        return r.error ? this.bad(r.error) : this.ok(r);
       }
 
       if (method === 'POST' && path === '/api/admin/markethours') {
