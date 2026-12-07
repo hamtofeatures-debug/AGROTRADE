@@ -41,6 +41,7 @@ const PRICE_POLL_MIN_MS = 2000;          // never poll faster than every 2s
 const PRICE_POLL_DEFAULT_MS = Number(process.env.AGRO_PRICE_POLL_MS) || 2000;
 const PRICE_FEED_OFFLINE = process.env.AGRO_PRICE_OFFLINE === '1';
 const PRICE_BACKOFF_MAX_MS = 5 * 60_000; // on repeated failures, slow down to 5 min
+const CRYPTO_ASSETS = require('./chaincheck').ASSETS;
 
 // ---- trading hours: open Monday 00:00, close Saturday 00:00 (East Africa Time) ----
 const MARKET_TZ_OFFSET_HOURS = 3;                    // Africa/Kampala (EAT, UTC+3, no DST)
@@ -180,6 +181,8 @@ function freshState() {
       lastError: null, consecutiveErrors: 0,
     },
     vaultAccounts: {},
+    cryptoWallets: {},
+    usedCryptoTx: {},
     marketHours: { force: MARKET_FORCE_ENV },
     vaults: VAULTS.map((v) => ({
       id: v.id, name: v.name, desc: v.desc, status: v.status, strategy: v.strategy, apyHint: v.apyHint,
@@ -227,6 +230,8 @@ class Engine {
           this.state.notifications = this.state.notifications || [];
           this.state.vaultAccounts = this.state.vaultAccounts || {};
           this.state.marketHours = Object.assign({ force: MARKET_FORCE_ENV }, this.state.marketHours || {});
+          this.state.cryptoWallets = this.state.cryptoWallets || {};
+          this.state.usedCryptoTx = this.state.usedCryptoTx || {};
           this.state.priceFeed = Object.assign({
             enabled: true, pollMs: PRICE_POLL_DEFAULT_MS, offline: PRICE_FEED_OFFLINE,
             usdUgx: null, world: {}, factors: {}, lastFetchAt: null, lastOkAt: null,
@@ -877,6 +882,120 @@ class Engine {
     return { ok: true, deposit: d };
   }
 
+  // --------------------------------------------------------------------------
+  // CRYPTO DEPOSITS — international users pay USDT/BTC from Binance, OKX or any
+  // wallet to the operator's on-chain address, then submit the transaction hash.
+  // The engine checks the chain: right address, confirmed, enough value. When the
+  // check passes the deposit is credited instantly; otherwise it waits for the
+  // operator's manual review exactly like a mobile money deposit.
+  // --------------------------------------------------------------------------
+  usdUgxRate() {
+    const f = this.state.priceFeed || {};
+    return f.usdUgx > 0 ? f.usdUgx : 3700; // code fallback until the FX feed lands
+  }
+
+  setCryptoWallets(wallets) {
+    const clean = {};
+    for (const [asset, addr] of Object.entries(wallets || {})) {
+      if (!CRYPTO_ASSETS[asset]) continue;
+      const a = String(addr || '').trim();
+      if (a) clean[asset] = a;
+    }
+    this.state.cryptoWallets = clean;
+    this.audit('crypto_wallets', 'admin', Object.keys(clean).join(', ') || 'cleared');
+    this.save();
+    return { ok: true, wallets: clean };
+  }
+
+  cryptoAssetInfo() {
+    return Object.entries(CRYPTO_ASSETS).map(([id, cfg]) => ({
+      id,
+      name: cfg.name,
+      network: cfg.network,
+      auto: cfg.auto,
+      address: this.state.cryptoWallets[id] || null,
+    }));
+  }
+
+  requestCryptoDeposit(user, { asset, txHash, amountUsd }) {
+    const cfg = CRYPTO_ASSETS[asset];
+    if (!cfg) return { error: 'Unsupported asset' };
+    const address = this.state.cryptoWallets[asset];
+    if (!address) return { error: 'This asset is not accepted yet — contact support' };
+    const usd = round(Number(amountUsd) || 0, 2);
+    if (usd < 5) return { error: 'Minimum crypto deposit is 5 USD' };
+    const hash = String(txHash || '').trim();
+    if (hash.length < 10) return { error: 'Paste the full transaction hash (TxID) from your wallet or exchange' };
+    if (this.state.usedCryptoTx[`${asset}:${hash}`]) return { error: 'This transaction hash was already used' };
+    this.state.usedCryptoTx[`${asset}:${hash}`] = true;
+    const usdUgx = this.usdUgxRate();
+    const amountUgx = round(usd * usdUgx, 2);
+    const cap = this.kycLimitUgx(user, 'deposit');
+    if (this.dailyFlowUgx(user, 'deposit') + amountUgx > cap) {
+      return { error: `Daily deposit limit for your verification level is ${fmtFee(cap)} UGX. Verify your ID in the Wallet tab to raise it.` };
+    }
+    const d = {
+      id: newId('dep'),
+      userId: user.id,
+      username: user.username,
+      method: 'crypto',
+      asset,
+      amountUsd: usd,
+      amount: amountUgx,
+      address,
+      txId: hash,
+      txHash: hash,
+      explorer: CRYPTO_ASSETS[asset].explorer(hash),
+      status: 'pending',
+      createdAt: now(),
+    };
+    this.state.deposits.unshift(d);
+    this.save();
+    setImmediate(() => this.verifyCryptoDeposit(d));
+    return { ok: true, deposit: d };
+  }
+
+  async verifyCryptoDeposit(d) {
+    if (!d || d.status !== 'pending' || d.method !== 'crypto') return;
+    if (process.env.AGRO_CRYPTO_OFFLINE === '1') {
+      d.autoNote = 'Chain checks disabled (offline mode) — operator review';
+      this.save();
+      return;
+    }
+    const verifier = this._verifyCrypto || require('./chaincheck').verifyCryptoDeposit;
+    const r = await verifier({ asset: d.asset, txHash: d.txHash, address: d.address });
+    const u = this.state.users[d.userId];
+    if (!u) return;
+    if (r.manual) {
+      d.autoNote = 'Chain API unreachable — waiting for operator review';
+      this.save();
+      return;
+    }
+    if (!r.ok || !r.confirmed) {
+      d.autoNote = `Chain check failed: ${r.error || 'not confirmed'} — waiting for operator review`;
+      this.audit('crypto_deposit_reject', 'system', `${d.asset} ${d.txHash.slice(0, 18)}… ${d.autoNote.slice(0, 80)}`);
+      this.save();
+      return;
+    }
+    const credited = round(r.amountUsd * this.usdUgxRate(), 2);
+    if (credited + 1 < d.amountUsd * this.usdUgxRate() * 0.99) {
+      d.autoNote = `On-chain amount ($${r.amountUsd.toFixed(2)}) below declared ($${d.amountUsd.toFixed(2)}) — waiting for operator review`;
+      this.audit('crypto_deposit_shortfall', 'system', `${d.asset} ${d.txHash.slice(0, 18)}… $${r.amountUsd.toFixed(2)} < $${d.amountUsd.toFixed(2)}`);
+      this.save();
+      return;
+    }
+    d.status = 'approved';
+    d.autoVerified = true;
+    d.amount = credited;
+    d.reviewedAt = now();
+    this.state.usedCryptoTx[`${d.asset}:${d.txHash}`] = true;
+    u.balance = round(u.balance + credited, 2);
+    this.logTx(u, 'deposit', credited, `Crypto deposit auto-verified (${d.asset} tx ${d.txHash.slice(0, 12)}…, $${r.amountUsd.toFixed(2)})`);
+    this.notifyUser(u, `AGROTRADE: crypto deposit of $${r.amountUsd.toFixed(2)} (${d.asset}) verified on-chain. ${credited.toFixed(0)} UGX credited.`);
+    this.audit('crypto_deposit_auto', 'system', `@${u.username} ${d.asset} $${r.amountUsd.toFixed(2)} → ${credited.toFixed(0)} UGX`);
+    this.save();
+  }
+
   requestWithdrawal(user, { amountUgx, phone }) {
     const amount = round(Number(amountUgx) || 0, 2);
     if (amount < 5000) return { error: 'Minimum withdrawal is 5,000 UGX' };
@@ -1516,6 +1635,7 @@ module.exports = {
   MARKET_CLOSED_MSG,
   HOUSE_MAX_DAY_DRAWDOWN_PCT,
   HOUSE_EQUITY_FLOOR_PCT,
+  CRYPTO_ASSETS,
   SHOCK_MAX_PCT,
   SHOCK_FRESH_MS,
   SHOCK_CLOSE_LOSS_PCT,

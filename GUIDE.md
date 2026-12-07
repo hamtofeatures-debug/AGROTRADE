@@ -33,14 +33,33 @@ Rice and Soybeans — in three markets:
    must pick the detected country or explicitly confirm your choice.
 2. **Write the phrase on paper.** It is your password. It is shown **once** and cannot
    be recovered. Every login asks for 3 random words from it — so will every withdrawal.
-3. **Deposit** — open the Wallet tab, send mobile money to the operator's number, and
-   submit the transaction ID. Enter the amount in **your currency**; the app converts it
-   (fixed rates are set by the operator). When the operator confirms receipt, your
-   balance is credited.
+3. **Deposit** — open the Wallet tab and choose a method:
+   - **📱 Mobile Money** — send to the operator's number and submit the transaction ID.
+     Enter the amount in **your currency**; the app converts it (fixed rates are set by
+     the operator). When the operator confirms receipt, your balance is credited.
+   - **₿ Crypto** (for users outside Uganda, e.g. paying from Binance, OKX or any
+     wallet) — see *Depositing with crypto* below.
 4. **Read the markets** — the Markets tab shows live prices, 24-hour change, volume,
    and the current spread. Market prices are quoted in UGX; your balance, deposits,
    withdrawals and amounts you type are in **your currency** with a UGX equivalent shown.
 5. **Start small.** Your first trades should be small while you learn how prices move.
+
+### Depositing with crypto (Binance, OKX, any wallet)
+
+1. In the Wallet tab switch the deposit toggle to **₿ Crypto** and pick the asset:
+   **USDT (TRC20)** or **BTC** are auto-verified; **USDT (BEP20 / ERC20)** are reviewed
+   manually by the operator.
+2. Copy the deposit address shown and send the exact amount from your exchange or
+   wallet (on Binance/OKX use **Withdraw → USDT → TRON (TRC20)**, network fees apply).
+3. Paste the **transaction hash (TxID)** from your exchange's withdrawal history and
+   the USD amount you sent.
+4. Auto assets are checked on the blockchain within seconds — right address, confirmed,
+   enough value — and your balance is credited in UGX at the live USD/UGX rate. If the
+   chain check cannot confirm it (wrong address, not yet confirmed, amount below what
+   you declared), the deposit waits for the operator's manual review with an explorer
+   link so you can show the transaction.
+5. Each TxID can only be used once, and your account's daily deposit limit still
+   applies.
 
 ## 3. How prices are set (know this before you trade)
 

@@ -751,13 +751,24 @@ function viewWallet(el, isUpdate) {
   if (!isUpdate || !el.dataset.tabMatch) {
     el.innerHTML = `
       <div class="card">
-        <h3>Deposit — Mobile Money</h3>
+        <h3>Deposit</h3>
+        <div class="seg" id="dep-method-seg"><button data-dm="momo" class="active">📱 Mobile Money</button><button data-dm="crypto">₿ Crypto (Binance, OKX, wallets)</button></div>
+        <div id="dep-momo">
         <p class="sub">Send money to the operator's mobile money number, then submit the transaction ID. The operator confirms and your account is credited.</p>
         <div class="field" style="margin-top:10px"><label>Amount (<span class="dep-cur">UGX</span>)</label><input id="dep-amount" type="number" inputmode="numeric" placeholder="100000" /><div class="muted" style="font-size:11px;margin-top:4px" id="dep-hint"></div></div>
         <div class="field"><label>Network</label>
           <div class="seg"><button data-net="mtn" class="active">MTN MoMo</button><button data-net="airtel">Airtel Money</button></div>
         </div>
         <div class="field"><label>Transaction ID</label><input id="dep-txid" placeholder="e.g. CP7G1X9K2Q" /></div>
+        </div>
+        <div id="dep-crypto" class="hidden">
+        <p class="sub">Send USDT or BTC from Binance, OKX or any wallet to the address below, then paste the transaction hash (TxID). Verified on-chain deposits credit <b>instantly</b>.</p>
+        <div class="field" style="margin-top:10px"><label>Asset</label><div class="seg" id="dep-asset-seg"></div></div>
+        <div class="field"><label>Deposit address</label><div class="row"><code id="dep-addr" style="font-size:11px;word-break:break-all">—</code><button id="btn-copy-addr" class="btn small ghost">Copy</button></div><div class="muted" style="font-size:11px;margin-top:4px" id="dep-asset-note"></div></div>
+        <div class="field"><label>Amount you sent (USD)</label><input id="dep-usd" type="number" step="any" inputmode="decimal" placeholder="50" /></div>
+        <div class="field"><label>Transaction hash (TxID)</label><input id="dep-hash" placeholder="paste the full TxID" /></div>
+        <div class="muted" id="dep-crypto-note" style="font-size:11px"></div>
+        </div>
         <button id="btn-deposit" class="btn primary">Submit deposit</button>
         <div id="my-deposits" style="margin-top:10px"></div>
       </div>
@@ -796,6 +807,16 @@ function viewWallet(el, isUpdate) {
     el.querySelectorAll('[data-net]').forEach((b) => {
       b.onclick = () => el.querySelectorAll('[data-net]').forEach((x) => x.classList.toggle('active', x === b));
     });
+    el.querySelectorAll('[data-dm]').forEach((b) => {
+      b.onclick = () => {
+        el.querySelectorAll('[data-dm]').forEach((x) => x.classList.toggle('active', x === b));
+        const crypto = b.dataset.dm === 'crypto';
+        $('#dep-momo').classList.toggle('hidden', crypto);
+        $('#dep-crypto').classList.toggle('hidden', !crypto);
+        if (crypto) loadCryptoAssets();
+      };
+    });
+    S.depAsset = S.depAsset || null;
   }
   renderKycBox();
   renderRefBox();
@@ -911,7 +932,50 @@ async function savePhone() {
   } catch (e) { toast(e.message, true); }
 }
 
+async function loadCryptoAssets() {
+  try {
+    const r = await api('wallets');
+    S.cryptoAssets = r.assets || [];
+    S.usdUgx = r.usdUgx;
+    const seg = $('#dep-asset-seg');
+    if (!seg) return;
+    if (!S.cryptoAssets.length) {
+      seg.innerHTML = '<span class="muted">No crypto assets accepted yet</span>';
+      return;
+    }
+    if (!S.depAsset || !S.cryptoAssets.some((a) => a.id === S.depAsset)) S.depAsset = S.cryptoAssets[0].id;
+    seg.innerHTML = S.cryptoAssets.map((a) => `<button data-asset="${a.id}" class="${a.id === S.depAsset ? 'active' : ''}">${a.id.replace('USDT-', 'USDT ')}</button>`).join('');
+    seg.querySelectorAll('[data-asset]').forEach((b) => {
+      b.onclick = () => { S.depAsset = b.dataset.asset; loadCryptoAssets(); };
+    });
+    const a = S.cryptoAssets.find((x) => x.id === S.depAsset);
+    $('#dep-addr').textContent = a.address;
+    $('#dep-asset-note').textContent = `${a.network}${a.auto ? ' • auto-verified on-chain' : ' • verified by the operator'}`;
+    $('#dep-crypto-note').textContent = S.usdUgx ? `≈ ${fmt(Number($('#dep-usd').value || 0) * S.usdUgx)} UGX at today's rate (${Number(S.usdUgx).toFixed(0)}/USD) — credited in UGX` : '';
+    $('#dep-usd').oninput = () => { $('#dep-crypto-note').textContent = S.usdUgx ? `≈ ${fmt(Number($('#dep-usd').value || 0) * S.usdUgx)} UGX at today's rate (${Number(S.usdUgx).toFixed(0)}/USD) — credited in UGX` : ''; };
+    $('#btn-copy-addr').onclick = async () => {
+      try { await navigator.clipboard.writeText(a.address); toast('Address copied'); } catch (_) { toast('Copy failed — select the address manually', true); }
+    };
+  } catch (e) { /* wallets endpoint not available */ }
+}
+
 async function submitDeposit() {
+  const cryptoMode = $('#dep-crypto') && !$('#dep-crypto').classList.contains('hidden');
+  if (cryptoMode) {
+    const asset = S.depAsset;
+    const amountUsd = Number($('#dep-usd').value);
+    const txHash = $('#dep-hash').value.trim();
+    if (!asset) return toast('Choose an asset', true);
+    if (!(amountUsd >= 5)) return toast('Minimum crypto deposit is 5 USD', true);
+    if (txHash.length < 10) return toast('Paste the full transaction hash (TxID)', true);
+    try {
+      const r = await api('deposits', 'POST', { method: 'crypto', asset, amountUsd, txHash });
+      toast(r.deposit.status === 'approved' ? '✅ Verified on-chain — credited instantly' : 'Deposit submitted — verifying on the blockchain');
+      $('#dep-usd').value = ''; $('#dep-hash').value = '';
+      renderTab('wallet', true);
+    } catch (e) { toast(e.message, true); }
+    return;
+  }
   const amount = toUgx(Number($('#dep-amount').value));
   const txId = $('#dep-txid').value.trim();
   const network = $('#main-screen [data-net].active')?.dataset.net || 'mtn';
@@ -994,6 +1058,7 @@ function viewAdmin(el, isUpdate) {
           <span><input id="feed-poll" type="number" min="2000" step="500" style="width:110px" /><button id="btn-feed-poll" class="btn small primary">Set</button></span>
         </div>
       </div>
+      <div class="card"><h3>₿ Crypto deposit wallets</h3><p class="sub">Paste your own receiving addresses. Users on Binance, OKX or any wallet send here and submit the TxID; USDT-TRC20 and BTC are auto-verified on-chain.</p><div id="admin-wallets"></div><button id="btn-save-wallets" class="btn primary" style="margin-top:8px">Save addresses</button></div>
       <div class="card"><h3>Pending deposits</h3><div id="admin-deposits"></div></div>
       <div class="card"><h3>Pending withdrawals</h3><div id="admin-withdrawals"></div></div>
       <div class="card"><h3>ID verifications (KYC)</h3><div id="admin-kyc"></div></div>
@@ -1145,6 +1210,19 @@ function viewAdmin(el, isUpdate) {
     });
   }).catch(() => {});
 
+  api('wallets').then((r) => {
+    const box = $('#admin-wallets');
+    if (!box) return;
+    if (!box.children.length) {
+      box.innerHTML = r.assets.map((a) => `<div class="row" style="margin-top:6px"><span>${esc(a.id)}</span><input data-wallet="${esc(a.id)}" value="${esc(a.address || '')}" placeholder="your ${esc(a.network)} address" style="width:240px" /></div>`).join('');
+    }
+    $('#btn-save-wallets').onclick = async () => {
+      const wallets = {};
+      box.querySelectorAll('[data-wallet]').forEach((i) => { if (i.value.trim()) wallets[i.dataset.wallet] = i.value.trim(); });
+      try { await api('admin/wallets', 'POST', { wallets }); toast('Crypto addresses saved'); } catch (e) { toast(e.message, true); }
+    };
+  }).catch(() => {});
+
   api('admin/deposits').then((r) => {
     const el2 = $('#admin-deposits');
     if (!el2) return;
@@ -1152,8 +1230,9 @@ function viewAdmin(el, isUpdate) {
     if (!pend.length) { el2.innerHTML = '<div class="empty">No pending deposits</div>'; return; }
     el2.innerHTML = pend.map((d) => `
       <div class="pos-row">
-        <div class="row"><b>${esc(d.username)}</b><span>${fmt(d.amount)} UGX • ${d.network}</span></div>
-        <div class="row muted" style="font-size:12px"><span>tx: <code>${esc(d.txId)}</code></span></div>
+        <div class="row"><b>${esc(d.username)}</b><span>${fmt(d.amount)} UGX • ${d.method === 'crypto' ? `₿ ${esc(d.asset)} ($${Number(d.amountUsd).toFixed(2)})` : esc(d.network)}</span></div>
+        <div class="row muted" style="font-size:12px"><span>tx: <code>${esc(d.txId)}</code>${d.explorer ? ` <a class="link" href="${esc(d.explorer)}" target="_blank" rel="noopener">view on chain ↗</a>` : ''}</span></div>
+        ${d.autoNote ? `<div class="row muted" style="font-size:11px"><span>${esc(d.autoNote)}</span></div>` : ''}
         <div class="row" style="margin-top:8px">
           <button class="btn small primary" data-approve-dep="${d.id}">✓ Approve</button>
           <button class="btn small sell" data-reject-dep="${d.id}">✕ Reject</button>
