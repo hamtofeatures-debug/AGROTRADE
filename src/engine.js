@@ -38,8 +38,8 @@ const VAULT_PERFORMANCE_FEE_PCT = 10;    // treasury takes 10% of vault strategy
 const PROTECT_MIN_NOTIONAL_UGX = 10_000;
 const PROTECT_PREMIUM_BASE = 0.04;       // premium = maxPayout × (base + slope × days/90)
 const PROTECT_PREMIUM_SLOPE = 0.06;
-const PROTECT_MIN_DAYS = 7;
-const PROTECT_MAX_DAYS = 180;
+const PROTECT_ALLOWED_MONTHS = [3, 6, 12, 24];
+const LP_ALLOWED_MONTHS = [3, 6, 12, 24];
 
 // ---- smart orders: patient intents execute in slices over time ----
 const INTENT_MIN_HOURS = 1;
@@ -933,7 +933,7 @@ class Engine {
   // The premium is kept by the treasury; the maximum payout is locked from the
   // treasury the moment the user buys, so the house can always honour a claim.
   // --------------------------------------------------------------------------
-  protectQuote({ marketId, kind, notionalUgx, strikePct, depthPct, days }) {
+  protectQuote({ marketId, kind, notionalUgx, strikePct, depthPct, days, months }) {
     const m = this.state.markets[marketId];
     if (!m) return { error: 'Unknown market' };
     if (!['floor', 'cap'].includes(kind)) return { error: 'Protection must be a floor or a cap' };
@@ -943,14 +943,16 @@ class Engine {
     if (!(strikeP >= 50 && strikeP <= 150)) return { error: 'Strike must be 50–150% of the current price' };
     const depthP = Number(depthPct);
     if (!(depthP >= 1 && depthP <= 50)) return { error: 'Depth (maximum payout) must be 1–50% of the protected amount' };
-    const d = Math.round(Number(days));
-    if (!(d >= PROTECT_MIN_DAYS && d <= PROTECT_MAX_DAYS)) return { error: `Duration must be ${PROTECT_MIN_DAYS}–${PROTECT_MAX_DAYS} days` };
+    const term = Number(months != null ? months : (Number(days) / 30));
+    if (!PROTECT_ALLOWED_MONTHS.includes(term)) return { error: `Term must be ${PROTECT_ALLOWED_MONTHS.join(', ')} months` };
+    const termMonths = term;
+    const d = termMonths * 30;
     const price = this.midUgx(m);
     const strikeUgx = round(price * strikeP / 100, 2);
     const maxPayoutUgx = round(notional * depthP / 100, 2);
     const premiumUgx = round(maxPayoutUgx * (PROTECT_PREMIUM_BASE + PROTECT_PREMIUM_SLOPE * d / 90), 2);
     return {
-      marketId, kind, notionalUgx: notional, strikePct: strikeP, depthPct: depthP, days: d,
+      marketId, kind, notionalUgx: notional, strikePct: strikeP, depthPct: depthP, months: termMonths, days: d,
       priceUgx: round(price, 2), strikeUgx, maxPayoutUgx, premiumUgx,
       expiryAt: now() + d * 86_400_000,
     };
@@ -985,7 +987,7 @@ class Engine {
       payoutUgx: 0,
     };
     s.protections.unshift(p);
-    this.logTx(user, 'protect_buy', -q.premiumUgx, `${q.kind === 'floor' ? 'Floor' : 'Cap'} protection on ${q.marketId} (strike ${fmtFee(q.strikeUgx)}, pays up to ${fmtFee(q.maxPayoutUgx)}, ${q.days} days)`);
+    this.logTx(user, 'protect_buy', -q.premiumUgx, `${q.kind === 'floor' ? 'Floor' : 'Cap'} protection on ${q.marketId} (strike ${fmtFee(q.strikeUgx)}, pays up to ${fmtFee(q.maxPayoutUgx)}, ${q.months} months)`);
     this.notifyUser(user, `AGROTRADE: ${q.kind} protection active on ${q.marketId}. If the price ${q.kind === 'floor' ? 'falls below' : 'rises above'} ${fmtFee(q.strikeUgx)} at expiry you are paid up to ${fmtFee(q.maxPayoutUgx)} UGX.`);
     this.audit('protect_bought', user.username, `${q.marketId} ${q.kind} strike ${q.strikeUgx} premium ${q.premiumUgx}`);
     this.save();
@@ -1190,19 +1192,24 @@ class Engine {
     return { ok: true, removed };
   }
 
-  addLiquidity(user, pairId, amountUgx) {
+  addLiquidity(user, pairId, amountUgx, months) {
     const s = this.state;
     const m = s.markets[pairId];
     if (!m) return { error: 'Unknown market' };
     const amount = round(Number(amountUgx) || 0, 2);
     if (amount < 5000) return { error: 'Minimum liquidity is 5,000 UGX' };
+    const term = Number(months);
+    if (!LP_ALLOWED_MONTHS.includes(term)) return { error: `Staking term must be ${LP_ALLOWED_MONTHS.join(', ')} months` };
     if (user.balance < amount) return { error: 'Insufficient balance' };
     user.balance = round(user.balance - amount, 2);
     m.lp.totalUgx = round(m.lp.totalUgx + amount, 2);
     m.lp.shares[user.id] = round((m.lp.shares[user.id] || 0) + amount, 2);
-    this.logTx(user, 'lp_add', -amount, `Added liquidity to ${pairId}`);
+    m.lp.locks = m.lp.locks || {};
+    const until = now() + term * 30 * 86_400_000;
+    m.lp.locks[user.id] = Math.max(m.lp.locks[user.id] || 0, until);
+    this.logTx(user, 'lp_add', -amount, `Added liquidity to ${pairId} (locked for ${term} months, until ${new Date(m.lp.locks[user.id]).toLocaleDateString()})`);
     this.save();
-    return { ok: true };
+    return { ok: true, lockedUntil: m.lp.locks[user.id] };
   }
 
   removeLiquidity(user, pairId, sharePct) {
@@ -1211,6 +1218,10 @@ class Engine {
     if (!m) return { error: 'Unknown market' };
     const held = m.lp.shares[user.id] || 0;
     if (held <= 0) return { error: 'No liquidity in this pool' };
+    const lockUntil = (m.lp.locks || {})[user.id] || 0;
+    if (now() < lockUntil) {
+      return { error: `Your stake is locked until ${new Date(lockUntil).toLocaleDateString()} — liquidity terms are 3, 6, 12 or 24 months` };
+    }
     const pct = Math.min(1, Math.max(0.01, Number(sharePct) || 1));
     const principal = round(held * pct, 2);
     const feeShare = m.lp.totalUgx > 0 ? round(m.lp.accruedUgx * (principal / m.lp.totalUgx), 2) : 0;

@@ -29,7 +29,7 @@ function mkUser(id, bal) {
 {
   const u = mkUser('usr_prot', 2_000_000);
   s.treasury.balanceUgx = 50_000_000;
-  const body = { marketId: 'MAIZE-BEANS', kind: 'floor', notionalUgx: 500_000, strikePct: 90, depthPct: 20, days: 30 };
+  const body = { marketId: 'MAIZE-BEANS', kind: 'floor', notionalUgx: 500_000, strikePct: 90, depthPct: 20, months: 3 };
   const q = e.protectQuote(body);
   assert(!q.error, 'protect quote failed: ' + (q.error || ''));
   assert(q.premiumUgx > 0 && q.maxPayoutUgx > 0 && q.strikeUgx > 0, 'quote must price premium/payout/strike');

@@ -111,7 +111,13 @@ const sw = await j('/swap', 'POST', { pair: 'COFFEE-RICE', direction: 'ugx-to-co
 if (sw.error || !sw.result?.position) throw new Error('swap failed: ' + (sw.error || 'no position'));
 console.log('swap opened qty', sw.result.position.qtyBase, sw.result.position.tag);
 
-console.log('LP add:', (await j('/pools/MAIZE-BEANS/add', 'POST', { amountUgx: 500_000 }, T)).user ? 'ok' : 'FAIL');
+const lpAdd = await j('/pools/MAIZE-BEANS/add', 'POST', { amountUgx: 500_000, months: 6 }, T);
+if (lpAdd.error || !lpAdd.user) throw new Error('LP add failed: ' + JSON.stringify(lpAdd));
+const poolsChk = (await j('/pools', 'GET', null, T)).pools.find((p) => p.pair === 'MAIZE-BEANS');
+if (!(poolsChk.myLockedUntil > Date.now())) throw new Error('LP stake must carry a lock-until timestamp');
+const lpEarlyExit = await j('/pools/MAIZE-BEANS/remove', 'POST', { sharePct: 1 }, T);
+if (!lpEarlyExit.error || !/locked/i.test(lpEarlyExit.error)) throw new Error('early LP exit must be blocked while locked, got: ' + JSON.stringify(lpEarlyExit));
+console.log('LP add: 6-month lock recorded + early exit blocked ok');
 console.log('vault join:', (await j('/vaults/range-income/join', 'POST', { amountUgx: 200_000 }, T)).user ? 'ok' : 'FAIL');
 const al = await j('/alerts', 'POST', { pair: 'MAIZE-BEANS', direction: 'below', priceUgx: 1 }, T);
 console.log('alert created:', al.alert.status);
@@ -403,7 +409,7 @@ console.log('re-login with fresh sample ok');
 
 // ---- price protection over HTTP: cap quote -> buy -> listed ----
 {
-  const body = { marketId: 'COFFEE-RICE', kind: 'cap', notionalUgx: 200_000, strikePct: 110, depthPct: 25, days: 30 };
+  const body = { marketId: 'COFFEE-RICE', kind: 'cap', notionalUgx: 200_000, strikePct: 110, depthPct: 25, months: 3 };
   const q = await j('/protect/quote', 'POST', body, T);
   if (q.error || !(q.premiumUgx > 0) || !(q.maxPayoutUgx > 0)) throw new Error('protect quote failed: ' + JSON.stringify(q));
   const b = await j('/protect/buy', 'POST', body, T);

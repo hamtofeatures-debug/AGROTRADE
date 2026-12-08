@@ -922,59 +922,79 @@ async function doSwap(direction) {
 /* ================= EARN ================= */
 
 function viewEarn(el, isUpdate) {
+  const view = S.earnView === 'protect' || S.earnView === 'liquidity' ? S.earnView : null;
   if (!isUpdate || !el.dataset.tabMatch) {
-    el.innerHTML = `
+    if (!view) {
+      el.innerHTML = `
       <div class="tile-grid">
-        <button class="tile ${S.earnView === 'protect' ? '' : 'active'}" data-ev="liquidity">
-          <svg class="ic" aria-hidden="true"><use href="#i-coins"/></svg>
+        <button class="tile" data-ev="liquidity">
+          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-coins"/></svg>
           <b>Liquidity</b>
-          <span class="muted">Pools &amp; vaults — earn trading fees</span>
+          <span class="muted">Stake in pools &amp; vaults — earn trading fees</span>
         </button>
-        <button class="tile ${S.earnView === 'protect' ? 'active' : ''}" data-ev="protect">
-          <svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg>
+        <button class="tile" data-ev="protect">
+          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-shield"/></svg>
           <b>Price protection</b>
           <span class="muted">Insure a floor or cap on any market</span>
         </button>
-      </div>
-      <div id="earn-body"></div>`;
+      </div>`;
+      el.dataset.tabMatch = '1';
+      el.querySelectorAll('[data-ev]').forEach((b) => {
+        b.onclick = () => { S.earnView = b.dataset.ev; renderTab('earn'); };
+      });
+      return;
+    }
+    el.innerHTML = `<button id="btn-earn-back" class="btn small ghost">← Back</button><div id="earn-sub" style="margin-top:10px"></div>`;
     el.dataset.tabMatch = '1';
-    el.querySelectorAll('[data-ev]').forEach((b) => {
-      b.onclick = () => { S.earnView = b.dataset.ev; viewEarn(el, true); };
-    });
+    $('#btn-earn-back').onclick = () => { S.earnView = null; renderTab('earn'); };
   }
-  const body = $('#earn-body');
-  if (!body) return;
-  if (S.earnView === 'protect') renderProtectView(body);
-  else renderLiquidityView(body);
+  const sub = $('#earn-sub');
+  if (!sub) return;
+  if (view === 'protect') renderProtectView(sub);
+  else renderLiquidityView(sub);
 }
 
 function renderLiquidityView(body) {
+  S.lpMonths = [3, 6, 12, 24].includes(S.lpMonths) ? S.lpMonths : 6;
   body.innerHTML = `
       <div class="card"><h3>Liquidity pools</h3>
-        <p class="sub">Add liquidity to a market and earn a share of its trading fees, pro-rata.</p>
+        <p class="sub">Add liquidity to a market and earn a share of its trading fees, pro-rata. Your stake is locked for the term you choose.</p>
+        <div class="field"><label>Staking term (fixed)</label>
+          <div class="seg" id="lp-term"><button data-lm="3">3 mo</button><button data-lm="6">6 mo</button><button data-lm="12">12 mo</button><button data-lm="24">24 mo</button></div>
+        </div>
         <div id="pools"></div>
       </div>
       <div class="card"><h3>Strategy Vaults <span class="badge dev">in development</span></h3>
         <p class="sub">Ready-made strategies. Join with one action. Early access — strategy engines still being tuned.</p>
         <div id="vaults"></div>
       </div>`;
+  $('#lp-term').querySelectorAll('[data-lm]').forEach((b) => {
+    b.classList.toggle('active', Number(b.dataset.lm) === S.lpMonths);
+    b.onclick = () => {
+      S.lpMonths = Number(b.dataset.lm);
+      $('#lp-term').querySelectorAll('[data-lm]').forEach((x) => x.classList.toggle('active', x === b));
+    };
+  });
   api('pools').then((r) => {
     const el2 = $('#pools');
     if (!el2) return;
-    el2.innerHTML = r.pools.map((p) => `
+    el2.innerHTML = r.pools.map((p) => {
+      const locked = p.myLockedUntil && Date.now() < p.myLockedUntil;
+      return `
       <div class="pos-row">
         <div class="row"><b>${p.pair}</b><span class="muted" style="font-size:12px">pool ${fmt(p.totalUgx)} UGX • fees accrued ${fmt(p.accruedUgx)}</span></div>
-        <div class="row muted" style="font-size:12px"><span>my stake ${fmt(p.mySharesUgx)} UGX (value ≈ ${fmt(p.myValueUgx)})</span></div>
+        <div class="row muted" style="font-size:12px"><span>my stake ${fmt(p.mySharesUgx)} UGX (value ≈ ${fmt(p.myValueUgx)})${locked ? ` • <span class="red">🔒 locked until ${new Date(p.myLockedUntil).toLocaleDateString()}</span>` : ''}</span></div>
         <div class="row" style="margin-top:8px">
           <input id="lp-amt-${p.pair}" type="number" inputmode="numeric" placeholder="Amount ${cur()}" style="flex:2" />
-          <button class="btn small primary" data-lp-add="${p.pair}">Add</button>
-          <button class="btn small ghost" data-lp-remove="${p.pair}">Exit</button>
+          <button class="btn small primary" data-lp-add="${p.pair}">Add ${S.lpMonths}mo</button>
+          <button class="btn small ghost" data-lp-remove="${p.pair}" ${locked ? 'disabled title="Stake is locked"' : ''}>Exit</button>
         </div>
-      </div>`).join('');
+      </div>`;
+    }).join('');
     el2.querySelectorAll('[data-lp-add]').forEach((b) => {
       b.onclick = async () => {
         const amt = toUgx(Number($(`#lp-amt-${b.dataset.lpAdd}`).value));
-        try { await api(`pools/${b.dataset.lpAdd}/add`, 'POST', { amountUgx: amt }); toast('Liquidity added'); refreshMe(); renderTab('earn', true); }
+        try { await api(`pools/${b.dataset.lpAdd}/add`, 'POST', { amountUgx: amt, months: S.lpMonths }); toast(`Liquidity added — locked for ${S.lpMonths} months`); refreshMe(); renderTab('earn', true); }
         catch (e) { toast(e.message, true); }
       };
     });
@@ -1028,9 +1048,9 @@ function renderProtectView(body) {
           <div class="seg" id="prot-kind"><button data-pk="floor" class="active">🛡 Floor</button><button data-pk="cap">🔒 Cap</button></div>
         </div>
         <div class="field"><label>Amount (UGX)</label><input id="prot-amt" type="number" inputmode="numeric" placeholder="500000" /></div>
-        <div class="row">
-          <div class="field" style="flex:1"><label>Strike (% of today's price)</label><input id="prot-strike" type="number" inputmode="numeric" value="90" /></div>
-          <div class="field" style="flex:1"><label>Days (7–180)</label><input id="prot-days" type="number" inputmode="numeric" value="30" /></div>
+        <div class="field"><label>Strike (% of today's price)</label><input id="prot-strike" type="number" inputmode="numeric" value="90" /></div>
+        <div class="field"><label>Term (fixed)</label>
+          <div class="seg" id="prot-term"><button data-pm="3">3 mo</button><button data-pm="6">6 mo</button><button data-pm="12">12 mo</button><button data-pm="24">24 mo</button></div>
         </div>
         <div class="field"><label>Payout depth (max % of amount paid out)</label>
           <div class="seg" id="prot-depth"><button data-pd="10">10%</button><button data-pd="25" class="active">25%</button><button data-pd="50">50%</button></div>
@@ -1044,6 +1064,15 @@ function renderProtectView(body) {
   if (S.markets.some((m) => m.id === S.selectedPair)) sel.value = S.selectedPair;
   S.protKind = S.protKind === 'cap' ? 'cap' : 'floor';
   S.protDepth = S.protDepth || 25;
+  S.protMonths = [3, 6, 12, 24].includes(S.protMonths) ? S.protMonths : 3;
+  $('#prot-term').querySelectorAll('[data-pm]').forEach((b) => {
+    b.classList.toggle('active', Number(b.dataset.pm) === S.protMonths);
+    b.onclick = () => {
+      S.protMonths = Number(b.dataset.pm);
+      $('#prot-term').querySelectorAll('[data-pm]').forEach((x) => x.classList.toggle('active', x === b));
+      refreshProtectQuote();
+    };
+  });
   sel.onchange = () => refreshProtectQuote();
   $('#prot-kind').querySelectorAll('[data-pk]').forEach((b) => {
     b.classList.toggle('active', b.dataset.pk === S.protKind);
@@ -1061,7 +1090,7 @@ function renderProtectView(body) {
       refreshProtectQuote();
     };
   });
-  ['prot-amt', 'prot-strike', 'prot-days'].forEach((id) => {
+  ['prot-amt', 'prot-strike'].forEach((id) => {
     const inp = $(`#${id}`);
     if (inp) inp.oninput = () => {
       clearTimeout(S.protQuoteTimer);
@@ -1075,8 +1104,7 @@ function renderProtectView(body) {
     if (!box) return;
     const amt = Number($('#prot-amt')?.value);
     const strike = Number($('#prot-strike')?.value);
-    const days = Number($('#prot-days')?.value);
-    if (!amt || amt <= 0 || !strike || !days) { box.innerHTML = ''; return; }
+    if (!amt || amt <= 0 || !strike) { box.innerHTML = ''; return; }
     try {
       const q = await api('protect/quote', 'POST', {
         marketId: $('#prot-pair').value,
@@ -1084,13 +1112,14 @@ function renderProtectView(body) {
         notionalUgx: toUgx(amt),
         strikePct: strike,
         depthPct: S.protDepth,
-        days,
+        months: S.protMonths,
       });
       if (q.error) { box.innerHTML = `<span class="red">${esc(q.error)}</span>`; return; }
       box.innerHTML = `
         <div class="row"><span>Premium (paid today)</span><b>${fmt(q.premiumUgx)} UGX</b></div>
         <div class="row"><span>Pays up to</span><b class="green">${fmt(q.maxPayoutUgx)} UGX</b></div>
         <div class="row"><span>Strike price</span><span>${fmt(q.strikeUgx)} UGX</span></div>
+        <div class="row"><span>Term</span><span>${q.months} months</span></div>
         <div class="row"><span>Expires</span><span>${new Date(q.expiryAt).toLocaleDateString()}</span></div>`;
       S.protLastQuote = q;
     } catch (e) { box.innerHTML = `<span class="red">${esc(e.message)}</span>`; }
@@ -1099,8 +1128,7 @@ function renderProtectView(body) {
   async function buyProtection() {
     const amt = Number($('#prot-amt')?.value);
     const strike = Number($('#prot-strike')?.value);
-    const days = Number($('#prot-days')?.value);
-    if (!amt || amt <= 0 || !strike || !days) return toast('Fill the amount, strike and days first', true);
+    if (!amt || amt <= 0 || !strike) return toast('Fill the amount and strike first', true);
     try {
       const r = await api('protect/buy', 'POST', {
         marketId: $('#prot-pair').value,
@@ -1108,7 +1136,7 @@ function renderProtectView(body) {
         notionalUgx: toUgx(amt),
         strikePct: strike,
         depthPct: S.protDepth,
-        days,
+        months: S.protMonths,
       });
       if (r.error) return toast(r.error, true);
       toast(`Protection active — pays up to ${fmt(r.protection.maxPayoutUgx)} UGX`);
