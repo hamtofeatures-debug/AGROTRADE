@@ -14,6 +14,7 @@ const S = {
   paused: false,
   tab: 'markets',
   selectedPair: localStorage.getItem('agro_pair') || 'MAIZE-BEANS',
+  chartTf: localStorage.getItem('agro_tf') || '1H',
   tradeSide: 'long',
   orderType: 'market',
   pendingChallenge: null, // { challengeId, positions, username }
@@ -380,8 +381,11 @@ function viewTrade(el, isUpdate) {
           <div id="trade-chg" class="chg"></div>
         </div>
         <div id="trade-meta" class="muted" style="font-size:11px;margin-top:2px"></div>
+        <div class="seg" id="tf-seg" style="margin-top:10px">
+          <button data-tf="15M">15M</button><button data-tf="1H">1H</button><button data-tf="1D">1D</button><button data-tf="1W">1W</button><button data-tf="1M">1M</button>
+        </div>
         <canvas id="main-chart" class="chart" width="900" height="360"></canvas>
-        <div class="muted" style="font-size:11px;margin-top:4px">1-minute candles • SMA(10) orange • SMA(30) blue</div>
+        <div class="muted" style="font-size:11px;margin-top:4px" id="chart-caption">1-minute candles • SMA(10) orange • SMA(30) blue</div>
       </div>
       <div class="card">
         <div class="side-toggle">
@@ -418,6 +422,15 @@ function viewTrade(el, isUpdate) {
         S.orderType = b.dataset.ot;
         $('#order-type-seg').querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
         $('#limit-fields').classList.toggle('hidden', S.orderType !== 'limit');
+      };
+    });
+    $('#tf-seg').querySelectorAll('button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tf === S.chartTf);
+      b.onclick = () => {
+        S.chartTf = b.dataset.tf;
+        localStorage.setItem('agro_tf', S.chartTf);
+        $('#tf-seg').querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
+        drawMainChart();
       };
     });
     $('#lev-seg').querySelectorAll('button').forEach((b) => {
@@ -537,6 +550,14 @@ function updateTradeHeader() {
   if (hint && amt) hint.textContent = amt.value ? `≈ ${fmt(toUgx(Number(amt.value)))} UGX` : '';
 }
 
+const TF_DEFS = {
+  '15M': { candles: 'candles', n: 15, caption: 'last 15 minutes • 1-minute candles' },
+  '1H': { candles: 'candles', n: 60, caption: 'last hour • 1-minute candles' },
+  '1D': { candles: 'hourCandles', n: 24, caption: 'last 24 hours • hourly candles' },
+  '1W': { candles: 'hourCandles', n: 168, caption: 'last 7 days • hourly candles' },
+  '1M': { candles: 'dayCandles', n: 30, caption: 'last 30 days • daily candles' },
+};
+
 function drawMainChart() {
   const canvas = $('#main-chart');
   if (!canvas) return;
@@ -544,13 +565,18 @@ function drawMainChart() {
   const ctx = canvas.getContext('2d');
   const w = canvas.width, h = canvas.height;
   ctx.clearRect(0, 0, w, h);
+  const tf = TF_DEFS[S.chartTf] ? S.chartTf : '1H';
+  const def = TF_DEFS[tf];
+  const cap = $('#chart-caption');
+  if (cap) cap.textContent = `${def.caption} • SMA(10) orange • SMA(30) blue`;
   if (!m || !m.candles || m.candles.length < 2) {
     ctx.fillStyle = cssVar('--muted');
     ctx.font = '28px sans-serif';
     ctx.fillText('Loading chart…', w / 2 - 70, h / 2);
     return;
   }
-  const cs = m.candles.slice(-90);
+  let cs = (m[def.candles] || []).slice(-def.n);
+  if (cs.length < 2) cs = m.candles.slice(-90);
   const lo = Math.min(...cs.map((c) => c.l)), hi = Math.max(...cs.map((c) => c.h));
   const range = hi - lo || 1;
   const pad = 40;
