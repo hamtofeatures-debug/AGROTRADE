@@ -12,7 +12,9 @@ node src/server.js
 # open http://localhost:3000
 ```
 
-No dependencies. Node 18+ only. State persists to `data/state.json`.
+No build step and no bundled framework. Node 18+ only. The single dependency
+is `pg` (installed automatically from `package-lock.json`; the app runs without
+a database too — state then persists to `data/state.json`).
 
 ## Countries & currencies — location-verified
 
@@ -114,7 +116,8 @@ src/
   auth.js     Wordlist, phrase generation, per-position scrypt hashing
   api.js      JSON REST API: phrase-challenge auth, markets, trade, swap, pools,
               vaults, deposits, phrase-confirmed withdrawals, alerts, admin
-  server.js   Zero-dependency HTTP server: static files + API routing
+  server.js   Dependency-light HTTP server: static files, security headers,
+              /health, API routing
 public/
   index.html  Mobile-first shell (register, phrase display, login, bottom nav)
   app.js      SPA: Markets / Trade / Swap / Earn / Wallet / Watchtower views

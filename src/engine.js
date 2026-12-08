@@ -64,6 +64,8 @@ const PRICE_POLL_MIN_MS = 2000;          // never poll faster than every 2s
 const PRICE_POLL_DEFAULT_MS = Number(process.env.AGRO_PRICE_POLL_MS) || 2000;
 const PRICE_FEED_OFFLINE = process.env.AGRO_PRICE_OFFLINE === '1';
 const PRICE_BACKOFF_MAX_MS = 5 * 60_000; // on repeated failures, slow down to 5 min
+const SINGLETON_LOCK_ID = 724_918_537;   // Postgres advisory lock id — only one engine per database
+const SESSION_TTL_MS = 7 * 24 * 3600_000; // device sessions expire with their tokens (7 days)
 const CRYPTO_ASSETS = require('./chaincheck').ASSETS;
 const { isValidAddress } = require('./chaincheck');
 const CRYPTO_WITHDRAW_MIN_USD = 10;      // network fees make tiny crypto payouts wasteful
@@ -245,6 +247,23 @@ class Engine {
       console.error('[engine] state uses the old PIN auth format — starting fresh');
       raw = null;
     }
+    if (raw) {
+      // Token/session migration: builds before the security hardening stored
+      // raw tokens mapped to full user copies and plaintext session keys.
+      // Tokens are now sha256-hashed keys holding {userId, expiresAt} only;
+      // anything in the old shape is dropped so those sessions are invalid
+      // and everyone simply logs in again.
+      raw.tokens = raw.tokens || {};
+      for (const k of Object.keys(raw.tokens)) {
+        const v = raw.tokens[k];
+        if (k.length !== 64 || !v || typeof v !== 'object' || !v.userId) delete raw.tokens[k];
+        else if (v.expiresAt && Date.now() > v.expiresAt) delete raw.tokens[k];
+      }
+      raw.sessions = raw.sessions || {};
+      for (const k of Object.keys(raw.sessions)) {
+        if (k.length !== 64) delete raw.sessions[k];
+      }
+    }
     if (raw && raw.commodities && raw.markets) {
           // Hardcoded seeds always win: reset market microstructure to code values.
           for (const s of MARKET_SEEDS) {
@@ -386,6 +405,17 @@ class Engine {
     try {
       await this.db.query('CREATE TABLE IF NOT EXISTS agrotrade_state (id TEXT PRIMARY KEY, data JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())');
       await this.db.query('CREATE TABLE IF NOT EXISTS agrotrade_backups (day TEXT PRIMARY KEY, data JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())');
+      // Single-instance guard: the whole state is one JSONB row, so two live
+      // instances would overwrite each other (last write wins, balances lost).
+      // A session-level advisory lock is held on a dedicated connection for the
+      // lifetime of the process; if it is already taken, refuse to start.
+      this.lockClient = await this.db.connect();
+      const lock = await this.lockClient.query('SELECT pg_try_advisory_lock($1) AS ok', [SINGLETON_LOCK_ID]);
+      if (!lock.rows[0].ok) {
+        this.lockClient.release();
+        this.lockClient = null;
+        throw new Error('another AGROTRADE instance is already running against this database — stop it or use a separate database');
+      }
       const r = await this.db.query("SELECT data FROM agrotrade_state WHERE id = 'main'");
       if (r.rows.length) {
         this.applyState(r.rows[0].data);
@@ -1272,13 +1302,14 @@ class Engine {
   // --------------------------------------------------------------------------
   recordSession(token, userId, ua, ip) {
     this.state.sessions = this.state.sessions || {};
-    this.state.sessions[token] = { userId, ua: String(ua || '').slice(0, 120), ip: String(ip || '').slice(0, 60), createdAt: now() };
+    this.state.sessions[token] = { userId, ua: String(ua || '').slice(0, 120), ip: String(ip || '').slice(0, 60), createdAt: now(), expiresAt: now() + SESSION_TTL_MS };
   }
 
   listSessions(userId, currentToken) {
     const s = this.state.sessions || {};
+    const t = Date.now();
     return Object.entries(s)
-      .filter(([, v]) => v.userId === userId)
+      .filter(([, v]) => v.userId === userId && !(v.expiresAt && t > v.expiresAt))
       .map(([tok, v]) => ({ ua: v.ua, ip: v.ip, createdAt: v.createdAt, current: tok === currentToken }))
       .sort((a, b) => b.createdAt - a.createdAt);
   }
@@ -1291,7 +1322,7 @@ class Engine {
       if (v.userId === userId && tok !== keepToken) { delete s.sessions[tok]; removed++; }
     }
     for (const [tok, u] of Object.entries(s.tokens)) {
-      if (u && u.id === userId && tok !== keepToken) delete s.tokens[tok];
+      if (u && u.userId === userId && tok !== keepToken) delete s.tokens[tok];
     }
     this.audit('sessions_signed_out', userId, `${removed} other devices signed out`);
     this.save();
@@ -1569,7 +1600,7 @@ class Engine {
   // recovery phrase) and live in the same persisted state (their paper
   // balance, positions and history survive re-login) but can never move real
   // money: deposits, withdrawals, KYC and LP/vault stakes are blocked.
-  loginDemo(username, password) {
+  async loginDemo(username, password) {
     const name = String(username || '').trim().toLowerCase();
     if (!/^[a-z0-9_]{3,20}$/.test(name)) return { error: 'Demo username: 3-20 letters, numbers or _' };
     const pass = String(password || '');
@@ -1578,12 +1609,12 @@ class Engine {
     let u = Object.values(this.state.users).find((x) => x.username === demoUsername);
     const created = !u;
     if (u) {
-      if (u.demoPassHash && !verifyPassword(pass, u.salt, u.demoPassHash)) {
+      if (u.demoPassHash && !(await verifyPassword(pass, u.salt, u.demoPassHash))) {
         return { error: 'Wrong password for that demo account' };
       }
       if (!u.demoPassHash) {
         u.salt = u.salt || crypto.randomBytes(16).toString('hex');
-        u.demoPassHash = hashPassword(pass, u.salt);
+        u.demoPassHash = await hashPassword(pass, u.salt);
         this.audit('demo_password_set', demoUsername, 'legacy demo account got a password');
       }
     } else {
@@ -1594,7 +1625,7 @@ class Engine {
         role: 'user',
         demo: true,
         salt,
-        demoPassHash: hashPassword(pass, salt),
+        demoPassHash: await hashPassword(pass, salt),
         balance: 0,
         country: 'UG',
         currency: 'UGX',
@@ -1642,14 +1673,14 @@ class Engine {
     }));
   }
 
-  createUserWallet(user, name) {
+  async createUserWallet(user, name) {
     if (user.demo) return { error: 'Demo accounts do not use real wallets' };
     user.wallets = user.wallets || [];
     if (user.wallets.length >= MAX_WALLETS) return { error: `You already have the maximum of ${MAX_WALLETS} wallets` };
     const clean = String(name || '').trim().slice(0, 24) || `Wallet ${user.wallets.length + 1}`;
     const phrase = generatePhrase();
     const salt = crypto.randomBytes(16).toString('hex');
-    const wallet = { id: newId('wl'), name: clean, balance: 0, salt, phraseHashes: hashPhrase(phrase, salt), createdAt: now() };
+    const wallet = { id: newId('wl'), name: clean, balance: 0, salt, phraseHashes: await hashPhrase(phrase, salt), createdAt: now() };
     user.wallets.push(wallet);
     this.audit('wallet_created', user.username, `${clean} (wallet ${user.wallets.length}/${MAX_WALLETS})`);
     this.save();
@@ -2398,6 +2429,11 @@ class Engine {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
       this.persist();
+    }
+    if (this.lockClient) {
+      try { this.lockClient.query('SELECT pg_advisory_unlock($1)', [SINGLETON_LOCK_ID]).catch(() => {}); } catch (_) { /* closing */ }
+      try { this.lockClient.release(); } catch (_) { /* already released */ }
+      this.lockClient = null;
     }
     if (this.db) {
       const db = this.db;

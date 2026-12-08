@@ -24,6 +24,22 @@ const engine = new Engine();
 
 const api = new Api(engine);
 
+function applySecurityHeaders(req, res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'geolocation=(self), camera=(), microphone=(), payment=()');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+  );
+  // HSTS only makes sense when the request actually arrived over TLS (Render
+  // and other proxies tell us via x-forwarded-proto).
+  if (req.headers['x-forwarded-proto'] === 'https') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+}
+
 function send(res, status, json) {
   const data = JSON.stringify(json);
   res.writeHead(status, {
@@ -52,7 +68,7 @@ function readBody(req) {
       try {
         resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
       } catch (_) {
-        resolve({});
+        reject(new Error('Invalid JSON body'));
       }
     });
     req.on('error', reject);
@@ -100,6 +116,11 @@ function serveStatic(req, res, pathname) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   req.url = url;
+  applySecurityHeaders(req, res);
+
+  if (url.pathname === '/health') {
+    return send(res, 200, { ok: true, storage: engine.storage, paused: !!engine.state.paused, ts: Date.now() });
+  }
 
   if (url.pathname.startsWith('/api/')) {
     let body = {};
@@ -107,7 +128,7 @@ const server = http.createServer(async (req, res) => {
       try {
         body = await readBody(req);
       } catch (e) {
-        return send(res, 413, { error: e.message });
+        return send(res, e.message === 'Body too large' ? 413 : 400, { error: e.message });
       }
     }
     const result = await api.handle(req, res, body);
@@ -121,24 +142,32 @@ const server = http.createServer(async (req, res) => {
 // Boot: load the state (database when DATABASE_URL is set, otherwise the local
 // file) BEFORE opening the port, so no request is served against an empty market.
 (async () => {
-  await engine.start();
-  seedAdmin();
-  server.listen(PORT, () => {
-    console.log(`AGROTRADE running on http://localhost:${PORT}`);
-    console.log(`Storage: ${engine.storage === 'postgres' ? 'database (DATABASE_URL)' : 'local state file'}`);
-  });
+  try {
+    await engine.start();
+    await seedAdmin();
+    server.listen(PORT, () => {
+      console.log(`AGROTRADE running on http://localhost:${PORT}`);
+      console.log(`Storage: ${engine.storage === 'postgres' ? 'database (DATABASE_URL)' : 'local state file'}`);
+    });
+  } catch (e) {
+    console.error(`[boot] ${e.message}`);
+    process.exit(1);
+  }
 })();
 
-// Seed admin account if missing. The admin's password is a 12-word phrase,
-// printed to this console exactly once (or supplied via AGRO_ADMIN_PHRASE).
-function seedAdmin() {
+// Seed the admin account if missing. The password is a 12-word phrase.
+// It is NEVER written to the log (host log history would keep it forever):
+// supply AGRO_ADMIN_PHRASE to control it, otherwise it is generated once and
+// written to a 0600 file under data/ that the operator must move somewhere safe.
+async function seedAdmin() {
   const crypto = require('crypto');
   const { generatePhrase, hashPhrase, PHRASE_LENGTH } = require('./auth');
   const s = engine.state;
   if (!Object.values(s.users).some((u) => u.role === 'admin')) {
-    let phrase = null;
     const envPhrase = (process.env.AGRO_ADMIN_PHRASE || '').trim().split(/\s+/).filter(Boolean);
-    if (envPhrase.length >= PHRASE_LENGTH) {
+    const fromEnv = envPhrase.length >= PHRASE_LENGTH;
+    let phrase = null;
+    if (fromEnv) {
       phrase = envPhrase.slice(0, PHRASE_LENGTH).map((w) => w.toLowerCase());
     } else {
       phrase = generatePhrase();
@@ -150,7 +179,7 @@ function seedAdmin() {
       username: 'admin',
       role: 'admin',
       salt,
-      phraseHashes: hashPhrase(phrase, salt),
+      phraseHashes: await hashPhrase(phrase, salt),
       balance: 0,
       positions: [],
       pendingOrders: [],
@@ -159,11 +188,22 @@ function seedAdmin() {
       createdAt: Date.now(),
     };
     engine.save();
-    console.log('=== ADMIN ACCOUNT CREATED ===');
-    console.log('Username: admin');
-    console.log('Recovery phrase (WRITE THIS DOWN - shown only this once):');
-    phrase.forEach((w, i) => console.log(`  ${i + 1}. ${w}`));
-    console.log('=============================');
+    if (fromEnv) {
+      console.log('=== ADMIN ACCOUNT CREATED ===');
+      console.log('Username: admin');
+      console.log('Phrase: taken from AGRO_ADMIN_PHRASE (not logged).');
+      console.log('=============================');
+    } else {
+      const fs = require('fs');
+      const file = path.join(__dirname, '..', 'data', `admin-phrase-${Date.now()}.txt`);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, `AGROTRADE admin recovery phrase (username: admin)\nShown only here, never in the logs. MOVE THIS FILE somewhere safe and delete it from the server.\n\n${phrase.join(' ')}\n`, { mode: 0o600 });
+      console.log('=== ADMIN ACCOUNT CREATED ===');
+      console.log('Username: admin');
+      console.log(`Recovery phrase written to ${file} (permissions 600) - it is NOT in the logs.`);
+      console.log('Move it somewhere safe, then delete the file. Next time set AGRO_ADMIN_PHRASE instead.');
+      console.log('=============================');
+    }
   }
 }
 
