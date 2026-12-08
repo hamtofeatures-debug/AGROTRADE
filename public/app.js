@@ -479,7 +479,7 @@ function viewTrade(el, isUpdate) {
         <div class="field"><label id="t-amt-label">Amount (UGX)</label><input id="t-amount" type="number" inputmode="numeric" placeholder="50000" /><div class="muted" style="font-size:11px;margin-top:4px" id="t-amt-hint"></div></div>
         <div class="field"><label>Leverage</label>
           <div class="seg" id="lev-seg">
-            <button data-lev="1" class="active">1x</button><button data-lev="2">2x</button><button data-lev="5">5x</button>
+            <button data-lev="1" class="active">1x</button><button data-lev="2">2x</button><button data-lev="5">5x</button><button data-lev="10">10x</button><button data-lev="20">20x</button><button data-lev="50">50x</button>
           </div>
         </div>
         <div id="limit-fields" class="hidden field"><label>Limit price (UGX)</label><input id="t-limit" type="number" step="any" placeholder="1250" /></div>
@@ -488,7 +488,7 @@ function viewTrade(el, isUpdate) {
         <label class="check-row"><input type="checkbox" id="practice-mode" /> 🧪 Practice mode (funny money, no risk, no house impact)</label>
         <div class="muted" id="practice-info" style="font-size:11px;margin:4px 0"></div>
         <button id="btn-submit-order" class="btn primary">Place order</button>
-        <div class="risk-note">⚠️ Trading is risky — you can lose your entire margin. Leverage up to 5x magnifies losses. By placing orders you accept the Terms &amp; Conditions.</div>
+        <div class="risk-note">⚠️ Trading is risky — you can lose your entire margin. At high leverage even a small move against you wipes the position (50x ≈ 1.8% move, 20x ≈ 4.5%, 10x ≈ 9%). By placing orders you accept the Terms &amp; Conditions.</div>
       </div>
       <div class="card"><h3 id="pos-list-title">Open positions</h3><div id="pos-list"></div></div>
       <div class="card"><h3>Pending orders</h3><div id="order-list"></div></div>`;

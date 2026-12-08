@@ -82,7 +82,7 @@ Rice and Soybeans — in three markets:
 3. Choose **Market** (fills immediately at the current quote) or **Limit**
    (fills only if the price reaches your chosen level).
 4. Enter the **amount in UGX** you want to trade.
-5. Choose **leverage**: 1x (safest), 2x, or 5x.
+5. Choose **leverage**: 1x (safest) up to 50x. Higher leverage is wiped out by smaller moves: 10x ≈ 9% move, 20x ≈ 4.5%, 50x ≈ 1.8%.
 6. **Strongly recommended:** set a **Stop-loss** (auto-closes you at your maximum
    acceptable loss) and/or **Take-profit** (auto-closes at your target gain).
 7. Tap **Place order**. Your fill price is shown in the confirmation.

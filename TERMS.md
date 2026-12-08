@@ -40,7 +40,7 @@ on other markets or physical markets.
 and repeated losses can exhaust your entire deposited balance. **You can lose all the
 money you put in.**
 
-**4.2 Leverage.** Leverage (up to 5x on the Platform) multiplies losses as well as
+**4.2 Leverage.** Leverage (up to 50x on the Platform) multiplies losses as well as
 gains. Small adverse price movements can cause rapid, automatic liquidation.
 
 **4.3 Liquidation.** Positions whose equity falls to the liquidation threshold (~10% of

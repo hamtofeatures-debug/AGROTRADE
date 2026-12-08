@@ -26,6 +26,7 @@ const REFERENCE_DRIFT_BAND_PCT = 15;     // house price may drift max ±15% from
 const DAILY_LOSS_LIMIT_PCT = 30;         // a user may lose at most 30% of day-start equity per day
 const MAX_POSITION_NOTIONAL_UGX = 20_000_000;
 const NEW_ACCOUNT_MAX_LEVERAGE = 2;      // accounts younger than the grace period trade at max 2x
+const MAX_LEVERAGE = 50;                 // house-wide ceiling; wipe-out move ≈ 90% / leverage
 const LEVERAGE_GRACE_HOURS = 72;
 const KYC_LIMITS_UGX = {
   0: { deposit: 50_000, withdraw: 20_000 },
@@ -610,7 +611,7 @@ class Engine {
       realizedTodayUgx: round(realized, 2),
       tradingBlocked: floor > 0 && realized <= -floor,
       maxNotionalUgx: MAX_POSITION_NOTIONAL_UGX,
-      maxLeverage: (now() - (user.createdAt || 0)) < LEVERAGE_GRACE_HOURS * 3600_000 ? NEW_ACCOUNT_MAX_LEVERAGE : 5,
+      maxLeverage: (now() - (user.createdAt || 0)) < LEVERAGE_GRACE_HOURS * 3600_000 ? NEW_ACCOUNT_MAX_LEVERAGE : MAX_LEVERAGE,
     };
   }
 
@@ -622,7 +623,7 @@ class Engine {
     if (!opts.bot && !this.marketOpen()) return { error: MARKET_CLOSED_MSG };
 
     const notional = Math.max(1000, Number(notionalUgx) || 0);
-    let lev = Math.min(5, Math.max(1, Number(leverage) || 1));
+    let lev = Math.min(MAX_LEVERAGE, Math.max(1, Number(leverage) || 1));
     const margin = round(notional / lev, 2);
 
     if (!opts.bot && !opts.vault) {
@@ -834,7 +835,7 @@ class Engine {
       type,
       triggerPriceUgx: Number(triggerPrice),
       notionalUgx: round(Number(notionalUgx) || 0, 2),
-      leverage: Math.min(5, Math.max(1, Number(leverage) || 1)),
+      leverage: Math.min(MAX_LEVERAGE, Math.max(1, Number(leverage) || 1)),
       createdAt: now(),
     };
     user.pendingOrders.push(order);
@@ -1962,7 +1963,7 @@ class Engine {
     if (!m) return { error: 'Unknown market' };
     const w = this.paperWallet(user);
     const notional = Math.max(1000, Number(notionalUgx) || 0);
-    const lev = Math.min(5, Math.max(1, Number(leverage) || 1));
+    const lev = Math.min(MAX_LEVERAGE, Math.max(1, Number(leverage) || 1));
     const margin = round(notional / lev, 2);
     if (w.balance < margin) return { error: 'Insufficient practice balance' };
     const treasuryFee = round(notional * TRADING_FEE_BPS / 10_000, 2);
