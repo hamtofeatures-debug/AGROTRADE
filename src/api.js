@@ -10,6 +10,16 @@ const CHALLENGE_TTL_MS = 5 * 60_000;
 const MAX_ATTEMPTS_PER_CHALLENGE = 5;
 const RATE_LIMIT_CHALLENGES_PER_HOUR = 30;
 const WITHDRAWAL_INTENT_TTL_MS = 10 * 60_000;
+const TOKEN_TTL_MS = 7 * 24 * 3600_000;      // sessions live 7 days, then re-login
+const LOCKOUT_THRESHOLD = 5;                 // failed logins before backoff kicks in
+const LOCKOUT_BASE_MS = 60_000;              // 1 min, doubling per extra failure
+const LOCKOUT_MAX_MS = 15 * 60_000;          // capped at 15 min
+
+// Tokens are never stored in plaintext: only sha256(token) hits the state file
+// or the database, so a leaked backup does not contain live sessions.
+function hashToken(token) {
+  return crypto.createHash('sha256').update(String(token || '')).digest('hex');
+}
 
 function publicUser(u) {
   return {
@@ -47,6 +57,7 @@ class Api {
     this.challenges = new Map();
     this.intents = new Map();
     this.rate = new Map();
+    this.locks = new Map();
     setInterval(() => this.sweep(), 60_000).unref();
   }
 
@@ -58,16 +69,74 @@ class Api {
     const t = Date.now();
     for (const [id, c] of this.challenges) if (t > c.expiresAt) this.challenges.delete(id);
     for (const [id, w] of this.intents) if (t > w.expiresAt) this.intents.delete(id);
+    for (const [k, e] of this.rate) if (t > e.resetAt) this.rate.delete(k);
+    for (const [k, l] of this.locks) if (t > l.lockedUntil && l.fails < LOCKOUT_THRESHOLD) this.locks.delete(k);
+    const s = this.s();
+    let dropped = 0;
+    for (const [k, v] of Object.entries(s.tokens || {})) {
+      if (!v || !v.userId || (v.expiresAt && t > v.expiresAt)) { delete s.tokens[k]; dropped++; }
+    }
+    for (const [k, v] of Object.entries(s.sessions || {})) {
+      if (!v || !v.userId || (v.expiresAt && t > v.expiresAt)) { delete s.sessions[k]; dropped++; }
+    }
+    if (dropped) this.engine.save();
   }
 
+  // Only the Authorization header is accepted — tokens in URLs leak into
+  // server logs, proxy logs and browser history.
   userFromToken(req) {
     const auth = req.headers.authorization || '';
-    const token = auth.startsWith('Bearer ') ? auth.slice(7) : (req.url.searchParams.get('token') || '');
-    return this.s().tokens[token] || null;
+    if (!auth.startsWith('Bearer ')) return null;
+    const token = auth.slice(7).trim();
+    if (!token) return null;
+    const s = this.s();
+    const rec = s.tokens[hashToken(token)];
+    if (!rec || !rec.userId) return null;
+    if (rec.expiresAt && Date.now() > rec.expiresAt) {
+      delete s.tokens[hashToken(token)];
+      return null;
+    }
+    // The token holds a reference, never a copy: the live user record is
+    // resolved from users on every request so balances can never go stale.
+    return s.users[rec.userId] || null;
   }
 
+  // Only trust X-Forwarded-For when TRUST_PROXY=1 (i.e. we sit behind our own
+  // reverse proxy). Otherwise any client could spoof the header and reset its
+  // rate limits. With the flag on, use the LAST hop — the one added by our
+  // proxy — not the client-controlled first entry.
   ip(req) {
-    return (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+    if (process.env.TRUST_PROXY === '1') {
+      const hops = String(req.headers['x-forwarded-for'] || '').split(',').map((h) => h.trim()).filter(Boolean);
+      if (hops.length) return hops[hops.length - 1];
+    }
+    return req.socket.remoteAddress || 'unknown';
+  }
+
+  // Per-account lockout with exponential backoff, independent of the per-IP
+  // limits: 5 failures locks the handle for 1 min, then 2, 4, … up to 15 min.
+  lockKey(handle) {
+    return `acct:${String(handle || '').toLowerCase().trim()}`;
+  }
+
+  lockedUntil(handle) {
+    const l = this.locks.get(this.lockKey(handle));
+    if (!l) return 0;
+    return l.lockedUntil > Date.now() ? l.lockedUntil : 0;
+  }
+
+  recordAuthFailure(handle) {
+    const key = this.lockKey(handle);
+    const l = this.locks.get(key) || { fails: 0, lockedUntil: 0 };
+    l.fails++;
+    if (l.fails >= LOCKOUT_THRESHOLD) {
+      l.lockedUntil = Date.now() + Math.min(LOCKOUT_MAX_MS, LOCKOUT_BASE_MS * 2 ** (l.fails - LOCKOUT_THRESHOLD));
+    }
+    this.locks.set(key, l);
+  }
+
+  recordAuthSuccess(handle) {
+    this.locks.delete(this.lockKey(handle));
   }
 
   rateLimit(key, max, windowMs) {
@@ -99,7 +168,7 @@ class Api {
   }
 
   // Never reveals WHICH word failed; constant generic error on mismatch.
-  verifyChallenge(challengeId, words, expectKind) {
+  async verifyChallenge(challengeId, words, expectKind) {
     const c = this.challenges.get(String(challengeId || ''));
     if (!c) return { error: 'Invalid or expired challenge — start again' };
     if (Date.now() > c.expiresAt) {
@@ -132,7 +201,7 @@ class Api {
     }
     for (let i = 0; i < c.positions.length; i++) {
       const pos = c.positions[i] - 1;
-      if (!verifyWord(words[i], salt, pos, hashes[pos])) {
+      if (!(await verifyWord(words[i], salt, pos, hashes[pos]))) {
         return { error: 'Incorrect words — check your phrase and try again' };
       }
     }
@@ -141,9 +210,10 @@ class Api {
   }
 
   issueToken(user, req) {
-    const token = crypto.randomBytes(24).toString('hex');
-    this.s().tokens[token] = user;
-    if (req) this.engine.recordSession(token, user.id, req.headers['user-agent'], this.ip(req));
+    const token = crypto.randomBytes(32).toString('hex');
+    const s = this.s();
+    s.tokens[hashToken(token)] = { userId: user.id, createdAt: now(), expiresAt: Date.now() + TOKEN_TTL_MS };
+    if (req) this.engine.recordSession(hashToken(token), user.id, req.headers['user-agent'], this.ip(req));
     this.engine.save();
     return token;
   }
@@ -201,14 +271,14 @@ class Api {
       const passSalt = crypto.randomBytes(16).toString('hex');
       const phrase = generatePhrase();
       const wSalt = crypto.randomBytes(16).toString('hex');
-      const wallet = { id: 'wl_main', name: 'Main wallet', balance: 0, salt: wSalt, phraseHashes: hashPhrase(phrase, wSalt), createdAt: now() };
+      const wallet = { id: 'wl_main', name: 'Main wallet', balance: 0, salt: wSalt, phraseHashes: await hashPhrase(phrase, wSalt), createdAt: now() };
       const user = {
         id: newId('usr'),
         username,
         email,
         role: 'user',
         passwordSalt: passSalt,
-        passwordHash: hashPassword(password, passSalt),
+        passwordHash: await hashPassword(password, passSalt),
         wallets: [wallet],
         activeWalletId: wallet.id,
         balance: 0,
@@ -275,6 +345,10 @@ class Api {
         return { status: 429, json: { error: 'Too many attempts — try again later' } };
       }
       const username = String(body.username || '').trim().toLowerCase();
+      const lockMs = this.lockedUntil(username) - Date.now();
+      if (lockMs > 0) {
+        return this.bad(`Too many failed logins for this account — try again in ${Math.ceil(lockMs / 60_000)} minute(s)`, 429);
+      }
       const user = Object.values(s.users).find((u) => u.username === username);
       if (!user) {
         const c = this.createChallenge(null, 'login');
@@ -292,10 +366,16 @@ class Api {
       }
       const handle = String(body.email || '').trim().toLowerCase();
       const byEmail = handle.includes('@');
+      const lockMs = this.lockedUntil(handle) - Date.now();
+      if (lockMs > 0) {
+        return this.bad(`Too many failed logins for this account — try again in ${Math.ceil(lockMs / 60_000)} minute(s)`, 429);
+      }
       const user = Object.values(s.users).find((u) => !u.demo && (byEmail ? u.email === handle : u.username === handle));
-      if (!user || !user.passwordHash || !verifyPassword(String(body.password || ''), user.passwordSalt, user.passwordHash)) {
+      if (!user || !user.passwordHash || !(await verifyPassword(String(body.password || ''), user.passwordSalt, user.passwordHash))) {
+        this.recordAuthFailure(handle);
         return this.bad('Wrong email or password', 401);
       }
+      this.recordAuthSuccess(handle);
       const token = this.issueToken(user, req);
       return this.ok({ token, user: publicUser(user) });
     }
@@ -303,9 +383,16 @@ class Api {
     // ----- auth: step 2 of login — verify sampled words (phrase accounts) -----
     if (method === 'POST' && path === '/api/auth/login') {
       const username = String(body.username || '').trim().toLowerCase();
-      const r = this.verifyChallenge(body.challengeId, body.words, 'login');
-      if (r.error) return this.bad(r.error, 401);
-      if (!r.user || r.user.username !== username) return this.bad('Incorrect words — check your phrase and try again', 401);
+      const r = await this.verifyChallenge(body.challengeId, body.words, 'login');
+      if (r.error) {
+        this.recordAuthFailure(username);
+        return this.bad(r.error, 401);
+      }
+      if (!r.user || r.user.username !== username) {
+        this.recordAuthFailure(username);
+        return this.bad('Incorrect words — check your phrase and try again', 401);
+      }
+      this.recordAuthSuccess(username);
       const token = this.issueToken(r.user, req);
       return this.ok({ token, user: publicUser(r.user) });
     }
@@ -315,15 +402,18 @@ class Api {
       if (!this.rateLimit(`demo:${this.ip(req)}`, 20, 3600_000)) {
         return { status: 429, json: { error: 'Too many demo attempts — try again later' } };
       }
-      const r = this.engine.loginDemo(body.username, body.password);
-      if (r.error) return this.bad(r.error);
+      const r = await this.engine.loginDemo(body.username, body.password);
+      if (r.error) {
+        this.recordAuthFailure(`demo_${String(body.username || '').trim().toLowerCase()}`);
+        return this.bad(r.error);
+      }
       const token = this.issueToken(r.user, req);
       return this.ok({ token, user: publicUser(r.user) });
     }
 
     if (method === 'POST' && path === '/api/auth/logout') {
       const auth = (req.headers.authorization || '').replace('Bearer ', '');
-      delete s.tokens[auth];
+      delete s.tokens[hashToken(auth)];
       this.engine.save();
       return this.ok({ ok: true });
     }
@@ -417,7 +507,7 @@ class Api {
       return this.ok({ wallets: this.engine.listWallets(me), activeWalletId: me.activeWalletId || null, maxWallets: MAX_WALLETS });
     }
     if (method === 'POST' && path === '/api/mywallets' && me) {
-      const r = this.engine.createUserWallet(me, body.name);
+      const r = await this.engine.createUserWallet(me, body.name);
       if (r.error) return this.bad(r.error);
       return this.ok({
         wallet: r.wallet,
@@ -445,7 +535,7 @@ class Api {
       if (!this.rateLimit(`transfer:${me.id}`, 10, 3600_000)) {
         return this.bad('Too many transfers — try again later', 429);
       }
-      const r = this.verifyChallenge(body.challengeId, body.words, 'transfer');
+      const r = await this.verifyChallenge(body.challengeId, body.words, 'transfer');
       if (r.error) return this.bad(r.error, 401);
       if (!r.user || r.user.id !== me.id) return this.bad('Challenge does not match the logged-in account');
       const handle = String(body.to || '').trim().toLowerCase().replace(/^@/, '');
@@ -613,11 +703,11 @@ class Api {
     // ----- security: sessions -----
     if (method === 'GET' && path === '/api/auth/sessions' && me) {
       const auth = (req.headers.authorization || '').replace('Bearer ', '');
-      return this.ok({ sessions: this.engine.listSessions(me.id, auth) });
+      return this.ok({ sessions: this.engine.listSessions(me.id, hashToken(auth)) });
     }
     if (method === 'POST' && path === '/api/auth/sessions/signout-all' && me) {
       const auth = (req.headers.authorization || '').replace('Bearer ', '');
-      return this.ok(this.engine.signOutAllSessions(me.id, auth));
+      return this.ok(this.engine.signOutAllSessions(me.id, hashToken(auth)));
     }
 
     // ----- deposits -----
@@ -665,7 +755,7 @@ class Api {
         this.intents.delete(body.txnId);
         return this.bad('Confirmation window expired — start again');
       }
-      const r = this.verifyChallenge(intent.challengeId, body.words, 'withdrawal');
+      const r = await this.verifyChallenge(intent.challengeId, body.words, 'withdrawal');
       if (r.error) return this.bad(r.error, 401);
       this.intents.delete(body.txnId);
       const w = this.engine.requestCryptoWithdrawal(me, { asset: intent.asset, address: intent.address, amountUsd: intent.amountUsd });

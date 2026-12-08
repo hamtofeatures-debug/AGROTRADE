@@ -30,13 +30,21 @@ function normalizeWord(word) {
   return String(word || '').toLowerCase().trim();
 }
 
-function hashWord(word, salt, position) {
-  return crypto.scryptSync(normalizeWord(word), `${salt}:${position}`, 32, { N: 16384, r: 8, p: 1 }).toString('hex');
+// Async scrypt (asyncio pool, never blocks the event loop — one login used to
+// stall every other request for the whole key derivation).
+function scrypt(value, saltStr) {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(String(value), saltStr, 32, { N: 16384, r: 8, p: 1 }, (err, key) => (err ? reject(err) : resolve(key)));
+  });
 }
 
-function verifyWord(word, salt, position, expectedHash) {
+async function hashWord(word, salt, position) {
+  return (await scrypt(normalizeWord(word), `${salt}:${position}`)).toString('hex');
+}
+
+async function verifyWord(word, salt, position, expectedHash) {
   try {
-    const actual = Buffer.from(hashWord(word, salt, position), 'hex');
+    const actual = Buffer.from(await hashWord(word, salt, position), 'hex');
     const expected = Buffer.from(expectedHash, 'hex');
     return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
   } catch (_) {
@@ -44,17 +52,19 @@ function verifyWord(word, salt, position, expectedHash) {
   }
 }
 
-function hashPhrase(phrase, salt) {
-  return phrase.map((w, i) => hashWord(w, salt, i));
+async function hashPhrase(phrase, salt) {
+  const out = [];
+  for (let i = 0; i < phrase.length; i++) out.push(await hashWord(phrase[i], salt, i));
+  return out;
 }
 
-function hashPassword(password, salt) {
-  return crypto.scryptSync(String(password || ''), `${salt}:pass`, 32, { N: 16384, r: 8, p: 1 }).toString('hex');
+async function hashPassword(password, salt) {
+  return (await scrypt(String(password || ''), `${salt}:pass`)).toString('hex');
 }
 
-function verifyPassword(password, salt, expectedHash) {
+async function verifyPassword(password, salt, expectedHash) {
   try {
-    const actual = Buffer.from(hashPassword(password, salt), 'hex');
+    const actual = Buffer.from(await hashPassword(password, salt), 'hex');
     const expected = Buffer.from(expectedHash, 'hex');
     return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
   } catch (_) {
