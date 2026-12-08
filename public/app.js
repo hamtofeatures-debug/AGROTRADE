@@ -1361,6 +1361,7 @@ function viewSettings(el, isUpdate) {
       body = `<div class="card"><h3>About AGROTRADE</h3>
         <p class="sub">AGROTRADE is a mobile-first, cash-settled price-trading venue for African agricultural commodities \u2014 maize, beans, coffee, rice and soybeans. No goods are delivered; you trade price movements only, against an automated market-making house, in your local currency.</p>
         <p class="muted" style="font-size:11px">Market hours: Monday 00:00 \u2192 Saturday 00:00 (East Africa Time). Support: open a ticket in the Support tile.</p>
+        <p class="muted" style="font-size:10px">build 39</p>
       </div>`;
     }
     el.innerHTML = `<button id="btn-settings-back" class="btn small ghost">\u2190 Back</button>${body}`;
