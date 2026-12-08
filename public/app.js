@@ -310,7 +310,6 @@ async function refreshMarkets() {
         cb.textContent = `🔒 Market closed — ${mh.nextChangeOpens ? 'opens' : 'closes'} ${when} from now (${mh.schedule || 'Mon 00:00 – Sat 00:00 EAT'})`;
       }
     }
-    renderViewIfDynamic();
     saveMarketSnapshot(r);
     setOfflineBanner(false);
   } catch (_) {
@@ -443,7 +442,8 @@ function viewMarkets(el, isUpdate) {
   const cl = $('#commodity-list');
   if (cl) setHtml(cl, S.commodities.map((c) => `<span class="chip">${c.name}: <b class="green">${fmt(c.ugx)}</b> UGX/unit</span>`).join(''));
   const lb = $('#leader-list');
-  if (lb) {
+  if (lb && Date.now() - (S._lbAt || 0) > 10000) {
+    S._lbAt = Date.now();
     api('leaderboard').then((r) => {
       setHtml(lb, r.leaders.length
         ? r.leaders.map((l, i) => `<div class="row" style="font-size:13px"><span>${['🥇','🥈','🥉'][i] || `${i + 1}.`} ${esc(l.username)}</span><span class="${l.pnlTotalUgx >= 0 ? 'green' : 'red'}">${l.pnlTotalUgx >= 0 ? '+' : ''}${fmt(l.pnlTotalUgx)} UGX <span class="muted">(${l.winRatePct}% win)</span></span></div>`).join('<hr class="divider"/>')
@@ -1268,11 +1268,12 @@ function viewSettings(el, isUpdate) {
     el.dataset.tabMatch = '1';
     $('#btn-logout').onclick = logout;
   }
-  if (!S.user?.demo) renderKycBox();
-  loadCommunity();
-  loadSupport();
+  const nowMs = Date.now();
+  if (!S.user?.demo && nowMs - (S._kycAt || 0) > 15000) { S._kycAt = nowMs; renderKycBox(); }
+  if (nowMs - (S._commAt || 0) > 5000) { S._commAt = nowMs; loadCommunity(); }
+  if (nowMs - (S._supAt || 0) > 5000) { S._supAt = nowMs; loadSupport(); }
   const sessBox = $('#sessions-box');
-  if (sessBox) {
+  if (sessBox && !isUpdate) {
     api('auth/sessions').then((r) => {
       const bx = $('#sessions-box');
       if (!bx) return;
