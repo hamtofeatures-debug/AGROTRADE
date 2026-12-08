@@ -924,6 +924,32 @@ async function doSwap(direction) {
 function viewEarn(el, isUpdate) {
   if (!isUpdate || !el.dataset.tabMatch) {
     el.innerHTML = `
+      <div class="tile-grid">
+        <button class="tile ${S.earnView === 'protect' ? '' : 'active'}" data-ev="liquidity">
+          <svg class="ic" aria-hidden="true"><use href="#i-coins"/></svg>
+          <b>Liquidity</b>
+          <span class="muted">Pools &amp; vaults — earn trading fees</span>
+        </button>
+        <button class="tile ${S.earnView === 'protect' ? 'active' : ''}" data-ev="protect">
+          <svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg>
+          <b>Price protection</b>
+          <span class="muted">Insure a floor or cap on any market</span>
+        </button>
+      </div>
+      <div id="earn-body"></div>`;
+    el.dataset.tabMatch = '1';
+    el.querySelectorAll('[data-ev]').forEach((b) => {
+      b.onclick = () => { S.earnView = b.dataset.ev; viewEarn(el, true); };
+    });
+  }
+  const body = $('#earn-body');
+  if (!body) return;
+  if (S.earnView === 'protect') renderProtectView(body);
+  else renderLiquidityView(body);
+}
+
+function renderLiquidityView(body) {
+  body.innerHTML = `
       <div class="card"><h3>Liquidity pools</h3>
         <p class="sub">Add liquidity to a market and earn a share of its trading fees, pro-rata.</p>
         <div id="pools"></div>
@@ -932,8 +958,6 @@ function viewEarn(el, isUpdate) {
         <p class="sub">Ready-made strategies. Join with one action. Early access — strategy engines still being tuned.</p>
         <div id="vaults"></div>
       </div>`;
-    el.dataset.tabMatch = '1';
-  }
   api('pools').then((r) => {
     const el2 = $('#pools');
     if (!el2) return;
@@ -989,6 +1013,119 @@ function viewEarn(el, isUpdate) {
         catch (e) { toast(e.message, true); }
       };
     });
+  }).catch(() => {});
+}
+
+function renderProtectView(body) {
+  const demo = !!S.user?.demo;
+  body.innerHTML = `
+      <div class="card">
+        <h3>Price protection</h3>
+        <p class="sub">Insure your price. A <b>floor</b> pays you if the market ends <b>below</b> your strike; a <b>cap</b> pays if it ends <b>above</b>. Settled automatically on the expiry day and paid from the Admin Treasury.</p>
+        ${demo ? '<p class="risk-note">🧪 Demo account — protection needs real funds. Log out and create a real account.</p>' : ''}
+        <div class="field" style="margin-top:10px"><label>Market</label><select id="prot-pair"></select></div>
+        <div class="field"><label>Type</label>
+          <div class="seg" id="prot-kind"><button data-pk="floor" class="active">🛡 Floor</button><button data-pk="cap">🔒 Cap</button></div>
+        </div>
+        <div class="field"><label>Amount (UGX)</label><input id="prot-amt" type="number" inputmode="numeric" placeholder="500000" /></div>
+        <div class="row">
+          <div class="field" style="flex:1"><label>Strike (% of today's price)</label><input id="prot-strike" type="number" inputmode="numeric" value="90" /></div>
+          <div class="field" style="flex:1"><label>Days (7–180)</label><input id="prot-days" type="number" inputmode="numeric" value="30" /></div>
+        </div>
+        <div class="field"><label>Payout depth (max % of amount paid out)</label>
+          <div class="seg" id="prot-depth"><button data-pd="10">10%</button><button data-pd="25" class="active">25%</button><button data-pd="50">50%</button></div>
+        </div>
+        <div id="prot-quote" class="muted" style="font-size:12px;min-height:18px"></div>
+        <button id="btn-prot-buy" class="btn primary" style="margin-top:8px" ${demo ? 'disabled' : ''}>Buy protection</button>
+      </div>
+      <div class="card"><h3>My protections</h3><div id="prot-list" class="muted">…</div></div>`;
+  const sel = $('#prot-pair');
+  sel.innerHTML = S.markets.map((m) => `<option value="${m.id}">${m.base} / ${m.quote}</option>`).join('');
+  if (S.markets.some((m) => m.id === S.selectedPair)) sel.value = S.selectedPair;
+  S.protKind = S.protKind === 'cap' ? 'cap' : 'floor';
+  S.protDepth = S.protDepth || 25;
+  sel.onchange = () => refreshProtectQuote();
+  $('#prot-kind').querySelectorAll('[data-pk]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.pk === S.protKind);
+    b.onclick = () => {
+      S.protKind = b.dataset.pk;
+      $('#prot-kind').querySelectorAll('[data-pk]').forEach((x) => x.classList.toggle('active', x === b));
+      refreshProtectQuote();
+    };
+  });
+  $('#prot-depth').querySelectorAll('[data-pd]').forEach((b) => {
+    b.classList.toggle('active', Number(b.dataset.pd) === S.protDepth);
+    b.onclick = () => {
+      S.protDepth = Number(b.dataset.pd);
+      $('#prot-depth').querySelectorAll('[data-pd]').forEach((x) => x.classList.toggle('active', x === b));
+      refreshProtectQuote();
+    };
+  });
+  ['prot-amt', 'prot-strike', 'prot-days'].forEach((id) => {
+    const inp = $(`#${id}`);
+    if (inp) inp.oninput = () => {
+      clearTimeout(S.protQuoteTimer);
+      S.protQuoteTimer = setTimeout(refreshProtectQuote, 300);
+    };
+  });
+  $('#btn-prot-buy').onclick = buyProtection;
+
+  async function refreshProtectQuote() {
+    const box = $('#prot-quote');
+    if (!box) return;
+    const amt = Number($('#prot-amt')?.value);
+    const strike = Number($('#prot-strike')?.value);
+    const days = Number($('#prot-days')?.value);
+    if (!amt || amt <= 0 || !strike || !days) { box.innerHTML = ''; return; }
+    try {
+      const q = await api('protect/quote', 'POST', {
+        marketId: $('#prot-pair').value,
+        kind: S.protKind,
+        notionalUgx: toUgx(amt),
+        strikePct: strike,
+        depthPct: S.protDepth,
+        days,
+      });
+      if (q.error) { box.innerHTML = `<span class="red">${esc(q.error)}</span>`; return; }
+      box.innerHTML = `
+        <div class="row"><span>Premium (paid today)</span><b>${fmt(q.premiumUgx)} UGX</b></div>
+        <div class="row"><span>Pays up to</span><b class="green">${fmt(q.maxPayoutUgx)} UGX</b></div>
+        <div class="row"><span>Strike price</span><span>${fmt(q.strikeUgx)} UGX</span></div>
+        <div class="row"><span>Expires</span><span>${new Date(q.expiryAt).toLocaleDateString()}</span></div>`;
+      S.protLastQuote = q;
+    } catch (e) { box.innerHTML = `<span class="red">${esc(e.message)}</span>`; }
+  }
+
+  async function buyProtection() {
+    const amt = Number($('#prot-amt')?.value);
+    const strike = Number($('#prot-strike')?.value);
+    const days = Number($('#prot-days')?.value);
+    if (!amt || amt <= 0 || !strike || !days) return toast('Fill the amount, strike and days first', true);
+    try {
+      const r = await api('protect/buy', 'POST', {
+        marketId: $('#prot-pair').value,
+        kind: S.protKind,
+        notionalUgx: toUgx(amt),
+        strikePct: strike,
+        depthPct: S.protDepth,
+        days,
+      });
+      if (r.error) return toast(r.error, true);
+      toast(`Protection active — pays up to ${fmt(r.protection.maxPayoutUgx)} UGX`);
+      refreshMe();
+      renderTab('earn', true);
+    } catch (e) { toast(e.message, true); }
+  }
+
+  api('protect').then((r) => {
+    const list = $('#prot-list');
+    if (!list) return;
+    if (!r.protections.length) { list.innerHTML = '<div class="empty">No protections yet</div>'; return; }
+    list.innerHTML = r.protections.map((p) => `
+      <div class="row">
+        <span><b>${p.kind === 'floor' ? '🛡 Floor' : '🔒 Cap'} ${esc(p.marketId)}</b><br><span class="muted" style="font-size:12px">strike ${fmt(p.strikeUgx)} UGX • up to ${fmt(p.maxPayoutUgx)} UGX • ends ${new Date(p.expiryAt).toLocaleDateString()}</span></span>
+        <span class="badge ${p.status}">${p.status}${p.status === 'settled' && p.payoutUgx > 0 ? ` +${fmt(p.payoutUgx)}` : ''}</span>
+      </div>`).join('<hr class="divider"/>');
   }).catch(() => {});
 }
 
