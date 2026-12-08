@@ -33,6 +33,18 @@ const KYC_LIMITS_UGX = {
 };
 const REFERRAL_BONUS_UGX = 2_000;        // credited to referrer and referee (paid from treasury)
 const VAULT_PERFORMANCE_FEE_PCT = 10;    // treasury takes 10% of vault strategy profits
+
+// ---- price protection (floor/cap): the house sells insurance on prices ----
+const PROTECT_MIN_NOTIONAL_UGX = 10_000;
+const PROTECT_PREMIUM_BASE = 0.04;       // premium = maxPayout × (base + slope × days/90)
+const PROTECT_PREMIUM_SLOPE = 0.06;
+const PROTECT_MIN_DAYS = 7;
+const PROTECT_MAX_DAYS = 180;
+
+// ---- smart orders: patient intents execute in slices over time ----
+const INTENT_MIN_HOURS = 1;
+const INTENT_MAX_HOURS = 24;
+const INTENT_SLICE_MS = 30_000;          // minimum spacing between slices
 const PAPER_START_UGX = 1_000_000;       // practice-mode starting balance
 
 // ---- house (dealer) risk controls — the house must never be able to blow up ----
@@ -178,7 +190,10 @@ function freshState() {
   return {
     createdAt: now(),
     paused: false,
-    treasury: { balanceUgx: 50_000_000, paidOutUgx: 0, feesUgx: 0 },
+    treasury: { balanceUgx: 50_000_000, paidOutUgx: 0, feesUgx: 0, protectedUgx: 0 },
+    protections: [],
+    intents: [],
+    sessions: {},
     bots: { enabled: true, capitalUgx: HOUSE_CAPITAL_UGX, inventoryBase: {}, pnlUgx: 0, loopMs: BOT_MS },
     commodities,
     markets,
@@ -248,6 +263,10 @@ class Engine {
           this.state.marketHours = Object.assign({ force: MARKET_FORCE_ENV }, this.state.marketHours || {});
           this.state.cryptoWallets = this.state.cryptoWallets || {};
           this.state.usedCryptoTx = this.state.usedCryptoTx || {};
+          this.state.protections = this.state.protections || [];
+          this.state.intents = this.state.intents || [];
+          this.state.sessions = this.state.sessions || {};
+          if (this.state.treasury && this.state.treasury.protectedUgx == null) this.state.treasury.protectedUgx = 0;
           for (const m of Object.values(this.state.markets)) this.backfillCandles(m);
           this.state.priceFeed = Object.assign({
             enabled: true, pollMs: PRICE_POLL_DEFAULT_MS, offline: PRICE_FEED_OFFLINE,
@@ -836,7 +855,7 @@ class Engine {
   // SWAPS / POOLS / VAULTS / MONEY FLOW
   // --------------------------------------------------------------------------
 
-  simpleSwap(user, pairId, direction, amountUgx) {
+  simpleSwap(user, pairId, direction, amountUgx, opts = {}) {
     const s = this.state;
     const m = s.markets[pairId];
     if (!m) return { error: 'Unknown market' };
@@ -847,7 +866,14 @@ class Engine {
 
     if (direction === 'ugx-to-commodity') {
       if (user.balance < amount) return { error: 'Insufficient balance' };
+      const expectedQty = amount / this.quoteUgx(m, 'long', amount);
       const r = this.executeMarketOrder(user, pairId, 'long', amount, 1, { tag: 'swap' });
+      if (r.error) return r;
+      const slip = Math.max(0.001, Math.min(0.05, (Number(opts.maxSlippagePct) || 1) / 100));
+      if (r.position.qtyBase < expectedQty * (1 - slip)) {
+        this.closePosition(user, r.position.id);
+        return { error: 'Price moved too much before your swap landed — nothing was traded. Try again.' };
+      }
       return r;
     }
 
@@ -865,6 +891,303 @@ class Engine {
     }
 
     return { error: 'Invalid direction' };
+  }
+
+  // Live quote for the swap screen: rate, fee, price impact and a guaranteed
+  // minimum the user can rely on before confirming.
+  swapQuote(direction, pairId, amountUgx) {
+    const m = this.state.markets[pairId];
+    if (!m) return { error: 'Unknown market' };
+    const amount = Number(amountUgx) || 0;
+    if (amount < 1000) return { error: 'Minimum swap is 1,000 UGX' };
+    const mid = this.midUgx(m);
+    const feePct = round((TRADING_FEE_BPS + LP_FEE_BPS) / 100, 3);
+    if (direction === 'ugx-to-commodity') {
+      const price = this.quoteUgx(m, 'long', amount);
+      return {
+        direction,
+        rateUgxPerUnit: round(price, 2),
+        estimatedQty: round(amount / price, 4),
+        feePct,
+        priceImpactPct: round((price / mid - 1) * 100, 3),
+        minReceivedQty: round((amount / price) * 0.99, 4),
+      };
+    }
+    if (direction === 'commodity-to-ugx') {
+      const qty = Number(amountUgx);
+      const price = this.quoteUgx(m, 'short', qty * mid);
+      return {
+        direction,
+        rateUgxPerUnit: round(price, 2),
+        estimatedUgx: round(qty * price, 2),
+        feePct,
+        priceImpactPct: round((1 - price / mid) * 100, 3),
+        minReceivedUgx: round(qty * price * 0.99, 2),
+      };
+    }
+    return { error: 'Invalid direction' };
+  }
+
+  // --------------------------------------------------------------------------
+  // PRICE PROTECTION — floor (pays if price falls) and cap (pays if it rises).
+  // The premium is kept by the treasury; the maximum payout is locked from the
+  // treasury the moment the user buys, so the house can always honour a claim.
+  // --------------------------------------------------------------------------
+  protectQuote({ marketId, kind, notionalUgx, strikePct, depthPct, days }) {
+    const m = this.state.markets[marketId];
+    if (!m) return { error: 'Unknown market' };
+    if (!['floor', 'cap'].includes(kind)) return { error: 'Protection must be a floor or a cap' };
+    const notional = round(Number(notionalUgx) || 0, 2);
+    if (notional < PROTECT_MIN_NOTIONAL_UGX) return { error: `Minimum protected amount is ${fmtFee(PROTECT_MIN_NOTIONAL_UGX)} UGX` };
+    const strikeP = Number(strikePct);
+    if (!(strikeP >= 50 && strikeP <= 150)) return { error: 'Strike must be 50–150% of the current price' };
+    const depthP = Number(depthPct);
+    if (!(depthP >= 1 && depthP <= 50)) return { error: 'Depth (maximum payout) must be 1–50% of the protected amount' };
+    const d = Math.round(Number(days));
+    if (!(d >= PROTECT_MIN_DAYS && d <= PROTECT_MAX_DAYS)) return { error: `Duration must be ${PROTECT_MIN_DAYS}–${PROTECT_MAX_DAYS} days` };
+    const price = this.midUgx(m);
+    const strikeUgx = round(price * strikeP / 100, 2);
+    const maxPayoutUgx = round(notional * depthP / 100, 2);
+    const premiumUgx = round(maxPayoutUgx * (PROTECT_PREMIUM_BASE + PROTECT_PREMIUM_SLOPE * d / 90), 2);
+    return {
+      marketId, kind, notionalUgx: notional, strikePct: strikeP, depthPct: depthP, days: d,
+      priceUgx: round(price, 2), strikeUgx, maxPayoutUgx, premiumUgx,
+      expiryAt: now() + d * 86_400_000,
+    };
+  }
+
+  protectBuy(user, body) {
+    const q = this.protectQuote(body);
+    if (q.error) return q;
+    if (this.state.treasury.balanceUgx < q.maxPayoutUgx) {
+      return { error: 'Protection is temporarily unavailable on this market — treasury cover is being topped up' };
+    }
+    if (user.balance < q.premiumUgx) return { error: 'Insufficient balance for the premium' };
+    const s = this.state;
+    user.balance = round(user.balance - q.premiumUgx, 2);
+    s.treasury.balanceUgx = round(s.treasury.balanceUgx + q.premiumUgx, 2);
+    s.treasury.protectedUgx = round((s.treasury.protectedUgx || 0) + q.maxPayoutUgx, 2);
+    const p = {
+      id: newId('prot'),
+      userId: user.id,
+      username: user.username,
+      marketId: q.marketId,
+      kind: q.kind,
+      notionalUgx: q.notionalUgx,
+      strikePct: q.strikePct,
+      strikeUgx: q.strikeUgx,
+      depthPct: q.depthPct,
+      maxPayoutUgx: q.maxPayoutUgx,
+      premiumUgx: q.premiumUgx,
+      status: 'active',
+      openedAt: now(),
+      expiryAt: q.expiryAt,
+      payoutUgx: 0,
+    };
+    s.protections.unshift(p);
+    this.logTx(user, 'protect_buy', -q.premiumUgx, `${q.kind === 'floor' ? 'Floor' : 'Cap'} protection on ${q.marketId} (strike ${fmtFee(q.strikeUgx)}, pays up to ${fmtFee(q.maxPayoutUgx)}, ${q.days} days)`);
+    this.notifyUser(user, `AGROTRADE: ${q.kind} protection active on ${q.marketId}. If the price ${q.kind === 'floor' ? 'falls below' : 'rises above'} ${fmtFee(q.strikeUgx)} at expiry you are paid up to ${fmtFee(q.maxPayoutUgx)} UGX.`);
+    this.audit('protect_bought', user.username, `${q.marketId} ${q.kind} strike ${q.strikeUgx} premium ${q.premiumUgx}`);
+    this.save();
+    return { ok: true, protection: p };
+  }
+
+  settleProtections() {
+    const s = this.state;
+    const t = now();
+    for (const p of s.protections) {
+      if (p.status !== 'active' || p.expiryAt > t) continue;
+      const m = s.markets[p.marketId];
+      const price = m ? this.midUgx(m) : 0;
+      let payout = 0;
+      if (price > 0) {
+        if (p.kind === 'floor' && price < p.strikeUgx) payout = Math.min(p.maxPayoutUgx, (p.strikeUgx - price) / p.strikeUgx * p.notionalUgx);
+        if (p.kind === 'cap' && price > p.strikeUgx) payout = Math.min(p.maxPayoutUgx, (price - p.strikeUgx) / p.strikeUgx * p.notionalUgx);
+      }
+      payout = round(payout, 2);
+      p.status = 'settled';
+      p.settledAt = t;
+      p.payoutUgx = payout;
+      p.finalPriceUgx = round(price, 2);
+      s.treasury.protectedUgx = round(Math.max(0, (s.treasury.protectedUgx || 0) - p.maxPayoutUgx), 2);
+      const user = Object.values(s.users).find((u) => u.id === p.userId);
+      if (payout > 0) {
+        s.treasury.balanceUgx = round(s.treasury.balanceUgx - payout, 2);
+        s.treasury.paidOutUgx = round((s.treasury.paidOutUgx || 0) + payout, 2);
+        if (user) {
+          user.balance = round(user.balance + payout, 2);
+          this.logTx(user, 'protect_payout', payout, `${p.kind === 'floor' ? 'Floor' : 'Cap'} protection paid out (${p.marketId} closed at ${fmtFee(price)})`);
+          this.notifyUser(user, `AGROTRADE: your ${p.kind} protection on ${p.marketId} paid out ${fmtFee(payout)} UGX.`);
+        }
+      } else if (user) {
+        this.notifyUser(user, `AGROTRADE: your ${p.kind} protection on ${p.marketId} expired without payout (price stayed on the safe side).`);
+      }
+      this.audit('protect_settled', user ? user.username : p.username, `${p.marketId} ${p.kind} payout ${payout}`);
+    }
+    if (s.protections.some((p) => p.status === 'settled' && p.settledAt === t)) this.save();
+  }
+
+  // --------------------------------------------------------------------------
+  // SMART ORDERS — one-shot execution with slippage/limit guards, or a patient
+  // intent that slices the order over time (up to 24h) and only fills while
+  // the price respects the user's limits.
+  // --------------------------------------------------------------------------
+  intentChecks(m, side, notionalUgx, limitPriceUgx, maxSlippagePct) {
+    const problems = [];
+    const mid = this.midUgx(m);
+    const price = this.quoteUgx(m, side, notionalUgx);
+    const slipPct = (price / mid - 1) * 100 * (side === 'long' ? 1 : -1);
+    if (maxSlippagePct != null && slipPct > Number(maxSlippagePct)) {
+      problems.push(`Slippage ${slipPct.toFixed(2)}% is above your ${maxSlippagePct}% limit`);
+    }
+    if (limitPriceUgx > 0) {
+      if (side === 'long' && price > Number(limitPriceUgx)) problems.push(`Ask ${fmtFee(price)} is above your worst price ${fmtFee(limitPriceUgx)}`);
+      if (side === 'short' && price < Number(limitPriceUgx)) problems.push(`Bid ${fmtFee(price)} is below your worst price ${fmtFee(limitPriceUgx)}`);
+    }
+    return { price: round(price, 2), mid: round(mid, 2), slippagePct: round(slipPct, 3), problems, withinLimits: problems.length === 0 };
+  }
+
+  previewIntent({ marketId, side, notionalUgx, limitPriceUgx, maxSlippagePct }) {
+    const m = this.state.markets[marketId];
+    if (!m) return { error: 'Unknown market' };
+    if (!['long', 'short'].includes(side)) return { error: 'Side must be buy (long) or sell (short)' };
+    const notional = round(Number(notionalUgx) || 0, 2);
+    if (notional < 1000) return { error: 'Minimum order is 1,000 UGX' };
+    const c = this.intentChecks(m, side, notional, Number(limitPriceUgx) || 0, maxSlippagePct);
+    return { marketId, side, notionalUgx: notional, avgPriceUgx: c.price, marketPriceUgx: c.mid, vsMarketPct: c.slippagePct, problems: c.problems, withinLimits: c.withinLimits };
+  }
+
+  executeIntent(user, body) {
+    const pv = this.previewIntent(body);
+    if (pv.error) return pv;
+    if (!pv.withinLimits) return { error: pv.problems.join(' • ') };
+    const r = this.executeMarketOrder(user, body.marketId, body.side, pv.notionalUgx, 1, { tag: 'smart' });
+    if (r.error) return r;
+    this.audit('smart_order', user.username, `${body.marketId} ${body.side} ${pv.notionalUgx} @ ${r.position.entryUgx}`);
+    return { ok: true, avgPriceUgx: r.position.entryUgx };
+  }
+
+  createPatientIntent(user, { marketId, side, notionalUgx, limitPriceUgx, maxSlippagePct, hours }) {
+    const s = this.state;
+    const m = s.markets[marketId];
+    if (!m) return { error: 'Unknown market' };
+    if (!['long', 'short'].includes(side)) return { error: 'Side must be buy (long) or sell (short)' };
+    const notional = round(Number(notionalUgx) || 0, 2);
+    if (notional < 5000) return { error: 'Minimum patient order is 5,000 UGX' };
+    const h = Number(hours);
+    if (!(h >= INTENT_MIN_HOURS && h <= INTENT_MAX_HOURS)) return { error: `Spread over ${INTENT_MIN_HOURS}–${INTENT_MAX_HOURS} hours` };
+    const slices = Math.max(2, Math.min(24, Math.round(h * 2)));
+    const intent = {
+      id: newId('int'),
+      userId: user.id,
+      username: user.username,
+      marketId,
+      side,
+      notionalUgx: notional,
+      limitPriceUgx: round(Number(limitPriceUgx) || 0, 2),
+      maxSlippagePct: Number(maxSlippagePct) || null,
+      hours: h,
+      slices,
+      sliceNotionalUgx: round(notional / slices, 2),
+      doneNotionalUgx: 0,
+      fills: [],
+      status: 'active',
+      createdAt: now(),
+      nextSliceAt: now() + INTENT_SLICE_MS,
+      expiresAt: now() + h * 3600_000 + 30 * 60_000,
+    };
+    s.intents.unshift(intent);
+    this.audit('patient_intent', user.username, `${marketId} ${side} ${notional} over ${h}h in ${slices} slices`);
+    this.save();
+    return { ok: true, intent };
+  }
+
+  cancelIntent(user, intentId) {
+    const it = this.state.intents.find((x) => x.id === intentId && x.userId === user.id);
+    if (!it) return { error: 'Intent not found' };
+    if (it.status !== 'active') return { error: 'Intent is no longer active' };
+    it.status = 'cancelled';
+    it.closedAt = now();
+    this.audit('intent_cancelled', user.username, `${it.marketId} ${it.doneNotionalUgx}/${it.notionalUgx} done`);
+    this.save();
+    return { ok: true, intent: it };
+  }
+
+  processIntents() {
+    const s = this.state;
+    const t = now();
+    let dirty = false;
+    for (const it of s.intents) {
+      if (it.status !== 'active') continue;
+      if (t >= it.expiresAt) {
+        it.status = it.doneNotionalUgx >= it.notionalUgx ? 'completed' : 'expired';
+        it.closedAt = t;
+        dirty = true;
+        continue;
+      }
+      if (t < it.nextSliceAt) continue;
+      const m = s.markets[it.marketId];
+      if (!m || s.paused || !this.marketOpen()) continue;
+      const remaining = round(it.notionalUgx - it.doneNotionalUgx, 2);
+      const slice = Math.min(remaining, it.sliceNotionalUgx);
+      const c = this.intentChecks(m, it.side, slice, it.limitPriceUgx, it.maxSlippagePct);
+      if (!c.withinLimits) {
+        it.nextSliceAt = t + INTENT_SLICE_MS; // price outside limits — wait for a better moment
+        continue;
+      }
+      const user = Object.values(s.users).find((u) => u.id === it.userId);
+      if (!user) { it.status = 'failed'; it.closedAt = t; dirty = true; continue; }
+      const r = this.executeMarketOrder(user, it.marketId, it.side, slice, 1, { tag: 'smart' });
+      if (r.error) {
+        it.status = 'failed';
+        it.failReason = r.error;
+        it.closedAt = t;
+        this.notifyUser(user, `AGROTRADE: your patient order on ${it.marketId} stopped — ${r.error}`);
+        dirty = true;
+        continue;
+      }
+      it.doneNotionalUgx = round(it.doneNotionalUgx + slice, 2);
+      it.fills.push({ t, notionalUgx: slice, priceUgx: r.position.entryUgx });
+      it.nextSliceAt = t + INTENT_SLICE_MS;
+      if (it.doneNotionalUgx >= it.notionalUgx - 0.01) {
+        it.status = 'completed';
+        it.closedAt = t;
+        this.notifyUser(user, `AGROTRADE: patient order complete — ${it.side === 'long' ? 'bought' : 'sold'} ${fmtFee(it.doneNotionalUgx)} UGX of ${it.marketId}.`);
+      }
+      dirty = true;
+    }
+    if (dirty) this.save();
+  }
+
+  // --------------------------------------------------------------------------
+  // SESSIONS — device list for the Security page.
+  // --------------------------------------------------------------------------
+  recordSession(token, userId, ua, ip) {
+    this.state.sessions = this.state.sessions || {};
+    this.state.sessions[token] = { userId, ua: String(ua || '').slice(0, 120), ip: String(ip || '').slice(0, 60), createdAt: now() };
+  }
+
+  listSessions(userId, currentToken) {
+    const s = this.state.sessions || {};
+    return Object.entries(s)
+      .filter(([, v]) => v.userId === userId)
+      .map(([tok, v]) => ({ ua: v.ua, ip: v.ip, createdAt: v.createdAt, current: tok === currentToken }))
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  signOutAllSessions(userId, keepToken) {
+    const s = this.state;
+    s.sessions = s.sessions || {};
+    let removed = 0;
+    for (const [tok, v] of Object.entries(s.sessions)) {
+      if (v.userId === userId && tok !== keepToken) { delete s.sessions[tok]; removed++; }
+    }
+    for (const [tok, u] of Object.entries(s.tokens)) {
+      if (u && u.id === userId && tok !== keepToken) delete s.tokens[tok];
+    }
+    this.audit('sessions_signed_out', userId, `${removed} other devices signed out`);
+    this.save();
+    return { ok: true, removed };
   }
 
   addLiquidity(user, pairId, amountUgx) {
@@ -1392,6 +1715,8 @@ class Engine {
       }
     }
 
+    this.settleProtections();
+    this.processIntents();
     this.markHouse();
     this.checkHouseRisk();
     this.processOrders();

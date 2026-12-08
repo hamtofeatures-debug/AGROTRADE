@@ -15,6 +15,7 @@ const S = {
   tab: 'markets',
   selectedPair: localStorage.getItem('agro_pair') || 'MAIZE-BEANS',
   chartTf: localStorage.getItem('agro_tf') || '1H',
+  chartInd: localStorage.getItem('agro_ind') || '',
   tradeSide: 'long',
   orderType: 'market',
   pendingChallenge: null, // { challengeId, positions, username }
@@ -51,7 +52,11 @@ function getPosition(ms = 6000) {
   });
 }
 
+let apiBusy = false;
 async function api(path, method = 'GET', body) {
+  if (method !== 'GET' && apiBusy) throw Object.assign(new Error('Please wait — finishing the previous action'), { busy: true });
+  if (method !== 'GET') apiBusy = true;
+  try {
   const res = await fetch(`/api/${path}`, {
     method,
     headers: {
@@ -63,6 +68,7 @@ async function api(path, method = 'GET', body) {
   const json = await res.json();
   if (!res.ok) throw Object.assign(new Error(json.error || 'Request failed'), { json });
   return json;
+  } finally { if (method !== 'GET') apiBusy = false; }
 }
 
 function toast(msg, isErr = false) {
@@ -312,7 +318,12 @@ function viewMarkets(el, isUpdate) {
       : '';
     el.innerHTML = `
       <div class="card risk-note">⚠️ <b>Risk warning:</b> trading commodity prices is high-risk. You can lose some or <b>all</b> of your funds.</div>
-      <div class="card" id="markets-card"><h3>Markets</h3><div id="market-list"></div></div>
+      <div class="card" id="movers-card"><h3>🔥 Top movers (24h)</h3><div id="movers-list" class="muted"></div></div>
+      <div class="card" id="markets-card"><h3>Markets</h3>
+        <input id="mk-search" autocomplete="off" placeholder="Search markets…" style="width:100%;margin-bottom:8px" />
+        <div class="seg" id="mk-filter"><button data-mf="all" class="active">All</button><button data-mf="up">Gainers</button><button data-mf="dn">Losers</button></div>
+        <div id="market-list"></div>
+      </div>
       ${refCard}
       <div class="card"><h3>🏆 Leaderboard — top traders</h3><div id="leader-list" class="muted"></div></div>
       <div class="card"><h3>My price alerts</h3><div id="alerts-list"></div></div>`;
@@ -320,7 +331,10 @@ function viewMarkets(el, isUpdate) {
   }
   const list = $('#market-list');
   if (list) {
-    list.innerHTML = S.markets.map((m) => {
+    const q = (S.mkQ || '').toLowerCase();
+    const f = S.mkF || 'all';
+    const shown = S.markets.filter((m) => (f === 'all' || (f === 'up' ? m.change24h >= 0 : m.change24h < 0)) && m.id.toLowerCase().includes(q));
+    list.innerHTML = shown.map((m) => {
       const chg = m.change24h;
       const cls = chg >= 0 ? 'up' : 'down';
       const sig = chg >= 0 ? '▲' : '▼';
@@ -339,6 +353,46 @@ function viewMarkets(el, isUpdate) {
     }).join('');
     list.querySelectorAll('.market-row').forEach((row) => {
       row.onclick = () => { S.selectedPair = row.dataset.pair; localStorage.setItem('agro_pair', S.selectedPair); setTab('trade'); };
+    });
+  }
+  const mkSearch = $('#mk-search');
+  if (mkSearch && !mkSearch.dataset.wired) {
+    mkSearch.dataset.wired = '1';
+    mkSearch.oninput = () => { S.mkQ = mkSearch.value; renderTab('markets', true); };
+  }
+  const mkFilter = $('#mk-filter');
+  if (mkFilter && !mkFilter.dataset.wired) {
+    mkFilter.dataset.wired = '1';
+    mkFilter.querySelectorAll('[data-mf]').forEach((b) => {
+      b.onclick = () => {
+        S.mkF = b.dataset.mf;
+        mkFilter.querySelectorAll('[data-mf]').forEach((x) => x.classList.toggle('active', x === b));
+        renderTab('markets', true);
+      };
+    });
+  }
+  const movers = $('#movers-list');
+  if (movers) {
+    const top = [...S.markets].sort((a, b) => Math.abs(b.change24h) - Math.abs(a.change24h)).slice(0, 3);
+    movers.innerHTML = top.map((m) => {
+      const chg = m.change24h;
+      const cls = chg >= 0 ? 'up' : 'down';
+      const sig = chg >= 0 ? '▲' : '▼';
+      return `
+      <div class="market-row" data-mover="${m.id}">
+        ${cropIcon(m.base)}
+        <div style="flex:1">
+          <div class="market-name">${m.base} / ${m.quote}</div>
+          <div class="market-sub">${m.shock ? '⚡ shock move' : 'biggest 24h move'}</div>
+        </div>
+        <div class="market-price">
+          <div class="p">${fmt(m.priceUgx)}</div>
+          <div class="chg ${cls}">${sig} ${Math.abs(chg).toFixed(2)}%</div>
+        </div>
+      </div>`;
+    }).join('');
+    movers.querySelectorAll('[data-mover]').forEach((row) => {
+      row.onclick = () => { S.selectedPair = row.dataset.mover; localStorage.setItem('agro_pair', S.selectedPair); setTab('trade'); };
     });
   }
   const cl = $('#commodity-list');
@@ -382,7 +436,7 @@ function viewTrade(el, isUpdate) {
         </div>
         <div id="trade-meta" class="muted" style="font-size:11px;margin-top:2px"></div>
         <div class="seg" id="tf-seg" style="margin-top:10px">
-          <button data-tf="15M">15M</button><button data-tf="1H">1H</button><button data-tf="1D">1D</button><button data-tf="1W">1W</button><button data-tf="1M">1M</button>
+          <button data-tf="15M">15M</button><button data-tf="1H">1H</button><button data-tf="4H">4H</button><button data-tf="1D">1D</button><button data-tf="1W">1W</button><button data-tf="1M">1M</button><button data-ind="1" id="btn-ind">📈 ${'' }RSI/MACD</button>
         </div>
         <canvas id="main-chart" class="chart" width="900" height="360"></canvas>
         <div class="muted" style="font-size:11px;margin-top:4px" id="chart-caption">1-minute candles • SMA(10) orange • SMA(30) blue</div>
@@ -424,15 +478,27 @@ function viewTrade(el, isUpdate) {
         $('#limit-fields').classList.toggle('hidden', S.orderType !== 'limit');
       };
     });
-    $('#tf-seg').querySelectorAll('button').forEach((b) => {
+    $('#tf-seg').querySelectorAll('button[data-tf]').forEach((b) => {
       b.classList.toggle('active', b.dataset.tf === S.chartTf);
       b.onclick = () => {
         S.chartTf = b.dataset.tf;
         localStorage.setItem('agro_tf', S.chartTf);
-        $('#tf-seg').querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
+        $('#tf-seg').querySelectorAll('button[data-tf]').forEach((x) => x.classList.toggle('active', x === b));
         drawMainChart();
       };
     });
+    const indBtn = $('#btn-ind');
+    if (indBtn) {
+      indBtn.classList.toggle('active', !!S.chartInd);
+      indBtn.textContent = S.chartInd || '📈 RSI/MACD';
+      indBtn.onclick = () => {
+        S.chartInd = S.chartInd === '' ? 'RSI' : S.chartInd === 'RSI' ? 'MACD' : '';
+        localStorage.setItem('agro_ind', S.chartInd);
+        indBtn.classList.toggle('active', !!S.chartInd);
+        indBtn.textContent = S.chartInd || '📈 RSI/MACD';
+        drawMainChart();
+      };
+    }
     $('#lev-seg').querySelectorAll('button').forEach((b) => {
       b.onclick = () => $('#lev-seg').querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
     });
@@ -553,44 +619,85 @@ function updateTradeHeader() {
 const TF_DEFS = {
   '15M': { candles: 'candles', n: 15, caption: 'last 15 minutes • 1-minute candles' },
   '1H': { candles: 'candles', n: 60, caption: 'last hour • 1-minute candles' },
+  '4H': { candles: 'hourCandles', n: 42, aggMs: 4 * 3600_000, caption: 'last 7 days • 4-hour candles' },
   '1D': { candles: 'hourCandles', n: 24, caption: 'last 24 hours • hourly candles' },
   '1W': { candles: 'hourCandles', n: 168, caption: 'last 7 days • hourly candles' },
   '1M': { candles: 'dayCandles', n: 30, caption: 'last 30 days • daily candles' },
 };
 
+function aggCandles(cs, periodMs) {
+  const out = [];
+  for (const c of cs) {
+    const b = Math.floor(c.t / periodMs) * periodMs;
+    const last = out[out.length - 1];
+    if (!last || last.t !== b) out.push({ t: b, o: c.o, h: c.h, l: c.l, c: c.c });
+    else { last.h = Math.max(last.h, c.h); last.l = Math.min(last.l, c.l); last.c = c.c; }
+  }
+  return out;
+}
+
+function rsiSeries(closes, n = 14) {
+  const out = closes.map(() => null);
+  let g = 0, l = 0;
+  for (let i = 1; i < closes.length; i++) {
+    const d = closes[i] - closes[i - 1], u = Math.max(d, 0), w = Math.max(-d, 0);
+    if (i <= n) { g += u; l += w; if (i === n) { g /= n; l /= n; out[i] = 100 - 100 / (1 + g / (l || 1e-9)); } }
+    else { g = (g * (n - 1) + u) / n; l = (l * (n - 1) + w) / n; out[i] = 100 - 100 / (1 + g / (l || 1e-9)); }
+  }
+  return out;
+}
+
+function emaSeries(a, n) {
+  const k = 2 / (n + 1);
+  const out = [];
+  let e = a[0];
+  a.forEach((v, i) => { e = i ? v * k + e * (1 - k) : v; out.push(e); });
+  return out;
+}
+
 function drawMainChart() {
   const canvas = $('#main-chart');
   if (!canvas) return;
   const m = S.markets.find((x) => x.id === S.selectedPair);
+  const dpr = window.devicePixelRatio || 1;
+  const cssW = canvas.clientWidth || canvas.parentElement.clientWidth || 340;
+  const cssH = 300;
+  if (canvas.width !== Math.round(cssW * dpr)) { canvas.width = Math.round(cssW * dpr); canvas.height = Math.round(cssH * dpr); }
   const ctx = canvas.getContext('2d');
-  const w = canvas.width, h = canvas.height;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const w = cssW, h = cssH;
   ctx.clearRect(0, 0, w, h);
   const tf = TF_DEFS[S.chartTf] ? S.chartTf : '1H';
   const def = TF_DEFS[tf];
   const cap = $('#chart-caption');
-  if (cap) cap.textContent = `${def.caption} • SMA(10) orange • SMA(30) blue`;
+  if (cap) cap.textContent = `${def.caption} • SMA(20) blue • EMA(20) orange${S.chartInd ? ' • ' + S.chartInd : ''}`;
   if (!m || !m.candles || m.candles.length < 2) {
     ctx.fillStyle = cssVar('--muted');
-    ctx.font = '28px sans-serif';
-    ctx.fillText('Loading chart…', w / 2 - 70, h / 2);
+    ctx.font = '13px sans-serif';
+    ctx.fillText('Loading chart…', w / 2 - 40, h / 2);
     return;
   }
   let cs = (m[def.candles] || []).slice(-def.n);
+  if (def.aggMs) cs = aggCandles(cs, def.aggMs);
   if (cs.length < 2) cs = m.candles.slice(-90);
+
+  const ind = S.chartInd;
+  const subH = ind ? 74 : 0;
+  const mainH = h - subH - (ind ? 8 : 0);
   const lo = Math.min(...cs.map((c) => c.l)), hi = Math.max(...cs.map((c) => c.h));
   const range = hi - lo || 1;
-  const pad = 40;
-  const y = (p) => h - 24 - ((p - lo) / range) * (h - pad - 24);
+  const y = (p) => mainH - 8 - ((p - lo) / range) * (mainH - 26);
   const cw = w / cs.length;
+  const closes = cs.map((c) => c.c);
 
   ctx.strokeStyle = cssVar('--line');
   ctx.fillStyle = cssVar('--muted');
-  ctx.font = '20px monospace';
+  ctx.font = '10px monospace';
   for (let i = 0; i <= 4; i++) {
     const p = lo + (range * i) / 4;
     const yy = y(p);
     ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(w, yy); ctx.stroke();
-    ctx.fillText(fmt(p), 4, yy - 4);
+    ctx.fillText(fmt(p), 4, yy - 3);
   }
 
   cs.forEach((c, i) => {
@@ -598,27 +705,59 @@ function drawMainChart() {
     const up = c.c >= c.o;
     ctx.strokeStyle = up ? '#22c55e' : '#ef4444';
     ctx.fillStyle = up ? '#22c55e' : '#ef4444';
+    ctx.lineWidth = 1.2;
     ctx.beginPath(); ctx.moveTo(x, y(c.h)); ctx.lineTo(x, y(c.l)); ctx.stroke();
     const bw = Math.max(2, cw * 0.6);
     const top = y(Math.max(c.o, c.c)), bot = y(Math.min(c.o, c.c));
-    ctx.fillRect(x - bw / 2, top, bw, Math.max(2, bot - top));
+    ctx.fillRect(x - bw / 2, top, bw, Math.max(1.5, bot - top));
   });
 
-  const sma = (n, color) => {
-    if (cs.length < n) return;
+  const path = (arr, color, fy) => {
     ctx.strokeStyle = color;
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    for (let i = n - 1; i < cs.length; i++) {
-      const avg = cs.slice(i - n + 1, i + 1).reduce((s, c) => s + c.c, 0) / n;
+    let started = false;
+    arr.forEach((v, i) => {
+      if (v == null) return;
       const x = i * cw + cw / 2;
-      i === n - 1 ? ctx.moveTo(x, y(avg)) : ctx.lineTo(x, y(avg));
-    }
+      if (!started) { ctx.moveTo(x, fy(v)); started = true; } else ctx.lineTo(x, fy(v));
+    });
     ctx.stroke();
     ctx.lineWidth = 1;
   };
-  sma(10, '#f59e0b');
-  sma(30, '#3b82f6');
+  const sma = (n, color) => { if (cs.length >= n) path(closes.map((_, i) => i < n - 1 ? null : closes.slice(i - n + 1, i + 1).reduce((s2, c) => s2 + c.c, 0) / n), color, y); };
+  const ema = (n, color) => { if (cs.length >= 2) path(emaSeries(closes, n), color, y); };
+  sma(20, '#3b82f6');
+  ema(20, '#f59e0b');
+
+  if (!ind) return;
+  const subTop = mainH + 8;
+  const sh = subH;
+  ctx.strokeStyle = cssVar('--line');
+  ctx.strokeRect(0, subTop, w, sh);
+  if (ind === 'RSI') {
+    ctx.fillStyle = cssVar('--muted');
+    [30, 70].forEach((l2) => {
+      const yy = subTop + sh - (l2 / 100) * sh;
+      ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(w, yy); ctx.stroke();
+      ctx.fillText(String(l2), 4, yy - 2);
+    });
+    path(rsiSeries(closes), cssVar('--green') || '#22c55e', (v) => subTop + sh - (v / 100) * sh);
+  } else {
+    const e12 = emaSeries(closes, 12), e26 = emaSeries(closes, 26);
+    const mc = e12.map((v, i) => v - e26[i]);
+    const sg = emaSeries(mc, 9);
+    const mx = Math.max(...mc.map(Math.abs), ...sg.map(Math.abs)) || 1;
+    const fy = (v) => subTop + sh / 2 - (v / mx) * (sh / 2 - 4);
+    mc.forEach((v, i) => {
+      const hv = v - sg[i];
+      ctx.fillStyle = hv >= 0 ? '#22c55e' : '#ef4444';
+      const yy0 = fy(0), yy1 = fy(hv);
+      ctx.fillRect(i * cw + cw * 0.2, Math.min(yy0, yy1), cw * 0.6, Math.abs(yy1 - yy0) || 1);
+    });
+    path(mc, '#3b82f6', fy);
+    path(sg, '#f59e0b', fy);
+  }
 }
 
 async function submitOrder() {
@@ -683,6 +822,7 @@ function viewSwap(el, isUpdate) {
         <p class="sub">One tap to exchange value. Turn UGX into commodity exposure instantly, or swap it back. Cash-settled, nothing is delivered.</p>
         <div class="field" style="margin-top:12px"><label>Market</label><select id="swap-pair"></select></div>
         <div class="field"><label id="swap-amt-label">You pay (UGX)</label><input id="swap-amount" type="number" inputmode="numeric" placeholder="50000" /><div class="muted" style="font-size:11px;margin-top:4px" id="swap-amt-hint"></div></div>
+        <div id="swap-quote" class="muted" style="font-size:12px;margin-top:6px"></div>
         <div class="row">
           <button id="btn-swap-buy" class="btn primary" style="margin-top:0">UGX → Commodity</button>
           <button id="btn-swap-sell" class="btn ghost" style="margin-top:0">Commodity → UGX</button>
@@ -690,12 +830,24 @@ function viewSwap(el, isUpdate) {
       </div>
       <div class="card"><h3>My commodity balances (swaps)</h3><div id="swap-holdings"></div></div>`;
     el.dataset.tabMatch = '1';
-    $('#btn-swap-buy').onclick = () => doSwap('ugx-to-commodity');
-    $('#btn-swap-sell').onclick = () => doSwap('commodity-to-ugx');
+    $('#btn-swap-buy').onclick = () => { S.swapDir = 'ugx-to-commodity'; doSwap('ugx-to-commodity'); };
+    $('#btn-swap-sell').onclick = () => { S.swapDir = 'commodity-to-ugx'; doSwap('commodity-to-ugx'); };
   }
   const sel = $('#swap-pair');
   if (sel && sel.options.length !== S.markets.length) {
     sel.innerHTML = S.markets.map((m) => `<option value="${m.id}">${m.base} / ${m.quote}</option>`).join('');
+  }
+  if (sel && !sel.dataset.wired) {
+    sel.dataset.wired = '1';
+    sel.onchange = () => refreshSwapQuote();
+  }
+  const swapAmtEl = $('#swap-amount');
+  if (swapAmtEl && !swapAmtEl.dataset.wired) {
+    swapAmtEl.dataset.wired = '1';
+    swapAmtEl.oninput = () => {
+      clearTimeout(S.swapQuoteTimer);
+      S.swapQuoteTimer = setTimeout(refreshSwapQuote, 300);
+    };
   }
   const swapLabel = $('#swap-amt-label'), swapHint = $('#swap-amt-hint'), swapAmt = $('#swap-amount');
   if (swapLabel) swapLabel.textContent = `You pay (${cur()})`;
@@ -725,18 +877,44 @@ function viewSwap(el, isUpdate) {
   }
 }
 
+async function refreshSwapQuote() {
+  const box = $('#swap-quote');
+  if (!box) return;
+  const pair = $('#swap-pair')?.value;
+  const amt = Number($('#swap-amount')?.value);
+  const dir = S.swapDir || 'ugx-to-commodity';
+  if (!pair || !amt || amt <= 0) { box.innerHTML = ''; return; }
+  try {
+    const q = await api('swap/quote', 'POST', { pair, direction: dir, amountUgx: toUgx(amt) });
+    const impactCls = Math.abs(q.priceImpactPct) > 2 ? 'red' : (Math.abs(q.priceImpactPct) > 0.5 ? '' : 'green');
+    box.innerHTML = dir === 'ugx-to-commodity'
+      ? `<div class="row"><span>Rate</span><b>${fmt(q.rateUgxPerUnit)} UGX/unit</b></div>
+         <div class="row"><span>You receive (est.)</span><b>${fmt(q.estimatedQty, 2)} ${pair.split('-')[0]}</b></div>
+         <div class="row"><span>Fee</span><span>${q.feePct}%</span></div>
+         <div class="row"><span>Price impact</span><span class="${impactCls}">${q.priceImpactPct >= 0 ? '+' : ''}${q.priceImpactPct}%</span></div>
+         <div class="row"><span>Minimum received (1% guard)</span><span>${fmt(q.minReceivedQty, 2)} ${pair.split('-')[0]}</span></div>`
+      : `<div class="row"><span>Rate</span><b>${fmt(q.rateUgxPerUnit)} UGX/unit</b></div>
+         <div class="row"><span>You receive (est.)</span><b>${fmt(q.estimatedUgx)} UGX</b></div>
+         <div class="row"><span>Fee</span><span>${q.feePct}%</span></div>
+         <div class="row"><span>Price impact</span><span class="${impactCls}">${q.priceImpactPct >= 0 ? '+' : ''}${q.priceImpactPct}%</span></div>
+         <div class="row"><span>Minimum received (1% guard)</span><span>${fmt(q.minReceivedUgx)} UGX</span></div>`;
+  } catch (e) { box.innerHTML = `<span class="red">${esc(e.message)}</span>`; }
+}
+
 async function doSwap(direction) {
   const pair = $('#swap-pair').value;
   const amount = Number($('#swap-amount').value);
   if (!amount || amount <= 0) return toast('Enter an amount', true);
   try {
-    const r = await api('swap', 'POST', { pair, direction, amountUgx: toUgx(amount) });
+    const r = await api('swap', 'POST', { pair, direction, amountUgx: toUgx(amount), maxSlippagePct: 1 });
     if (direction === 'ugx-to-commodity') {
       toast(`Swapped! You now hold ${fmt(r.position.qtyBase, 2)} ${pair.split('-')[0]}`);
     } else {
       toast(`Swapped back. PnL ${r.result.pnl >= 0 ? '+' : ''}${money(r.result.pnl)}`);
     }
     $('#swap-amount').value = '';
+    const qb = $('#swap-quote');
+    if (qb) qb.innerHTML = '';
     refreshMe();
   } catch (e) { toast(e.message, true); }
 }
@@ -825,6 +1003,15 @@ function cssVar(name) {
 
 /* ================= WALLET ================= */
 
+const FAQ_ITEMS = [
+  ['How does a swap work?', 'A swap converts your cash into commodity exposure (or back) in one tap at the current market price. A small fee applies and a slippage guard protects you if the price moves too much while the swap executes.'],
+  ['What does “cash-settled” mean?', 'No maize, beans or coffee ever changes hands. You only earn or lose the difference between the price you opened at and the price when you closed.'],
+  ['Who is on the other side of my trade?', 'The house — an automated market maker that quotes both buy and sell prices continuously and takes the opposite side of trades.'],
+  ['What is liquidity provision?', 'You add funds to a market pool and earn a share of that market’s trading fees. The pool’s value moves with prices, so it can also lose value (impermanent loss).'],
+  ['When can I trade?', 'The market opens Monday 00:00 and closes Saturday 00:00 (East Africa Time). Outside those hours prices are paused and orders cannot fill.'],
+  ['I lost my phrase — can you restore my account?', 'Your secret phrase is the only proof of ownership of a real account. Keep it offline and private. The operator cannot recover it for you.'],
+];
+
 function viewWallet(el, isUpdate) {
   if (!isUpdate || !el.dataset.tabMatch) {
     const demo = !!S.user?.demo;
@@ -895,8 +1082,16 @@ function viewWallet(el, isUpdate) {
     el.innerHTML = `
       ${moneyCards}
       <div class="card"><h3>My performance</h3><div id="perf-box" class="muted">…</div></div>
+      <div class="card"><h3>Portfolio allocation</h3><div id="alloc-box" class="muted">…</div></div>
+      <div class="card"><h3>Security — signed-in devices</h3><div id="sessions-box" class="muted">…</div><button id="btn-signout-all" class="btn small ghost" style="margin-top:10px">Sign out all other devices</button></div>
       ${accountCards}
-      <div class="card"><h3>History</h3><div id="tx-list"></div></div>`;
+      <div class="card"><h3>History</h3><div id="tx-list"></div></div>
+      <div class="card"><h3>Help &amp; support</h3><div id="faq-box"></div></div>
+      <div class="card"><h3>About AGROTRADE</h3>
+        <p class="sub">AGROTRADE is a mobile-first, cash-settled price-trading venue for African agricultural commodities — maize, beans, coffee, rice and soybeans. No goods are delivered; you trade price movements only, against an automated market-making house, in your local currency.</p>
+        <p class="sub risk-note">⚠️ Trading is high-risk. Prices move fast and you can lose some or <b>all</b> of the money you put in. Never trade funds you cannot afford to lose.</p>
+        <p class="muted" style="font-size:11px">Market hours: Monday 00:00 → Saturday 00:00 (East Africa Time). Support: contact the operator via the channels given at signup.</p>
+      </div>`;
     el.dataset.tabMatch = '1';
     $('#btn-deposit').onclick = submitDeposit;
     $('#btn-withdraw').onclick = prepareWithdrawal;
@@ -940,6 +1135,63 @@ function viewWallet(el, isUpdate) {
         <div class="stat"><div class="v">${fmt(perf.bestUgx)}</div><div class="k">Best trade</div></div>
         <div class="stat"><div class="v">${fmt(perf.worstUgx)}</div><div class="k">Worst trade</div></div>
       </div>`;
+  }
+  const alloc = $('#alloc-box');
+  if (alloc) {
+    const PALETTE = ['#22c55e', '#3b82f6', '#f59e0b', '#ef4444', '#a855f7', '#14b8a6'];
+    const cash = S.user?.demo ? (S.user?.paper?.balance || 0) : (S.user?.balance || 0);
+    const pos = S.user?.demo ? (S.user?.paper?.positions || []) : (S.user?.positions || []);
+    const parts = cash > 0 ? [{ label: 'Cash', value: cash, color: PALETTE[0] }] : [];
+    pos.forEach((p) => {
+      if (!p.pair || !p.qtyBase || p.qtyBase <= 0) return;
+      const mm = S.markets.find((x) => x.id === p.pair);
+      const val = p.qtyBase * (mm ? mm.priceUgx : (p.entryUgx || 0));
+      if (val <= 0) return;
+      const ex = parts.find((x) => x.label === p.pair);
+      if (ex) ex.value += val;
+      else parts.push({ label: p.pair, value: val, color: PALETTE[parts.length % PALETTE.length] });
+    });
+    const total = parts.reduce((a, x) => a + x.value, 0);
+    if (total <= 0) alloc.innerHTML = '<div class="empty">No funds or positions yet</div>';
+    else {
+      const C = 2 * Math.PI * 48;
+      let off = 0;
+      const segs = parts.map((x) => {
+        const frac = x.value / total;
+        const seg = `<circle r="48" cx="60" cy="60" fill="none" stroke="${x.color}" stroke-width="16" stroke-dasharray="${(frac * C).toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${(-off * C).toFixed(2)}" transform="rotate(-90 60 60)"/>`;
+        off += frac;
+        return seg;
+      }).join('');
+      alloc.innerHTML = `
+        <div class="row" style="align-items:center;gap:14px">
+          <svg width="120" height="120" viewBox="0 0 120 120" style="flex:none">${segs}</svg>
+          <div style="flex:1;font-size:13px">${parts.map((x) => `<div class="row"><span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${x.color};margin-right:6px"></span>${esc(x.label)}</span><span>${((x.value / total) * 100).toFixed(1)}% • ${fmt(x.value)}</span></div>`).join('')}</div>
+        </div>`;
+    }
+  }
+  const sessBox = $('#sessions-box');
+  if (sessBox) {
+    api('auth/sessions').then((r) => {
+      const bx = $('#sessions-box');
+      if (!bx) return;
+      bx.innerHTML = r.sessions.map((s) => `
+        <div class="row" style="font-size:12px">
+          <span>${esc(String(s.ua || 'device').slice(0, 44))}<br><span class="muted">${esc(s.ip || 'unknown IP')} • ${new Date(s.createdAt).toLocaleString()}${s.current ? ' • <b class="green">this device</b>' : ''}</span></span>
+        </div>`).join('<hr class="divider"/>');
+    }).catch(() => { sessBox.textContent = '—'; });
+  }
+  const btnSo = $('#btn-signout-all');
+  if (btnSo && !btnSo.dataset.wired) {
+    btnSo.dataset.wired = '1';
+    btnSo.onclick = async () => {
+      try { const r = await api('auth/sessions/signout-all', 'POST', {}); toast(`Signed out ${r.removed} other device(s)`); renderTab('wallet', true); }
+      catch (e) { toast(e.message, true); }
+    };
+  }
+  const faq = $('#faq-box');
+  if (faq && !faq.dataset.wired) {
+    faq.dataset.wired = '1';
+    faq.innerHTML = FAQ_ITEMS.map((f) => `<div style="margin-bottom:10px"><b style="font-size:13px">${f[0]}</b><div class="muted" style="font-size:12px;margin-top:2px">${f[1]}</div></div>`).join('');
   }
   const phoneInput = $('#profile-phone');
   if (phoneInput && phoneInput.value === '' && S.user?.phone) phoneInput.value = S.user.phone;

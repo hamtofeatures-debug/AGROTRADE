@@ -373,6 +373,82 @@ console.log('re-login with fresh sample ok');
   console.log('crypto withdrawals: address/minimum gates + phrase confirm + balance hold + operator payout tx + net treasury debit ok');
 }
 
+// ---- swap quote: rate / fee / price impact / minimum received ----
+{
+  const q1 = await j('/swap/quote', 'POST', { pair: 'MAIZE-BEANS', direction: 'ugx-to-commodity', amountUgx: 500_000 }, T);
+  if (q1.error) throw new Error('swap quote failed: ' + q1.error);
+  for (const k of ['rateUgxPerUnit', 'estimatedQty', 'feePct', 'priceImpactPct', 'minReceivedQty']) if (!(k in q1)) throw new Error('swap quote missing ' + k);
+  if (!(q1.minReceivedQty < q1.estimatedQty)) throw new Error('min received must be below estimate');
+  const q2 = await j('/swap/quote', 'POST', { pair: 'MAIZE-BEANS', direction: 'commodity-to-ugx', amountUgx: 2_000 }, T);
+  if (q2.error || !('minReceivedUgx' in q2)) throw new Error('sell-side swap quote failed: ' + JSON.stringify(q2));
+  console.log('swap quote: rate/fee/price-impact/min-received ok (buy + sell side)');
+}
+
+// ---- smart orders over HTTP: preview, guards, guarded execute, patient intent ----
+{
+  const pv = await j('/intents/preview', 'POST', { marketId: 'MAIZE-BEANS', side: 'long', notionalUgx: 100_000 }, T);
+  if (pv.error || !pv.withinLimits) throw new Error('intent preview failed: ' + JSON.stringify(pv));
+  const blocked = await j('/intents/preview', 'POST', { marketId: 'MAIZE-BEANS', side: 'long', notionalUgx: 100_000, limitPriceUgx: 1 }, T);
+  if (blocked.withinLimits !== false || !blocked.problems.length) throw new Error('worst-price guard must flag problems');
+  const ex = await j('/intents/execute', 'POST', { marketId: 'MAIZE-BEANS', side: 'long', notionalUgx: 100_000, maxSlippagePct: 5 }, T);
+  if (ex.error || !(ex.result.avgPriceUgx > 0)) throw new Error('intent execute failed: ' + JSON.stringify(ex));
+  const pat = await j('/intents', 'POST', { marketId: 'MAIZE-BEANS', side: 'short', notionalUgx: 20_000, hours: 1 }, T);
+  if (pat.error || pat.intent.status !== 'active') throw new Error('patient intent create failed: ' + JSON.stringify(pat));
+  const list = await j('/intents', 'GET', null, T);
+  if (!list.intents.some((x) => x.id === pat.intent.id)) throw new Error('patient intent must be listed');
+  const cx = await j(`/intents/${pat.intent.id}/cancel`, 'POST', {}, T);
+  if (cx.error || cx.intent.status !== 'cancelled') throw new Error('intent cancel failed: ' + JSON.stringify(cx));
+  console.log('smart orders API: preview + worst-price guard + guarded execute + patient create/cancel ok');
+}
+
+// ---- price protection over HTTP: cap quote -> buy -> listed ----
+{
+  const body = { marketId: 'COFFEE-RICE', kind: 'cap', notionalUgx: 200_000, strikePct: 110, depthPct: 25, days: 30 };
+  const q = await j('/protect/quote', 'POST', body, T);
+  if (q.error || !(q.premiumUgx > 0) || !(q.maxPayoutUgx > 0)) throw new Error('protect quote failed: ' + JSON.stringify(q));
+  const b = await j('/protect/buy', 'POST', body, T);
+  if (b.error || b.protection.status !== 'active') throw new Error('protect buy failed: ' + JSON.stringify(b));
+  const list = await j('/protect', 'GET', null, T);
+  if (!list.protections.some((p) => p.id === b.protection.id)) throw new Error('protection must be listed');
+  console.log('protection API: cap quote -> buy (max payout', b.protection.maxPayoutUgx, ') -> listed ok');
+}
+
+// ---- security: sessions list + sign out all other devices ----
+{
+  const T2 = await loginAs('joseph', USER_PHRASE);
+  const sess = await j('/auth/sessions', 'GET', null, T2);
+  if (!sess.sessions || sess.sessions.length < 2) throw new Error('two logins must produce two sessions');
+  if (!sess.sessions.some((x) => x.current)) throw new Error('current device must be marked');
+  const so = await j('/auth/sessions/signout-all', 'POST', {}, T2);
+  if (so.error || !(so.removed >= 1)) throw new Error('signout-all failed: ' + JSON.stringify(so));
+  const dead = await j('/me', 'GET', null, T);
+  if (!dead.error) throw new Error('old token must be invalid after signout-all');
+  const alive = await j('/me', 'GET', null, T2);
+  if (alive.error) throw new Error('current device token must survive signout-all');
+  T = T2;
+  console.log('security: session list + sign-out-all (current device survives) ok');
+}
+
+// ---- markets payload: multi-timeframe candles ----
+{
+  const mk = await j('/markets');
+  const mm = mk.markets.find((x) => x.id === 'MAIZE-BEANS');
+  if (!Array.isArray(mm.hourCandles) || !mm.hourCandles.length) throw new Error('hourCandles missing');
+  if (!Array.isArray(mm.dayCandles) || !mm.dayCandles.length) throw new Error('dayCandles missing');
+  console.log('markets payload: hourCandles', mm.hourCandles.length, '+ dayCandles', mm.dayCandles.length, 'ok');
+}
+
+// ---- engine-level: protection settle, patient slices, swap guard (isolated state) ----
+{
+  const { spawnSync } = await import('child_process');
+  const r = spawnSync(process.execPath, [new URL('./engine-smoke.js', import.meta.url).pathname], {
+    env: { ...process.env, ENGINE_SMOKE_STATE: '/tmp/agro-engine-smoke-state.json' },
+    encoding: 'utf8',
+  });
+  if (r.status !== 0) throw new Error('engine smoke failed:\n' + (r.stdout || '') + (r.stderr || ''));
+  console.log('engine-level: protection settle + patient slices + swap slippage guard ok');
+}
+
 // ---- PWA assets served ----
 {
   const man = await fetch(`http://localhost:${process.env.PORT || 3111}/manifest.webmanifest`);
