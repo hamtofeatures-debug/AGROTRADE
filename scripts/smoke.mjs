@@ -45,6 +45,18 @@ const USER_EMAIL = 'joseph@example.com';
 const USER_PASS = 'harvest1234';
 console.log('registered; Main wallet phrase issued once:', reg.phrase.join(' '), '... currency:', reg.currency, 'loc:', reg.locStatus, 'via', reg.locSource);
 
+// --- availability check: new users see "already registered" while typing ---
+{
+  const taken = await j('/auth/availability?username=joseph&email=joseph@example.com');
+  if (taken.username?.ok !== false || !/already registered/i.test(taken.username?.reason || '')) throw new Error('taken username must be reported, got ' + JSON.stringify(taken.username));
+  if (taken.email?.ok !== false || !/already registered/i.test(taken.email?.reason || '')) throw new Error('taken email must be reported, got ' + JSON.stringify(taken.email));
+  const free = await j('/auth/availability?username=farmer_new&email=farmer_new@example.com');
+  if (free.username?.ok !== true || free.email?.ok !== true) throw new Error('free username/email must be reported available, got ' + JSON.stringify(free));
+  const bad = await j('/auth/availability?username=x');
+  if (bad.username?.ok !== false) throw new Error('short username must be flagged, got ' + JSON.stringify(bad.username));
+  console.log('availability: taken username/email flagged, free ones pass ok');
+}
+
 // location mismatch is blocked until overridden
 {
   const mis = await j('/auth/register', 'POST', { username: 'mismatchuser', email: 'mismatch@example.com', password: 'harvest1234', country: 'UG', tz: 'America/New_York' });

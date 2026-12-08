@@ -2422,6 +2422,43 @@ document.querySelectorAll('.nav-btn').forEach((b) => b.onclick = () => setTab(b.
 $('#auth-username').addEventListener('keydown', (e) => { if (e.key === 'Enter') register(); });
 $('#reg-password').addEventListener('keydown', (e) => { if (e.key === 'Enter') register(); });
 
+let _availTimer = 0;
+let _availSeq = 0;
+async function checkAvailability() {
+  const seq = ++_availSeq;
+  const uh = $('#username-hint');
+  const eh = $('#email-hint');
+  const username = $('#auth-username').value.trim().toLowerCase();
+  const email = $('#reg-email').value.trim().toLowerCase();
+  const q = [];
+  if (username.length >= 3) q.push(`username=${encodeURIComponent(username)}`);
+  if (email.includes('@') && email.includes('.')) q.push(`email=${encodeURIComponent(email)}`);
+  if (!q.length) {
+    if (uh) { uh.textContent = ''; uh.style.color = ''; }
+    if (eh) { eh.textContent = ''; eh.style.color = ''; }
+    return;
+  }
+  clearTimeout(_availTimer);
+  _availTimer = setTimeout(async () => {
+    try {
+      const r = await api(`auth/availability?${q.join('&')}`);
+      if (seq !== _availSeq) return;
+      if (uh) {
+        const v = r.username;
+        uh.textContent = v ? `${v.ok ? '\u2705' : '\u274c'} ${v.reason}` : '';
+        uh.style.color = v && !v.ok ? '#ef4444' : '';
+      }
+      if (eh) {
+        const v = r.email;
+        eh.textContent = v ? `${v.ok ? '\u2705' : '\u274c'} ${v.reason}` : '';
+        eh.style.color = v && !v.ok ? '#ef4444' : '';
+      }
+    } catch (_) { /* hints stay silent when the check fails */ }
+  }, 400);
+}
+$('#auth-username').addEventListener('input', checkAvailability);
+$('#reg-email').addEventListener('input', checkAvailability);
+
 async function boot() {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
