@@ -33,12 +33,10 @@ Rice and Soybeans — in three markets:
    must pick the detected country or explicitly confirm your choice.
 2. **Write the phrase on paper.** It is your password. It is shown **once** and cannot
    be recovered. Every login asks for 3 random words from it — so will every withdrawal.
-3. **Deposit** — open the Wallet tab and choose a method:
-   - **📱 Mobile Money** — send to the operator's number and submit the transaction ID.
-     Enter the amount in **your currency**; the app converts it (fixed rates are set by
-     the operator). When the operator confirms receipt, your balance is credited.
-   - **₿ Crypto** (for users outside Uganda, e.g. paying from Binance, OKX or any
-     wallet) — see *Depositing with crypto* below.
+3. **Deposit** — open the Wallet tab. Deposits are **crypto only**: send USDT to the
+   operator's address on **BNB Chain (BEP20)**, **X Layer** or **Solana** and submit the
+   transaction hash (TxID). The operator verifies it on the blockchain and credits your
+   balance (converted at the live USD rate). See *Depositing with crypto* below.
 4. **Read the markets** — the Markets tab shows live prices, 24-hour change, volume,
    and the current spread. Market prices are quoted in UGX; your balance, deposits,
    withdrawals and amounts you type are in **your currency** with a UGX equivalent shown.
@@ -159,16 +157,15 @@ your win rate looks respectable.
 
 ## 8. Withdrawing your money
 
-1. Wallet → **Withdraw** — choose a method:
-   - **📱 Mobile Money** — enter amount and your mobile money number.
-   - **₿ Crypto wallet** — enter the amount in USD and **your own wallet address**
-     (USDT or BTC — the address must match the asset's network, e.g. a TRON address
-     for USDT-TRC20). A 1% network fee is deducted; the app shows what you receive.
-     Minimum 10 USD.
+1. Wallet → **Withdraw** — payouts are **crypto only**:
+   - Choose the asset (USDT on BNB Chain, X Layer or Solana), enter the amount in USD
+     and **your own wallet address** (the address must match the network, e.g. an EVM
+     address for BNB Chain / X Layer or a Solana address for USDT-SOL). A 1% network
+     fee is deducted; the app shows what you receive. Minimum 10 USD.
 2. **Confirm with your phrase** — type the 3 requested words. This proves it's you.
-3. The operator pays you from the Admin Treasury (mobile money or on-chain transfer)
-   and approves the payout. Crypto payouts show a transaction link you can follow on
-   the block explorer. Payouts are manual and can take time — plan ahead.
+3. The operator pays your USDT on-chain from the Admin Treasury and approves the
+   payout. Crypto payouts show a transaction link you can follow on the block
+   explorer. Payouts are manual and can take time — plan ahead.
 
 **Address safety:** if you paste a wrong address, the funds cannot be recovered —
 blockchain payments are irreversible. Always copy the address from your wallet app,
@@ -197,7 +194,7 @@ never type it from memory, and check the first and last characters after pasting
 3. Always set a stop-loss.
 4. Don't chase losses. Prices can keep falling after you're out.
 5. Understand spread + impact before trading frequently.
-6. Withdraw profits to mobile money instead of leaving them in the market.
+6. Withdraw profits to your crypto wallet instead of leaving them in the market.
 
 ---
 

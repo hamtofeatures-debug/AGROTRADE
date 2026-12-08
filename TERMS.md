@@ -83,16 +83,18 @@ not liable for losses from unauthorised access using your phrase.
 
 ## 6. Deposits and withdrawals
 
-6.1 **Deposits:** you send mobile money to the operator's number and submit the
-transaction ID. Funds are credited **only after the operator verifies and approves**.
-Unverifiable or mismatched transaction IDs may be rejected.
+6.1 **Deposits:** you send cryptocurrency (USDT on BNB Chain, X Layer or Solana) to the
+operator's posted address and submit the transaction hash. Funds are credited **only
+after the operator verifies and approves** the transaction on-chain. Unverifiable or
+mismatched transaction hashes may be rejected.
 
 6.2 **Withdrawals:** requests are confirmed with your phrase, then **paid manually by
 the operator from the Admin Treasury and approved in the system**. Processing is not
 instant; timelines are not guaranteed. Withdrawal attempts with incorrect phrase words
 are rejected.
 
-6.3 Minimums: 1,000 UGX per deposit, 5,000 UGX per withdrawal (subject to change).
+6.3 Minimums: 5 USD per crypto deposit, 10 USD per crypto withdrawal (subject to
+change, plus a network fee on payouts).
 
 6.4 The operator may pause, delay, or suspend deposits and withdrawals for maintenance,
 security, investigations, legal requirements, or risk management.

@@ -1288,42 +1288,22 @@ function viewWallet(el, isUpdate) {
       </div>` : `
       <div class="card">
         <h3>Deposit</h3>
-        <div class="seg" id="dep-method-seg"><button data-dm="momo" class="active">📱 Mobile Money</button><button data-dm="crypto">₿ Crypto (Binance, OKX, wallets)</button></div>
-        <div id="dep-momo">
-        <p class="sub">Send money to the operator's mobile money number, then submit the transaction ID. The operator confirms and your account is credited.</p>
-        <div class="field" style="margin-top:10px"><label>Amount (<span class="dep-cur">UGX</span>)</label><input id="dep-amount" type="number" inputmode="numeric" placeholder="100000" /><div class="muted" style="font-size:11px;margin-top:4px" id="dep-hint"></div></div>
-        <div class="field"><label>Network</label>
-          <div class="seg"><button data-net="mtn" class="active">MTN MoMo</button><button data-net="airtel">Airtel Money</button></div>
-        </div>
-        <div class="field"><label>Transaction ID</label><input id="dep-txid" placeholder="e.g. CP7G1X9K2Q" /></div>
-        </div>
-        <div id="dep-crypto" class="hidden">
-        <p class="sub">Send USDT or BTC from Binance, OKX or any wallet to the address below, then paste the transaction hash (TxID). Verified on-chain deposits credit <b>instantly</b>.</p>
+        <p class="sub">Send USDT from Binance, OKX or any wallet to the address below (BNB Chain, X Layer or Solana), then paste the transaction hash (TxID). The operator verifies it on the blockchain and your account is credited.</p>
         <div class="field" style="margin-top:10px"><label>Asset</label><div class="seg" id="dep-asset-seg"></div></div>
         <div class="field"><label>Deposit address</label><div class="row"><code id="dep-addr" style="font-size:11px;word-break:break-all">—</code><button id="btn-copy-addr" class="btn small ghost">Copy</button></div><div class="muted" style="font-size:11px;margin-top:4px" id="dep-asset-note"></div></div>
         <div class="field"><label>Amount you sent (USD)</label><input id="dep-usd" type="number" step="any" inputmode="decimal" placeholder="50" /></div>
         <div class="field"><label>Transaction hash (TxID)</label><input id="dep-hash" placeholder="paste the full TxID" /></div>
         <div class="muted" id="dep-crypto-note" style="font-size:11px"></div>
-        </div>
         <button id="btn-deposit" class="btn primary">Submit deposit</button>
         <div id="my-deposits" style="margin-top:10px"></div>
       </div>
       <div class="card">
         <h3>Withdraw</h3>
-        <p class="sub">For your security, sending money is confirmed with words from your secret phrase. The operator then pays you from the Admin Treasury.</p>
-        <div class="seg" id="wd-method-seg"><button data-wm="momo" class="active">📱 Mobile Money</button><button data-wm="crypto">₿ Crypto wallet</button></div>
-        <div id="wd-form">
-          <div class="field" style="margin-top:10px"><label>Amount (<span class="wd-cur">UGX</span>)</label><input id="wd-amount" type="number" inputmode="numeric" placeholder="50000" /><div class="muted" style="font-size:11px;margin-top:4px" id="wd-hint"></div></div>
-          <div class="field"><label>Mobile money number (with country code)</label><input id="wd-phone" inputmode="tel" placeholder="25677xxxxxxx / 2547xxxxxxxx" /></div>
-          <button id="btn-withdraw" class="btn ghost">Continue — verify with phrase</button>
-        </div>
-        <div id="wd-crypto" class="hidden">
-          <p class="sub">Get paid in USDT or BTC straight to your own wallet (Binance, OKX, Trust, any address on that network).</p>
-          <div class="field" style="margin-top:10px"><label>Asset</label><div class="seg" id="wd-asset-seg"></div></div>
-          <div class="field"><label>Your wallet address (must match the network)</label><input id="wd-addr" placeholder="paste your address" style="font-size:12px" /></div>
-          <div class="field"><label>Amount (USD)</label><input id="wd-usd" type="number" step="any" inputmode="decimal" placeholder="50" /><div class="muted" style="font-size:11px;margin-top:4px" id="wd-crypto-note"></div></div>
-          <button id="btn-withdraw-crypto" class="btn ghost">Continue — verify with phrase</button>
-        </div>
+        <p class="sub">For your security, sending money is confirmed with words from your secret phrase. The operator then pays your USDT on-chain from the Admin Treasury.</p>
+        <div class="field" style="margin-top:10px"><label>Asset</label><div class="seg" id="wd-asset-seg"></div></div>
+        <div class="field"><label>Your wallet address (must match the network)</label><input id="wd-addr" placeholder="paste your address" style="font-size:12px" /></div>
+        <div class="field"><label>Amount (USD)</label><input id="wd-usd" type="number" step="any" inputmode="decimal" placeholder="50" /><div class="muted" style="font-size:11px;margin-top:4px" id="wd-crypto-note"></div></div>
+        <button id="btn-withdraw-crypto" class="btn ghost">Continue — verify with phrase</button>
         <div id="wd-confirm" class="hidden"></div>
         <div id="my-withdrawals" style="margin-top:10px"></div>
       </div>`;
@@ -1347,30 +1327,12 @@ function viewWallet(el, isUpdate) {
       <div class="card"><h3>History</h3><div id="tx-list"></div></div>`;
     el.dataset.tabMatch = '1';
     $('#btn-deposit').onclick = submitDeposit;
-    $('#btn-withdraw').onclick = prepareWithdrawal;
     $('#btn-withdraw-crypto').onclick = prepareWithdrawal;
     $('#btn-save-phone').onclick = savePhone;
-    el.querySelectorAll('[data-wm]').forEach((b) => {
-      b.onclick = () => {
-        el.querySelectorAll('[data-wm]').forEach((x) => x.classList.toggle('active', x === b));
-        const cm = b.dataset.wm === 'crypto';
-        $('#wd-form').classList.toggle('hidden', cm);
-        $('#wd-crypto').classList.toggle('hidden', !cm);
-        if (cm) loadWdCryptoAssets();
-      };
-    });
-    el.querySelectorAll('[data-net]').forEach((b) => {
-      b.onclick = () => el.querySelectorAll('[data-net]').forEach((x) => x.classList.toggle('active', x === b));
-    });
-    el.querySelectorAll('[data-dm]').forEach((b) => {
-      b.onclick = () => {
-        el.querySelectorAll('[data-dm]').forEach((x) => x.classList.toggle('active', x === b));
-        const crypto = b.dataset.dm === 'crypto';
-        $('#dep-momo').classList.toggle('hidden', crypto);
-        $('#dep-crypto').classList.toggle('hidden', !crypto);
-        if (crypto) loadCryptoAssets();
-      };
-    });
+    if (!S.user?.demo) {
+      loadCryptoAssets();
+      loadWdCryptoAssets();
+    }
     S.depAsset = S.depAsset || null;
   }
   if (!S.user?.demo) renderRefBox();
@@ -1581,55 +1543,31 @@ async function loadWdCryptoAssets() {
 }
 
 async function submitDeposit() {
-  const cryptoMode = $('#dep-crypto') && !$('#dep-crypto').classList.contains('hidden');
-  if (cryptoMode) {
-    const asset = S.depAsset;
-    const amountUsd = Number($('#dep-usd').value);
-    const txHash = $('#dep-hash').value.trim();
-    if (!asset) return toast('Choose an asset', true);
-    if (!(amountUsd >= 5)) return toast('Minimum crypto deposit is 5 USD', true);
-    if (txHash.length < 10) return toast('Paste the full transaction hash (TxID)', true);
-    try {
-      const r = await api('deposits', 'POST', { method: 'crypto', asset, amountUsd, txHash });
-      toast(r.deposit.status === 'approved' ? '✅ Verified on-chain — credited instantly' : 'Deposit submitted — verifying on the blockchain');
-      $('#dep-usd').value = ''; $('#dep-hash').value = '';
-      renderTab('wallet', true);
-    } catch (e) { toast(e.message, true); }
-    return;
-  }
-  const amount = toUgx(Number($('#dep-amount').value));
-  const txId = $('#dep-txid').value.trim();
-  const network = $('#main-screen [data-net].active')?.dataset.net || 'mtn';
+  const asset = S.depAsset;
+  const amountUsd = Number($('#dep-usd').value);
+  const txHash = $('#dep-hash').value.trim();
+  if (!asset) return toast('Choose an asset', true);
+  if (!(amountUsd >= 5)) return toast('Minimum crypto deposit is 5 USD', true);
+  if (txHash.length < 10) return toast('Paste the full transaction hash (TxID)', true);
   try {
-    await api('deposits', 'POST', { amountUgx: amount, network, txId });
-    toast('Deposit submitted — awaiting operator confirmation');
-    $('#dep-amount').value = ''; $('#dep-txid').value = '';
+    const r = await api('deposits', 'POST', { method: 'crypto', asset, amountUsd, txHash });
+    toast('Deposit submitted — the operator is verifying it on the blockchain');
+    $('#dep-usd').value = ''; $('#dep-hash').value = '';
     renderTab('wallet', true);
   } catch (e) { toast(e.message, true); }
 }
 
 async function prepareWithdrawal() {
-  const cryptoMode = $('#wd-crypto') && !$('#wd-crypto').classList.contains('hidden');
-  if (cryptoMode) {
-    const asset = S.wdAsset;
-    const address = $('#wd-addr').value.trim();
-    const amountUsd = Number($('#wd-usd').value);
-    if (!asset) return toast('Choose an asset', true);
-    if (address.length < 20) return toast('Paste your wallet address', true);
-    if (!(amountUsd >= 10)) return toast('Minimum crypto withdrawal is 10 USD', true);
-    try {
-      const r = await api('withdrawals/prepare', 'POST', { method: 'crypto', asset, address, amountUsd });
-      S.wdTxn = { txnId: r.txnId, crypto: true };
-      showWdConfirm(r, `sending ${amountUsd} USD in ${asset} to <code style="font-size:11px">${esc(address)}</code>`);
-    } catch (e) { toast(e.message, true); }
-    return;
-  }
-  const amount = toUgx(Number($('#wd-amount').value));
-  const phone = $('#wd-phone').value.trim();
+  const asset = S.wdAsset;
+  const address = $('#wd-addr').value.trim();
+  const amountUsd = Number($('#wd-usd').value);
+  if (!asset) return toast('Choose an asset', true);
+  if (address.length < 20) return toast('Paste your wallet address', true);
+  if (!(amountUsd >= 10)) return toast('Minimum crypto withdrawal is 10 USD', true);
   try {
-    const r = await api('withdrawals/prepare', 'POST', { amountUgx: amount, phone });
-    S.wdTxn = { txnId: r.txnId, amount, phone };
-    showWdConfirm(r, `sending ${money(amount)} to ${esc(r.phone || phone)}`);
+    const r = await api('withdrawals/prepare', 'POST', { method: 'crypto', asset, address, amountUsd });
+    S.wdTxn = { txnId: r.txnId, crypto: true };
+    showWdConfirm(r, `sending ${amountUsd} USD in ${asset} to <code style="font-size:11px">${esc(address)}</code>`);
   } catch (e) { toast(e.message, true); }
 }
 
@@ -1664,9 +1602,6 @@ async function confirmWithdrawal() {
     const conf = $('#wd-confirm');
     conf.classList.add('hidden');
     conf.innerHTML = '';
-    $('#wd-form').classList.remove('hidden');
-    $('#wd-crypto').classList.add('hidden');
-    $('#wd-amount').value = ''; $('#wd-phone').value = '';
     $('#wd-addr').value = ''; $('#wd-usd').value = '';
     refreshMe();
   } catch (e) {
@@ -1700,7 +1635,7 @@ function viewAdmin(el, isUpdate) {
           <span><input id="feed-poll" type="number" min="2000" step="500" style="width:110px" /><button id="btn-feed-poll" class="btn small primary">Set</button></span>
         </div>
       </div>
-      <div class="card"><h3>₿ Crypto deposit wallets</h3><p class="sub">Paste your own receiving addresses. Users on Binance, OKX or any wallet send here and submit the TxID; USDT-TRC20 and BTC are auto-verified on-chain.</p><div id="admin-wallets"></div><button id="btn-save-wallets" class="btn primary" style="margin-top:8px">Save addresses</button><div id="autopay-status" class="muted" style="font-size:11px;margin-top:8px"></div></div>
+      <div class="card"><h3>₿ Crypto deposit wallets</h3><p class="sub">Receiving addresses for BNB Chain (BEP20), X Layer and Solana are built in — users send USDT here and submit the TxID; you verify and approve each deposit in Watchtower.</p><div id="admin-wallets"></div><button id="btn-save-wallets" class="btn primary" style="margin-top:8px">Save addresses</button><div id="autopay-status" class="muted" style="font-size:11px;margin-top:8px"></div></div>
       <div class="card"><h3>Pending deposits</h3><div id="admin-deposits"></div></div>
       <div class="card"><h3>Pending withdrawals</h3><div id="admin-withdrawals"></div></div>
       <div class="card"><h3>ID verifications (KYC)</h3><div id="admin-kyc"></div></div>
@@ -1922,7 +1857,7 @@ async function autoPayWithdrawal(id) {
 async function reviewWithdrawal(id, approve) {
   let txId;
   if (approve) {
-    txId = prompt('Payout TxID (paste after sending on-chain — optional, Mobile Money payouts can leave blank):');
+    txId = prompt('Payout TxID (paste after sending on-chain — optional, can leave blank):');
     if (txId === null) return;
   }
   try { await api(`admin/withdrawals/${id}/review`, 'POST', { approve, txId }); toast(approve ? 'Withdrawal paid from treasury' : 'Withdrawal rejected & refunded'); renderTab('admin', true); }

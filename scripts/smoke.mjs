@@ -91,8 +91,10 @@ console.log('market forced open for tests');
 let m = await j('/markets');
 console.log('markets:', m.markets.map((x) => `${x.id}=${x.priceUgx} theta=${x.thetaUgx}`).join(', '));
 
-// deposit flow
-await j('/deposits', 'POST', { amountUgx: 5_000_000, network: 'mtn', txId: 'CP7G1X9K2Q' }, T);
+// deposit flow (crypto only — BNB Chain BEP20)
+const wall = await j('/wallets', 'GET', null, T);
+const depUsd = +(5_000_000 / wall.usdUgx).toFixed(2);
+await j('/deposits', 'POST', { method: 'crypto', asset: 'USDT-BEP20', amountUsd: depUsd, txHash: 'SMOKEDEPOSITTXHASH01' }, T);
 const dlist = await j('/admin/deposits', 'GET', null, A);
 const dep = dlist.deposits.find((d) => d.status === 'pending');
 await j(`/admin/deposits/${dep.id}/review`, 'POST', { approve: true }, A);
@@ -122,14 +124,15 @@ console.log('vault join:', (await j('/vaults/range-income/join', 'POST', { amoun
 const al = await j('/alerts', 'POST', { pair: 'MAIZE-BEANS', direction: 'below', priceUgx: 1 }, T);
 console.log('alert created:', al.alert.status);
 
-// --- withdrawal requires phrase words ---
-const wdPrep = await j('/withdrawals/prepare', 'POST', { amountUgx: 100_000, phone: '256771234567' }, T);
+// --- withdrawal requires phrase words (crypto payout) ---
+const WD_ADDR = '0x1111111111111111111111111111111111111111';
+const wdPrep = await j('/withdrawals/prepare', 'POST', { method: 'crypto', asset: 'USDT-BEP20', address: WD_ADDR, amountUsd: 30 }, T);
 if (wdPrep.error) throw new Error('withdraw prepare: ' + wdPrep.error);
 console.log('withdrawal challenge issued for words', wdPrep.positions.join(', '));
 const wdBad = await j('/withdrawals/confirm', 'POST', { txnId: wdPrep.txnId, words: wdPrep.positions.map(() => 'nope') }, T);
 if (!wdBad.error) throw new Error('withdrawal with wrong words must fail');
 console.log('wrong-words withdrawal rejected:', wdBad.error);
-const wdPrep2 = await j('/withdrawals/prepare', 'POST', { amountUgx: 100_000, phone: '256771234567' }, T);
+const wdPrep2 = await j('/withdrawals/prepare', 'POST', { method: 'crypto', asset: 'USDT-BEP20', address: WD_ADDR, amountUsd: 30 }, T);
 const wdOk = await j('/withdrawals/confirm', 'POST', { txnId: wdPrep2.txnId, words: wdPrep2.positions.map((p) => USER_PHRASE[p - 1]) }, T);
 if (wdOk.error) throw new Error('withdraw confirm: ' + wdOk.error);
 console.log('withdrawal confirmed with phrase, status:', wdOk.withdrawal.status);
@@ -257,7 +260,7 @@ console.log('re-login with fresh sample ok');
   if (dme.user.demo !== true) throw new Error('/me must carry demo flag');
   const dOrder = await j('/paper/order', 'POST', { pair: 'MAIZE-BEANS', side: 'short', notionalUgx: 50_000, leverage: 2 }, dlog.token);
   if (!dOrder.position) throw new Error('demo paper order failed: ' + JSON.stringify(dOrder));
-  const dDep = await j('/deposits', 'POST', { amountUgx: 100_000, network: 'mtn', txId: 'DEMO123456' }, dlog.token);
+  const dDep = await j('/deposits', 'POST', { method: 'crypto', asset: 'USDT-BEP20', amountUsd: 5, txHash: 'SMOKEMOMOBLOCKED01' }, dlog.token);
   if (!dDep.error || !/Demo/.test(dDep.error)) throw new Error('demo deposit must be blocked, got: ' + JSON.stringify(dDep));
   const dChal = await j('/auth/challenge', 'POST', { username: 'demo_joseph' });
   if (!dChal.error || !/demo/.test(dChal.error)) throw new Error('demo phrase login must be blocked, got: ' + JSON.stringify(dChal));
@@ -322,23 +325,23 @@ console.log('re-login with fresh sample ok');
 
 // ---- crypto deposits: addresses, request, offline gate, manual admin approval ----
 {
-  const nonAdmin = await j('/admin/wallets', 'POST', { wallets: { 'USDT-TRC20': 'TFakeOperatorAddress123' } }, T);
+  const nonAdmin = await j('/admin/wallets', 'POST', { wallets: { 'USDT-BEP20': '0x9F2A24736Ab8eC88A3Dc0dd2d4BDF52e8b134F89' } }, T);
   if (!nonAdmin.error) throw new Error('admin/wallets must be admin-only');
-  const setW = await j('/admin/wallets', 'POST', { wallets: { 'USDT-TRC20': 'TFakeOperatorAddress123', 'BTC': 'bc1qexampleoperatoraddress000' } }, A);
-  if (setW.error || !setW.wallets['USDT-TRC20']) throw new Error('admin wallet save failed: ' + JSON.stringify(setW));
+  const setW = await j('/admin/wallets', 'POST', { wallets: { 'USDT-BEP20': '0x9F2A24736Ab8eC88A3Dc0dd2d4BDF52e8b134F89', 'USDT-SOL': 'HmjXxw4iu84yyCy25tJ9Sx8n55o564ELh8KjGphAzvPk' } }, A);
+  if (setW.error || !setW.wallets['USDT-BEP20']) throw new Error('admin wallet save failed: ' + JSON.stringify(setW));
   const w = await j('/wallets', 'GET', null, T);
-  if (!w.assets?.some((a) => a.id === 'USDT-TRC20' && a.address)) throw new Error('wallets must expose TRC20 address');
+  if (!w.assets?.some((a) => a.id === 'USDT-BEP20' && a.address)) throw new Error('wallets must expose BEP20 address');
   if (typeof w.usdUgx !== 'number') throw new Error('wallets must expose usdUgx');
   const creg = await j('/auth/register', 'POST', { username: 'cryptouser', country: 'UG', tz: 'Africa/Kampala' });
   if (creg.error) throw new Error('cryptouser register failed: ' + creg.error);
   const CT = await loginAs('cryptouser', creg.phrase);
   const balBefore = (await j('/me', 'GET', null, CT)).user.balance;
-  const cd = await j('/deposits', 'POST', { method: 'crypto', asset: 'USDT-TRC20', amountUsd: 5, txHash: 'SMOKEFAKETXHASH0001' }, CT);
+  const cd = await j('/deposits', 'POST', { method: 'crypto', asset: 'USDT-BEP20', amountUsd: 5, txHash: 'SMOKEFAKETXHASH0001' }, CT);
   if (cd.error) throw new Error('crypto deposit failed: ' + cd.error);
   if (cd.deposit.status !== 'pending') throw new Error('offline crypto deposit must stay pending');
   if (Math.abs(cd.deposit.amount - 5 * w.usdUgx) > 1) throw new Error('crypto amountUgx must be usd*rate');
   if (!cd.deposit.explorer) throw new Error('explorer link missing');
-  const dup = await j('/deposits', 'POST', { method: 'crypto', asset: 'USDT-TRC20', amountUsd: 5, txHash: 'SMOKEFAKETXHASH0001' }, CT);
+  const dup = await j('/deposits', 'POST', { method: 'crypto', asset: 'USDT-BEP20', amountUsd: 5, txHash: 'SMOKEFAKETXHASH0001' }, CT);
   if (!dup.error || !/already used/.test(dup.error)) throw new Error('dup txHash must be rejected');
   const appr = await j(`/admin/deposits/${cd.deposit.id}/review`, 'POST', { approve: true }, A);
   if (appr.error) throw new Error('manual crypto approval failed: ' + JSON.stringify(appr));
@@ -349,12 +352,12 @@ console.log('re-login with fresh sample ok');
 
 // ---- crypto withdrawals: prepare (phrase challenge) -> confirm -> operator pays on-chain & approves ----
 {
-  const badAddr = await j('/withdrawals/prepare', 'POST', { method: 'crypto', asset: 'USDT-TRC20', address: 'not-a-real-address', amountUsd: 10 }, T);
+  const badAddr = await j('/withdrawals/prepare', 'POST', { method: 'crypto', asset: 'USDT-BEP20', address: 'not-a-real-address', amountUsd: 10 }, T);
   if (!badAddr.error) throw new Error('invalid address must be rejected at prepare');
-  const tooSmall = await j('/withdrawals/prepare', 'POST', { method: 'crypto', asset: 'USDT-TRC20', address: 'TUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU', amountUsd: 5 }, T);
+  const tooSmall = await j('/withdrawals/prepare', 'POST', { method: 'crypto', asset: 'USDT-BEP20', address: '0x2222222222222222222222222222222222222222', amountUsd: 5 }, T);
   if (!tooSmall.error || !/10 USD/.test(tooSmall.error)) throw new Error('crypto withdrawal minimum must be enforced');
   const me0 = await j('/me', 'GET', null, T);
-  const prep = await j('/withdrawals/prepare', 'POST', { method: 'crypto', asset: 'USDT-TRC20', address: 'TUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU', amountUsd: 10 }, T);
+  const prep = await j('/withdrawals/prepare', 'POST', { method: 'crypto', asset: 'USDT-BEP20', address: '0x2222222222222222222222222222222222222222', amountUsd: 10 }, T);
   if (prep.error) throw new Error('crypto wd prepare failed: ' + prep.error);
   const words = prep.positions.map((p) => USER_PHRASE[p - 1]);
   const conf = await j('/withdrawals/confirm', 'POST', { txnId: prep.txnId, words }, T);

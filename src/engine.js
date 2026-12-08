@@ -60,6 +60,11 @@ const PRICE_BACKOFF_MAX_MS = 5 * 60_000; // on repeated failures, slow down to 5
 const CRYPTO_ASSETS = require('./chaincheck').ASSETS;
 const { isValidAddress } = require('./chaincheck');
 const CRYPTO_WITHDRAW_MIN_USD = 10;      // network fees make tiny crypto payouts wasteful
+const DEFAULT_CRYPTO_WALLETS = {
+  'USDT-BEP20': '0x9F2A24736Ab8eC88A3Dc0dd2d4BDF52e8b134F89',
+  'USDT-XLAYER': '0x9F2A24736Ab8eC88A3Dc0dd2d4BDF52e8b134F89',
+  'USDT-SOL': 'HmjXxw4iu84yyCy25tJ9Sx8n55o564ELh8KjGphAzvPk',
+};
 const CRYPTO_WITHDRAW_FEE_PCT = 1;       // covers the operator's on-chain network fee + spread; kept by treasury
 
 // ---- trading hours: open Monday 00:00, close Saturday 00:00 (East Africa Time) ----
@@ -1278,36 +1283,11 @@ class Engine {
     return (KYC_LIMITS_UGX[user.kycLevel || 0] || KYC_LIMITS_UGX[0])[kind];
   }
 
-  requestDeposit(user, { amountUgx, network, txId }) {
-    if (user.demo) return { error: 'Demo accounts cannot move real money — create a real account to deposit' };
-    const amount = round(Number(amountUgx) || 0, 2);
-    if (amount < 1000) return { error: 'Minimum deposit is 1,000 UGX' };
-    const cap = this.kycLimitUgx(user, 'deposit');
-    if (this.dailyFlowUgx(user, 'deposit') + amount > cap) {
-      return { error: `Daily deposit limit for your verification level is ${fmtFee(cap)} UGX. Verify your ID in the Wallet tab to raise it.` };
-    }
-    if (!txId || String(txId).trim().length < 4) return { error: 'Enter the mobile money transaction ID' };
-    const d = {
-      id: newId('dep'),
-      userId: user.id,
-      username: user.username,
-      amount,
-      network: network === 'airtel' ? 'airtel' : 'mtn',
-      txId: String(txId).trim(),
-      status: 'pending',
-      createdAt: now(),
-    };
-    this.state.deposits.unshift(d);
-    this.save();
-    return { ok: true, deposit: d };
-  }
-
   // --------------------------------------------------------------------------
-  // CRYPTO DEPOSITS — international users pay USDT/BTC from Binance, OKX or any
-  // wallet to the operator's on-chain address, then submit the transaction hash.
-  // The engine checks the chain: right address, confirmed, enough value. When the
-  // check passes the deposit is credited instantly; otherwise it waits for the
-  // operator's manual review exactly like a mobile money deposit.
+  // CRYPTO DEPOSITS — users pay USDT from Binance, OKX or any wallet to the
+  // operator's hardcoded on-chain addresses (BNB Chain, X Layer, Solana), then
+  // submit the transaction hash. Every deposit is operator-verified in
+  // Watchtower before it is credited.
   // --------------------------------------------------------------------------
   usdUgxRate() {
     const f = this.state.priceFeed || {};
@@ -1333,7 +1313,7 @@ class Engine {
       name: cfg.name,
       network: cfg.network,
       auto: cfg.auto,
-      address: this.state.cryptoWallets[id] || null,
+      address: this.state.cryptoWallets[id] || DEFAULT_CRYPTO_WALLETS[id] || null,
     }));
   }
 
@@ -1341,7 +1321,7 @@ class Engine {
     if (user.demo) return { error: 'Demo accounts cannot move real money — create a real account to deposit' };
     const cfg = CRYPTO_ASSETS[asset];
     if (!cfg) return { error: 'Unsupported asset' };
-    const address = this.state.cryptoWallets[asset];
+    const address = this.state.cryptoWallets[asset] || DEFAULT_CRYPTO_WALLETS[asset] || null;
     if (!address) return { error: 'This asset is not accepted yet — contact support' };
     const usd = round(Number(amountUsd) || 0, 2);
     if (usd < 5) return { error: 'Minimum crypto deposit is 5 USD' };
@@ -1417,36 +1397,10 @@ class Engine {
     this.save();
   }
 
-  requestWithdrawal(user, { amountUgx, phone }) {
-    if (user.demo) return { error: 'Demo accounts cannot move real money — create a real account to withdraw' };
-    const amount = round(Number(amountUgx) || 0, 2);
-    if (amount < 5000) return { error: 'Minimum withdrawal is 5,000 UGX' };
-    const cap = this.kycLimitUgx(user, 'withdraw');
-    if (this.dailyFlowUgx(user, 'withdraw') + amount > cap) {
-      return { error: `Daily withdrawal limit for your verification level is ${fmtFee(cap)} UGX. Verify your ID in the Wallet tab to raise it.` };
-    }
-    if (user.balance < amount) return { error: 'Insufficient balance' };
-    if (!/^\+?256\d{9}$/.test(String(phone || '').replace(/\s/g, ''))) return { error: 'Enter a valid Ugandan number, e.g. 25677xxxxxxx' };
-    user.balance = round(user.balance - amount, 2);
-    const w = {
-      id: newId('wd'),
-      userId: user.id,
-      username: user.username,
-      amount,
-      phone: String(phone).replace(/\s/g, ''),
-      status: 'pending',
-      createdAt: now(),
-    };
-    this.state.withdrawals.unshift(w);
-    this.logTx(user, 'withdraw_pending', -amount, `Withdrawal request to ${w.phone}`);
-    this.save();
-    return { ok: true, withdrawal: w };
-  }
-
   requestCryptoWithdrawal(user, { asset, address, amountUsd }) {
     const cfg = CRYPTO_ASSETS[asset];
     if (!cfg) return { error: 'Unsupported asset' };
-    if (!this.state.cryptoWallets[asset]) return { error: 'This asset is not available for payouts yet — contact support' };
+    if (!(this.state.cryptoWallets[asset] || DEFAULT_CRYPTO_WALLETS[asset])) return { error: 'This asset is not available for payouts yet — contact support' };
     const addr = String(address || '').trim();
     if (!isValidAddress(asset, addr)) return { error: `That does not look like a valid ${cfg.network} address` };
     const usd = round(Number(amountUsd) || 0, 2);
