@@ -240,6 +240,27 @@ class Api {
     if (seg[0] !== 'api') return null;
 
     // ----- auth: registration issues the phrase exactly once -----
+    // ----- public availability check: tells a new user while typing that the username or email is already registered -----
+    if (method === 'GET' && path === '/api/auth/availability') {
+      if (!this.rateLimit(`avail:${this.ip(req)}`, 60, 60_000)) {
+        return { status: 429, json: { error: 'Too many checks — slow down' } };
+      }
+      const out = {};
+      const username = String(req.url.searchParams.get('username') || '').trim().toLowerCase();
+      if (username) {
+        if (!/^[a-z0-9_]{3,20}$/.test(username)) out.username = { ok: false, reason: 'Use 3-20 letters, numbers or _' };
+        else if (Object.values(s.users).some((u) => u.username === username)) out.username = { ok: false, reason: 'Already registered — pick another username' };
+        else out.username = { ok: true, reason: 'Username is available' };
+      }
+      const email = String(req.url.searchParams.get('email') || '').trim().toLowerCase();
+      if (email) {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) out.email = { ok: false, reason: 'Enter a valid email address' };
+        else if (Object.values(s.users).some((u) => u.email === email)) out.email = { ok: false, reason: 'Already registered — log in instead' };
+        else out.email = { ok: true, reason: 'Email is available' };
+      }
+      return this.ok(out);
+    }
+
     if (method === 'POST' && path === '/api/auth/register') {
       if (!this.rateLimit(`reg:${this.ip(req)}`, 30, 3600_000)) {
         return { status: 429, json: { error: 'Too many attempts — try again later' } };

@@ -12,6 +12,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 
 const S = {
   token: localStorage.getItem('agro_token') || null,
+  hideBalance: localStorage.getItem('agro_hide_balance') === '1',
   user: null,
   markets: [],
   commodities: [],
@@ -1425,7 +1426,7 @@ function viewSettings(el, isUpdate) {
 
 function viewWallet(el, isUpdate) {
   const demo = !!S.user?.demo;
-  const view = demo ? 'root' : (['deposit', 'withdraw', 'send'].includes(S.walletView) ? S.walletView : 'root');
+  const view = demo ? 'root' : (['deposit', 'withdraw', 'send', 'receive'].includes(S.walletView) ? S.walletView : 'root');
   if (!isUpdate || !el.dataset.tabMatch || el.dataset.wview !== view) {
     el.dataset.tabMatch = '1';
     el.dataset.wview = view;
@@ -1443,21 +1444,26 @@ function viewWallet(el, isUpdate) {
     } else if (view === 'root') {
       el.innerHTML = `
       <div class="bank-card" id="bank-card">
-        <div class="row" style="justify-content:space-between;align-items:center">
-          <span class="wallet-chip" style="cursor:default"><span id="wallet-chip-name">\u2026</span></span>
-          <span class="bank-card-brand"><img src="/icon-192.png" alt="" style="width:20px;height:20px;border-radius:5px;vertical-align:-4px"/> AGROTRADE</span>
+        <div class="row" style="justify-content:space-between;align-items:flex-start">
+          <div class="emv-chip" aria-hidden="true"></div>
+          <span class="bank-card-brand">AGROTRADE</span>
         </div>
-        <div class="bank-balance"><span id="wallet-big-balance">${money(S.user?.balance || 0)}</span></div>
+        <div class="bank-balance-row">
+          <div>
+            <div class="bank-label">Balance</div>
+            <div class="bank-balance"><span id="wallet-big-balance">${S.hideBalance ? '\u2022\u2022\u2022\u2022\u2022\u2022' : money(S.user?.balance || 0)}</span></div>
+          </div>
+          <button id="btn-eye" class="eye-btn" title="Show or hide balance"><svg class="ic" aria-hidden="true"><use href="#i-eye"/></svg></button>
+        </div>
         <div class="bank-sub" id="wallet-chip-state">loading wallet\u2026</div>
-        <div class="row" style="margin-top:8px;gap:6px;align-items:center"><code id="agt-addr" class="muted" style="font-size:11px;flex:1;word-break:break-all">\u2026</code><button id="btn-copy-agt" class="btn small ghost">Copy</button></div>
-        <div class="muted" style="font-size:10px;margin-top:4px">Your AGROTRADE wallet address \u2014 share it to receive money from other users</div>
+        <div class="card-actions">
+          <button class="card-action" data-wv="send"><svg class="ic" aria-hidden="true"><use href="#i-arrow-up"/></svg><span>Send</span></button>
+          <button class="card-action" data-wv="receive"><svg class="ic" aria-hidden="true"><use href="#i-qr"/></svg><span>Receive</span></button>
+          <button class="card-action" data-wv="withdraw"><svg class="ic" aria-hidden="true"><use href="#i-withdraw"/></svg><span>Withdraw</span></button>
+        </div>
         <div id="wallet-hero"></div>
       </div>
-      <div class="wallet-actions">
-        <button class="action-pill" data-wv="deposit"><svg class="ic" aria-hidden="true"><use href="#i-deposit"/></svg><span>Deposit</span></button>
-        <button class="action-pill" data-wv="withdraw"><svg class="ic" aria-hidden="true"><use href="#i-withdraw"/></svg><span>Withdraw</span></button>
-        <button class="action-pill" data-wv="send"><svg class="ic" aria-hidden="true"><use href="#i-arrow-up"/></svg><span>Send</span></button>
-      </div>
+      <button class="action-pill full" data-wv="deposit" style="width:100%;margin-top:10px"><svg class="ic" aria-hidden="true"><use href="#i-deposit"/></svg><span>Deposit</span></button>
       <div class="card">
         <h3><svg class="ic" style="width:15px;height:15px;vertical-align:-3px" aria-hidden="true"><use href="#i-qr"/></svg> Deposit addresses</h3>
         <p class="sub">Send USDT to any of these addresses from Binance, OKX or your wallet, then submit the TxID in Deposit. The watcher credits you automatically.</p>
@@ -1471,10 +1477,11 @@ function viewWallet(el, isUpdate) {
       <div class="card"><h3>Portfolio allocation</h3><div id="alloc-box" class="muted">\u2026</div></div>
       <div class="card"><h3>History</h3><div id="tx-list"></div></div>`;
       el.querySelectorAll('[data-wv]').forEach((b) => { b.onclick = () => { S.walletView = b.dataset.wv; renderTab('wallet'); }; });
-      const ca = $('#btn-copy-agt');
-      if (ca) ca.onclick = async () => {
-        const ad = $('#agt-addr');
-        try { await navigator.clipboard.writeText(ad.textContent); toast('Wallet address copied'); } catch (_) { toast('Copy failed \u2014 select the address manually', true); }
+      const eye = $('#btn-eye');
+      if (eye) eye.onclick = () => {
+        S.hideBalance = !S.hideBalance;
+        localStorage.setItem('agro_hide_balance', S.hideBalance ? '1' : '');
+        renderTab('wallet', true);
       };
       loadCryptoAssets();
     } else {
@@ -1492,6 +1499,15 @@ function viewWallet(el, isUpdate) {
           <div class="muted" id="dep-crypto-note" style="font-size:11px"></div>
           <button id="btn-deposit" class="btn primary">Submit deposit</button>
           <div id="my-deposits" style="margin-top:10px"></div>
+        </div>`;
+      } else if (view === 'receive') {
+        const w0 = (S.user?.wallets || [])[0] || {};
+        body = `
+        <div class="card">
+          <h3>Receive money</h3>
+          <p class="sub">Share your AGROTRADE wallet address with another user \u2014 they tap Send, enter this address and the amount, and the money lands in your wallet instantly.</p>
+          <div class="field" style="margin-top:10px"><label>Your AGROTRADE wallet address</label><div class="row"><code id="agt-addr" style="font-size:13px;letter-spacing:1px;flex:1">${esc(w0.address || '\u2014')}</code><button id="btn-copy-agt" class="btn small ghost">Copy</button></div></div>
+          <div class="field"><label>Scan the QR from another AGROTRADE phone</label><div id="agt-qr" class="qr-box"></div></div>
         </div>`;
       } else if (view === 'withdraw') {
         body = `
@@ -1530,6 +1546,21 @@ function viewWallet(el, isUpdate) {
           if (note) note.textContent = Number($('#tr-amount').value || 0) > 0 ? `\u2248 ${fmt(toUgx(Number($('#tr-amount').value)))} UGX` : '';
         });
       }
+      const ca = $('#btn-copy-agt');
+      if (ca) ca.onclick = async () => {
+        const ad = $('#agt-addr');
+        try { await navigator.clipboard.writeText(ad.textContent); toast('Wallet address copied'); } catch (_) { toast('Copy failed \u2014 select the address manually', true); }
+      };
+      const aq = $('#agt-qr');
+      const agtAddr = ((S.user?.wallets || [])[0] || {}).address;
+      if (aq && agtAddr) {
+        try {
+          const qr = window.qrcode(0, 'M');
+          qr.addData(agtAddr);
+          qr.make();
+          aq.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2 });
+        } catch (_) { aq.innerHTML = '<span class="muted" style="font-size:11px">QR unavailable \u2014 share the address instead</span>'; }
+      }
       if (view === 'deposit') loadCryptoAssets();
       if (view === 'withdraw') loadWdCryptoAssets();
       S.depAsset = S.depAsset || null;
@@ -1537,7 +1568,7 @@ function viewWallet(el, isUpdate) {
   }
   if (!demo) {
     const bb = $('#wallet-big-balance');
-    if (bb && S.user) bb.textContent = money(S.user.balance || 0);
+    if (bb && S.user) bb.textContent = S.hideBalance ? '\u2022\u2022\u2022\u2022\u2022\u2022' : money(S.user.balance || 0);
     renderDepositAddresses();
     const ab = $('#assets-box');
     if (ab) {
@@ -1549,10 +1580,8 @@ function viewWallet(el, isUpdate) {
     }
     const w0 = (S.user?.wallets || [])[0];
     if (w0) {
-      const ch = $('#wallet-chip-name');
-      if (ch) ch.textContent = w0.name || 'Main wallet';
       const st = $('#wallet-chip-state');
-      if (st) st.textContent = 'Main wallet \u2022 connected to trading';
+      if (st) st.textContent = `Main wallet \u2022 @${esc(S.user?.username || '')}`;
       const ad = $('#agt-addr');
       if (ad && w0.address && ad.textContent !== w0.address) ad.textContent = w0.address;
     }
@@ -2421,6 +2450,43 @@ $('#btn-settings').onclick = () => setTab('settings');
 document.querySelectorAll('.nav-btn').forEach((b) => b.onclick = () => setTab(b.dataset.tab));
 $('#auth-username').addEventListener('keydown', (e) => { if (e.key === 'Enter') register(); });
 $('#reg-password').addEventListener('keydown', (e) => { if (e.key === 'Enter') register(); });
+
+let _availTimer = 0;
+let _availSeq = 0;
+async function checkAvailability() {
+  const seq = ++_availSeq;
+  const uh = $('#username-hint');
+  const eh = $('#email-hint');
+  const username = $('#auth-username').value.trim().toLowerCase();
+  const email = $('#reg-email').value.trim().toLowerCase();
+  const q = [];
+  if (username.length >= 3) q.push(`username=${encodeURIComponent(username)}`);
+  if (email.includes('@') && email.includes('.')) q.push(`email=${encodeURIComponent(email)}`);
+  if (!q.length) {
+    if (uh) { uh.textContent = ''; uh.style.color = ''; }
+    if (eh) { eh.textContent = ''; eh.style.color = ''; }
+    return;
+  }
+  clearTimeout(_availTimer);
+  _availTimer = setTimeout(async () => {
+    try {
+      const r = await api(`auth/availability?${q.join('&')}`);
+      if (seq !== _availSeq) return;
+      if (uh) {
+        const v = r.username;
+        uh.textContent = v ? `${v.ok ? '\u2705' : '\u274c'} ${v.reason}` : '';
+        uh.style.color = v && !v.ok ? '#ef4444' : '';
+      }
+      if (eh) {
+        const v = r.email;
+        eh.textContent = v ? `${v.ok ? '\u2705' : '\u274c'} ${v.reason}` : '';
+        eh.style.color = v && !v.ok ? '#ef4444' : '';
+      }
+    } catch (_) { /* hints stay silent when the check fails */ }
+  }, 400);
+}
+$('#auth-username').addEventListener('input', checkAvailability);
+$('#reg-email').addEventListener('input', checkAvailability);
 
 async function boot() {
   if ('serviceWorker' in navigator) {

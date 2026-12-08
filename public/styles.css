@@ -322,8 +322,17 @@ input[type=number]::-webkit-outer-spin-button, input[type=number]::-webkit-inner
 
 /* ================= WALLET (bank-style) ================= */
 .bank-card { position: relative; overflow: hidden; border-radius: 18px; padding: 16px 16px 14px; color: #fff; background: linear-gradient(135deg, #0b3d2e 0%, #14532d 45%, #166534 100%); box-shadow: 0 10px 24px rgba(0,0,0,.22); }
-.bank-card::after { content: ''; position: absolute; right: -40px; top: -60px; width: 180px; height: 180px; border-radius: 50%; background: rgba(255,255,255,.07); }
-.bank-card::before { content: ''; position: absolute; right: 30px; bottom: -80px; width: 140px; height: 140px; border-radius: 50%; background: rgba(255,255,255,.05); }
+.emv-chip { width: 44px; height: 32px; flex: none; border-radius: 6px; border: 1px solid rgba(120,90,20,.65); background: linear-gradient(135deg, #f5dd8d 0%, #d4af37 55%, #f2e09a 100%); position: relative; }
+.emv-chip::before { content: ''; position: absolute; inset: 0; border-radius: 5px; background: linear-gradient(rgba(90,64,6,.55),rgba(90,64,6,.55)) 0 50%/100% 1px no-repeat, linear-gradient(rgba(90,64,6,.55),rgba(90,64,6,.55)) 50% 0/1px 100% no-repeat, linear-gradient(rgba(90,64,6,.45),rgba(90,64,6,.45)) 25% 0/1px 42% no-repeat, linear-gradient(rgba(90,64,6,.45),rgba(90,64,6,.45)) 75% 100%/1px 42% no-repeat; }
+.bank-balance-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.bank-label { font-size: 10px; letter-spacing: 1.4px; text-transform: uppercase; opacity: .75; }
+.eye-btn { background: none; border: none; color: #fff; opacity: .8; cursor: pointer; padding: 4px; font-family: inherit; }
+.eye-btn .ic { width: 20px; height: 20px; }
+.card-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+.card-action { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 4px; border-radius: 10px; border: 1px solid rgba(255,255,255,.32); background: rgba(255,255,255,.12); color: #fff; font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.card-action .ic { width: 16px; height: 16px; }
+.card-action:active { background: rgba(255,255,255,.24); }
+.action-pill.full { grid-template-columns: none; flex-direction: row; justify-content: center; gap: 8px; }
 .bank-balance { font-size: 32px; font-weight: 700; letter-spacing: .3px; margin-top: 12px; }
 .bank-sub { font-size: 12px; opacity: .8; margin-top: 4px; }
 .bank-card-brand { font-size: 11px; letter-spacing: 1.2px; opacity: .85; font-weight: 600; }
