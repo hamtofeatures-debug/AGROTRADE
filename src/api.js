@@ -1,7 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
-const { newId, round, now, newWalletAddress, REFERENCE_DRIFT_BAND_PCT, KYC_LIMITS_UGX, KYC_MAX_ATTEMPTS, KYC_RETRY_FEE_UGX, MAX_WALLETS, REFERRAL_BONUS_UGX, PAPER_START_UGX, HOUSE_EQUITY_FLOOR_PCT } = require('./engine');
+const { newId, round, now, newWalletAddress, REFERENCE_DRIFT_BAND_PCT, KYC_LIMITS_UGX, KYC_MAX_ATTEMPTS, KYC_RETRY_FEE_UGX, MAX_WALLETS, REFERRAL_XP, PAPER_START_UGX, HOUSE_EQUITY_FLOOR_PCT } = require('./engine');
 const { generatePhrase, hashPhrase, verifyWord, hashPassword, verifyPassword, PHRASE_LENGTH, SAMPLE_SIZE } = require('./auth');
 const countries = require('./countries');
 const { isValidAddress } = require('./chaincheck');
@@ -40,7 +40,8 @@ function publicUser(u) {
     kycLevel: u.kycLevel || 0,
     kycStatus: u.kyc ? u.kyc.status : 'none',
     refCode: u.refCode || '',
-    refEarned: u.refEarned || 0,
+    xp: u.xp || 0,
+    refCount: u.refCount || 0,
     email: u.email || '',
     wallets: (u.wallets || []).map((w) => ({ id: w.id, name: w.name, balance: w.id === u.activeWalletId ? u.balance : w.balance, active: w.id === u.activeWalletId, address: w.address || '' })),
     activeWalletId: u.activeWalletId || null,
@@ -322,7 +323,7 @@ class Api {
         timezones: countries.tzMap(),
         referenceBandPct: REFERENCE_DRIFT_BAND_PCT,
         kycLimitsUgx: KYC_LIMITS_UGX,
-        referralBonusUgx: REFERRAL_BONUS_UGX,
+        referralXp: REFERRAL_XP,
         paperStartUgx: PAPER_START_UGX,
         autoPrices: {
           enabled: !!s.priceFeed.enabled,
@@ -334,9 +335,12 @@ class Api {
       });
     }
 
-    // ----- public leaderboard -----
+    // ----- public leaderboards: trading PnL and referral XP -----
     if (method === 'GET' && path === '/api/leaderboard') {
       return this.ok({ leaders: this.engine.leaderboard(10) });
+    }
+    if (method === 'GET' && path === '/api/referral/leaderboard') {
+      return this.ok({ leaders: this.engine.xpLeaderboard(10), referralXp: REFERRAL_XP });
     }
 
     // ----- auth: step 1 of login — request which words to provide -----

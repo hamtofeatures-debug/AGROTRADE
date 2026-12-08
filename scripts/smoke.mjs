@@ -393,7 +393,7 @@ console.log('re-login ok');
   console.log('demo practice: opened + closed, paper pnl', pc.result.pnl, '| paper balance', po.user.paper.balance);
 }
 
-// ---- referrals ----
+// ---- referrals: XP points, never cash ----
 {
   const refCode = (await j('/me', 'GET', null, T)).user.refCode;
   const balBefore = (await j('/admin/watchtower', 'GET', null, A)).treasury.balanceUgx;
@@ -401,10 +401,17 @@ console.log('re-login ok');
   if (reg2.error) throw new Error('referred register failed: ' + reg2.error);
   const friendToken = await loginEmail('friend@example.com', 'harvest1234');
   const fme = await j('/me', 'GET', null, friendToken);
-  if (fme.user.balance !== 2000) throw new Error('referee bonus must be 2000, got ' + fme.user.balance);
+  if (fme.user.balance !== 0) throw new Error('referral must not pay cash, referee balance ' + fme.user.balance);
+  if (fme.user.xp !== 50) throw new Error('referee must earn 50 XP, got ' + fme.user.xp);
   const jme = await j('/me', 'GET', null, T);
-  if (jme.user.refEarned !== 2000) throw new Error('referrer bonus missing');
-  console.log('referral: both sides credited 2,000 UGX (code', refCode + ')');
+  if (jme.user.xp !== 100) throw new Error('referrer must earn 100 XP, got ' + jme.user.xp);
+  if (jme.user.refCount !== 1) throw new Error('referrer refCount missing');
+  const balAfter = (await j('/admin/watchtower', 'GET', null, A)).treasury.balanceUgx;
+  if (balAfter !== balBefore) throw new Error('treasury must be untouched by referrals');
+  const xlb = await j('/referral/leaderboard', 'GET', null, T);
+  const top = (xlb.leaders || []).find((l) => l.username === 'joseph');
+  if (!top || top.xp < 100) throw new Error('XP leaderboard must rank the referrer, got ' + JSON.stringify(xlb));
+  console.log('referral: +100 XP referrer / +50 XP referee, treasury untouched, XP leaderboard ok (code', refCode + ')');
 }
 
 // ---- performance stats + leaderboard ----

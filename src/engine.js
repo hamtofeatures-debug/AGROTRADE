@@ -39,7 +39,7 @@ const KYC_LIMITS_UGX = {
 const KYC_MAX_ATTEMPTS = 3;              // free liveness attempts before the retry fee
 const KYC_RETRY_FEE_UGX = 5_000;         // paid to treasury after 3 failed liveness checks
 const KYC_DOC_TYPES = { national_id: 'National ID', passport: 'Passport' };
-const REFERRAL_BONUS_UGX = 2_000;        // credited to referrer and referee (paid from treasury)
+const REFERRAL_XP = { referrer: 100, referee: 50 }; // XP points for invites — redeemable for NFTs later, never cash
 const VAULT_PERFORMANCE_FEE_PCT = 10;    // treasury takes 10% of vault strategy profits
 
 // ---- price protection (floor/cap): the house sells insurance on prices ----
@@ -1875,17 +1875,11 @@ class Engine {
     const referrer = Object.values(this.state.users).find((u) => u.refCode === code);
     if (!referrer || referrer.id === newUser.id) return;
     newUser.referredBy = referrer.id;
-    const t = this.state.treasury;
-    const bonus = REFERRAL_BONUS_UGX;
-    if (t.balanceUgx >= bonus * 2) {
-      t.balanceUgx = round(t.balanceUgx - bonus * 2, 2);
-      referrer.balance = round(referrer.balance + bonus, 2);
-      newUser.balance = round(newUser.balance + bonus, 2);
-      referrer.refEarned = round((referrer.refEarned || 0) + bonus, 2);
-      this.logTx(newUser, 'referral_bonus', bonus, `Welcome bonus — invited by @${referrer.username}`);
-      this.logTx(referrer, 'referral_bonus', bonus, `Referral bonus — @${newUser.username} joined with your code`);
-      this.audit('referral', 'system', `@${referrer.username} invited @${newUser.username} (+${bonus} UGX each)`);
-    }
+    referrer.xp = (referrer.xp || 0) + REFERRAL_XP.referrer;
+    newUser.xp = (newUser.xp || 0) + REFERRAL_XP.referee;
+    referrer.refCount = (referrer.refCount || 0) + 1;
+    this.notifyUser(referrer, `AGROTRADE: @${newUser.username} joined with your invite code. +${REFERRAL_XP.referrer} XP earned — keep collecting for NFT rewards.`);
+    this.audit('referral', 'system', `@${referrer.username} invited @${newUser.username} (+${REFERRAL_XP.referrer} XP)`);
   }
 
   notifyUser(user, message) {
@@ -1947,6 +1941,14 @@ class Engine {
       .map((u) => ({ username: u.username, ...this.performanceStats(u) }))
       .filter((x) => x.closedTrades > 0)
       .sort((a, b) => b.pnlTotalUgx - a.pnlTotalUgx)
+      .slice(0, n);
+  }
+
+  xpLeaderboard(n = 10) {
+    return Object.values(this.state.users)
+      .map((u) => ({ username: u.username, xp: u.xp || 0, refCount: u.refCount || 0 }))
+      .filter((x) => x.xp > 0)
+      .sort((a, b) => b.xp - a.xp)
       .slice(0, n);
   }
 
@@ -2500,7 +2502,7 @@ module.exports = {
   DAILY_LOSS_LIMIT_PCT,
   MAX_POSITION_NOTIONAL_UGX,
   KYC_LIMITS_UGX,
-  REFERRAL_BONUS_UGX,
+  REFERRAL_XP,
   PAPER_START_UGX,
   newId,
   round,

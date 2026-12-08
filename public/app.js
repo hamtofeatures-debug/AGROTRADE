@@ -1255,7 +1255,7 @@ const FAQ_ITEMS = [
 /* ================= SETTINGS ================= */
 
 function viewSettings(el, isUpdate) {
-  const view = ['kyc', 'community', 'support', 'security', 'about', 'notifications'].includes(S.settingsView) ? S.settingsView : 'root';
+  const view = ['kyc', 'community', 'support', 'security', 'about', 'notifications', 'referral'].includes(S.settingsView) ? S.settingsView : 'root';
   if (!isUpdate || !el.dataset.tabMatch || el.dataset.sview !== view) {
     el.dataset.tabMatch = '1';
     el.dataset.sview = view;
@@ -1278,6 +1278,11 @@ function viewSettings(el, isUpdate) {
           <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-bell"/></svg>
           <b>Notifications</b>
           <span class="muted">In-app alerts and SMS</span>
+        </button>
+        <button class="tile" data-sv="referral">
+          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-gift"/></svg>
+          <b>Referral &amp; rewards</b>
+          <span class="muted">Invite friends, earn XP points</span>
         </button>
         <button class="tile" data-sv="community">
           <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-chat"/></svg>
@@ -1330,6 +1335,25 @@ function viewSettings(el, isUpdate) {
         <div class="field" style="margin-top:8px"><label>Phone (with country code)</label><input id="profile-phone" inputmode="tel" placeholder="25677xxxxxxx" /></div>
         <button id="btn-save-phone" class="btn small primary">Save phone</button>
       </div>`;
+    } else if (view === 'referral') {
+      body = `<div class="card">
+        <h3>\ud83c\udf81 Invite &amp; earn XP</h3>
+        <p class="sub">Share your code. When a friend signs up with it, you earn <b>+100 XP</b> and they start with <b>+50 XP</b>. Invites pay points, never cash \u2014 points unlock rewards.</p>
+        <div class="row"><span>Your code</span><b id="ref-code" style="font-size:16px;letter-spacing:1px">\u2026</b></div>
+        <div class="row muted" style="font-size:12px"><span>Share link</span><code id="ref-link" style="font-size:11px;word-break:break-all">\u2026</code></div>
+        <div class="row"><span>XP points</span><b class="green" id="ref-xp">\u2026</b></div>
+        <div class="row"><span>Friends invited</span><b id="ref-count">\u2026</b></div>
+        <button id="btn-share-ref" class="btn small ghost" style="margin-top:8px">Share invite</button>
+      </div>
+      <div class="card">
+        <h3>\ud83c\udfc6 XP leaderboard</h3>
+        <div id="xp-leader-list" class="muted">\u2026</div>
+      </div>
+      <div class="card">
+        <h3>\ud83c\udfc5 NFT rewards \u2014 coming soon</h3>
+        <p class="sub">Soon you will redeem your XP points for limited AGROTRADE NFTs, displayed in the market. Points never expire \u2014 keep collecting.</p>
+        <button class="btn small ghost" disabled style="margin-top:4px">Redeem points \u2014 coming soon</button>
+      </div>`;
     } else if (view === 'security') {
       body = '<div class="card"><h3>Security \u2014 signed-in devices</h3><div id="sessions-box" class="muted">\u2026</div><button id="btn-signout-all" class="btn small ghost" style="margin-top:10px">Sign out all other devices</button></div>';
     } else if (view === 'about') {
@@ -1340,7 +1364,15 @@ function viewSettings(el, isUpdate) {
     }
     el.innerHTML = `<button id="btn-settings-back" class="btn small ghost">\u2190 Back</button>${body}`;
     $('#btn-settings-back').onclick = () => { S.settingsView = null; renderTab('settings'); };
-    S._kycAt = 0; S._commAt = 0; S._supAt = 0; S._notifAt = 0;
+    S._kycAt = 0; S._commAt = 0; S._supAt = 0; S._notifAt = 0; S._refAt = 0;
+    const shareRef = $('#btn-share-ref');
+    if (shareRef) {
+      shareRef.onclick = async () => {
+        const link = `${location.origin}/?ref=${S.user.refCode}`;
+        if (navigator.share) { try { await navigator.share({ title: 'AGROTRADE', text: 'Trade commodity prices with me on AGROTRADE:', url: link }); return; } catch (_) {} }
+        try { await navigator.clipboard.writeText(link); toast('Invite link copied'); } catch (_) { toast(link); }
+      };
+    }
     const chatBtn = $('#btn-chat-send');
     if (chatBtn) {
       chatBtn.onclick = sendChat;
@@ -1361,6 +1393,7 @@ function viewSettings(el, isUpdate) {
   if (S.settingsView === 'community' && nowMs - (S._commAt || 0) > 5000) { S._commAt = nowMs; loadCommunity(); }
   if (S.settingsView === 'support' && nowMs - (S._supAt || 0) > 5000) { S._supAt = nowMs; loadSupport(); }
   if (S.settingsView === 'notifications' && nowMs - (S._notifAt || 0) > 5000) { S._notifAt = nowMs; loadNotifications(); }
+  if (S.settingsView === 'referral' && nowMs - (S._refAt || 0) > 8000) { S._refAt = nowMs; loadReferral(); }
   const notifPhone = $('#profile-phone');
   if (notifPhone && notifPhone.value === '' && S.user?.phone) notifPhone.value = S.user.phone;
   const sessBox = $('#sessions-box');
@@ -1426,16 +1459,16 @@ function viewWallet(el, isUpdate) {
         <button class="action-pill" data-wv="send"><svg class="ic" aria-hidden="true"><use href="#i-arrow-up"/></svg><span>Send</span></button>
       </div>
       <div class="card">
+        <h3><svg class="ic" style="width:15px;height:15px;vertical-align:-3px" aria-hidden="true"><use href="#i-qr"/></svg> Deposit addresses</h3>
+        <p class="sub">Send USDT to any of these addresses from Binance, OKX or your wallet, then submit the TxID in Deposit. The watcher credits you automatically.</p>
+        <div id="dep-addr-list" class="muted">\u2026</div>
+      </div>
+      <div class="card">
         <h3>Assets</h3>
         <div id="assets-box" class="muted">\u2026</div>
       </div>
       <div class="card"><h3>My performance</h3><div id="perf-box" class="muted">\u2026</div></div>
       <div class="card"><h3>Portfolio allocation</h3><div id="alloc-box" class="muted">\u2026</div></div>
-      <div class="card">
-        <h3>Invite friends \u2014 earn together</h3>
-        <p class="sub">Share your code. When a friend signs up with it, you both receive a bonus credited to your balances.</p>
-        <div id="ref-box" class="muted" style="font-size:14px"></div>
-      </div>
       <div class="card"><h3>History</h3><div id="tx-list"></div></div>`;
       el.querySelectorAll('[data-wv]').forEach((b) => { b.onclick = () => { S.walletView = b.dataset.wv; renderTab('wallet'); }; });
       const ca = $('#btn-copy-agt');
@@ -1505,6 +1538,7 @@ function viewWallet(el, isUpdate) {
   if (!demo) {
     const bb = $('#wallet-big-balance');
     if (bb && S.user) bb.textContent = money(S.user.balance || 0);
+    renderDepositAddresses();
     const ab = $('#assets-box');
     if (ab) {
       const cash = S.user?.balance || 0;
@@ -1531,7 +1565,6 @@ function viewWallet(el, isUpdate) {
       const af = $('#btn-add-funds');
       if (af) af.onclick = () => { S.walletView = 'deposit'; renderTab('wallet'); };
     }
-    renderRefBox();
   }
   const perf = S.perf;
   const pb = $('#perf-box');
@@ -1842,19 +1875,23 @@ async function payKycRetry() {
   } catch (e) { toast(e.message, true); }
 }
 
-function renderRefBox() {
-  const box = $('#ref-box');
-  if (!box || !S.user) return;
-  box.innerHTML = `
-    <div class="row"><span>Your code</span><b>${esc(S.user.refCode)}</b></div>
-    <div class="row muted" style="font-size:12px"><span>Share link</span><code style="font-size:11px">${location.origin}/?ref=${esc(S.user.refCode)}</code></div>
-    <div class="row"><span>Referral earnings</span><b class="green">${fmt(S.user.refEarned || 0)} UGX</b></div>
-    <button id="btn-share-ref" class="btn small ghost" style="margin-top:8px">Share invite</button>`;
-  $('#btn-share-ref').onclick = async () => {
-    const link = `${location.origin}/?ref=${S.user.refCode}`;
-    if (navigator.share) { try { await navigator.share({ title: 'AGROTRADE', text: 'Trade commodity prices with me on AGROTRADE:', url: link }); return; } catch (_) {} }
-    try { await navigator.clipboard.writeText(link); toast('Invite link copied'); } catch (_) { toast(link); }
-  };
+async function loadReferral() {
+  const code = $('#ref-code');
+  if (code && S.user) code.textContent = S.user.refCode || '\u2014';
+  const xpEl = $('#ref-xp');
+  if (xpEl && S.user) xpEl.textContent = `${fmt(S.user.xp || 0)} XP`;
+  const cnt = $('#ref-count');
+  if (cnt && S.user) cnt.textContent = String(S.user.refCount || 0);
+  const linkEl = $('#ref-link');
+  if (linkEl && S.user) linkEl.textContent = `${location.origin}/?ref=${S.user.refCode}`;
+  const lb = $('#xp-leader-list');
+  if (!lb) return;
+  try {
+    const r = await api('referral/leaderboard');
+    setHtml(lb, r.leaders.length
+      ? r.leaders.map((l, i) => `<div class="row" style="font-size:13px"><span>${['\ud83e\udd47','\ud83e\udd48','\ud83e\udd49'][i] || `${i + 1}.`} ${esc(l.username)}${l.refCount ? ` <span class="muted" style="font-size:11px">\u2022 ${l.refCount} invited</span>` : ''}</span><b class="green">${fmt(l.xp)} XP</b></div>`).join('<hr class="divider"/>')
+      : '<div class="empty">No XP earned yet \u2014 invite a friend to top the board</div>');
+  } catch (_) { lb.textContent = '\u2014'; }
 }
 
 async function savePhone() {
@@ -1891,11 +1928,32 @@ async function loadNotifications() {
   } catch (_) { /* notifications endpoint not available */ }
 }
 
+function renderDepositAddresses() {
+  const box = $('#dep-addr-list');
+  if (!box) return;
+  const list = S.cryptoAssets || [];
+  if (!list.length) {
+    setHtml(box, '<div class="empty">Loading deposit addresses\u2026</div>');
+    return;
+  }
+  setHtml(box, list.map((a) => `
+    <div class="row" style="align-items:flex-start;margin-bottom:8px">
+      <span style="flex:1"><b style="font-size:12px">${esc(a.id.replace('USDT-', 'USDT '))} \u2022 ${esc(a.network)}</b><br><code class="muted" style="font-size:10.5px;word-break:break-all">${esc(a.address)}</code></span>
+      <button class="btn small ghost" data-copydep="${esc(a.address)}">Copy</button>
+    </div>`).join(''));
+  box.querySelectorAll('[data-copydep]').forEach((b) => {
+    b.onclick = async () => {
+      try { await navigator.clipboard.writeText(b.dataset.copydep); toast('Address copied'); } catch (_) { toast('Copy failed \u2014 select the address manually', true); }
+    };
+  });
+}
+
 async function loadCryptoAssets() {
   try {
     const r = await api('wallets');
     S.cryptoAssets = r.assets || [];
     S.usdUgx = r.usdUgx;
+    renderDepositAddresses();
     const seg = $('#dep-asset-seg');
     if (!seg) return;
     if (!S.cryptoAssets.length) {
