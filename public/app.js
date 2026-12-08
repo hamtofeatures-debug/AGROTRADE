@@ -304,7 +304,7 @@ function setTab(tab) {
 function renderTab(tab, isUpdate = false) {
   const el = $('#view');
   const scroll = el.scrollTop;
-  const views = { markets: viewMarkets, trade: viewTrade, swap: viewSwap, earn: viewEarn, wallet: viewWallet, admin: viewAdmin };
+  const views = { markets: viewMarkets, trade: viewTrade, swap: viewSwap, earn: viewEarn, wallet: viewWallet, settings: viewSettings, admin: viewAdmin };
   (views[tab] || viewMarkets)(el, isUpdate);
   el.scrollTop = isUpdate ? scroll : 0;
 }
@@ -1012,6 +1012,63 @@ const FAQ_ITEMS = [
   ['I lost my phrase — can you restore my account?', 'Your secret phrase is the only proof of ownership of a real account. Keep it offline and private. The operator cannot recover it for you.'],
 ];
 
+/* ================= SETTINGS ================= */
+
+function viewSettings(el, isUpdate) {
+  if (!isUpdate || !el.dataset.tabMatch) {
+    const demo = !!S.user?.demo;
+    const verifyCard = demo
+      ? `<div class="card"><h3>ID verification</h3><p class="sub">🧪 Demo account — verification is disabled. Log out and create a real account to verify your ID and unlock higher limits.</p></div>`
+      : `<div class="card"><h3>Verify your ID — higher limits</h3><div id="kyc-box" class="muted">…</div></div>`;
+    el.innerHTML = `
+      <div class="card">
+        <h3>Account</h3>
+        <div class="row"><span class="muted">Username</span><b>@${esc(S.user?.username || '')}</b></div>
+        <div class="row"><span class="muted">Country</span><span>${esc(S.user?.country || '')} • ${esc(S.user?.currency || '')}</span></div>
+        <div class="row"><span class="muted">Account type</span><span>${demo ? '🧪 Demo' : '💰 Real'}</span></div>
+      </div>
+      ${verifyCard}
+      <div class="card"><h3>Security — signed-in devices</h3><div id="sessions-box" class="muted">…</div><button id="btn-signout-all" class="btn small ghost" style="margin-top:10px">Sign out all other devices</button></div>
+      <div class="card"><h3>Help &amp; support</h3><div id="faq-box"></div></div>
+      <div class="card"><h3>About AGROTRADE</h3>
+        <p class="sub">AGROTRADE is a mobile-first, cash-settled price-trading venue for African agricultural commodities — maize, beans, coffee, rice and soybeans. No goods are delivered; you trade price movements only, against an automated market-making house, in your local currency.</p>
+        <p class="sub risk-note">⚠️ Trading is high-risk. Prices move fast and you can lose some or <b>all</b> of the money you put in. Never trade funds you cannot afford to lose.</p>
+        <p class="muted" style="font-size:11px">Market hours: Monday 00:00 → Saturday 00:00 (East Africa Time). Support: contact the operator via the channels given at signup.</p>
+      </div>
+      <div class="card">
+        <button id="btn-logout" class="btn ghost" style="width:100%">Log out</button>
+        <p class="muted" style="font-size:11px;margin-top:8px;text-align:center">AGROTRADE • cash-settled commodity price trading</p>
+      </div>`;
+    el.dataset.tabMatch = '1';
+    $('#btn-logout').onclick = logout;
+  }
+  if (!S.user?.demo) renderKycBox();
+  const sessBox = $('#sessions-box');
+  if (sessBox) {
+    api('auth/sessions').then((r) => {
+      const bx = $('#sessions-box');
+      if (!bx) return;
+      bx.innerHTML = r.sessions.map((s) => `
+        <div class="row" style="font-size:12px">
+          <span>${esc(String(s.ua || 'device').slice(0, 44))}<br><span class="muted">${esc(s.ip || 'unknown IP')} • ${new Date(s.createdAt).toLocaleString()}${s.current ? ' • <b class="green">this device</b>' : ''}</span></span>
+        </div>`).join('<hr class="divider"/>');
+    }).catch(() => { sessBox.textContent = '—'; });
+  }
+  const btnSo = $('#btn-signout-all');
+  if (btnSo && !btnSo.dataset.wired) {
+    btnSo.dataset.wired = '1';
+    btnSo.onclick = async () => {
+      try { const r = await api('auth/sessions/signout-all', 'POST', {}); toast(`Signed out ${r.removed} other device(s)`); renderTab('settings', true); }
+      catch (e) { toast(e.message, true); }
+    };
+  }
+  const faq = $('#faq-box');
+  if (faq && !faq.dataset.wired) {
+    faq.dataset.wired = '1';
+    faq.innerHTML = FAQ_ITEMS.map((f) => `<div style="margin-bottom:10px"><b style="font-size:13px">${f[0]}</b><div class="muted" style="font-size:12px;margin-top:2px">${f[1]}</div></div>`).join('');
+  }
+}
+
 function viewWallet(el, isUpdate) {
   if (!isUpdate || !el.dataset.tabMatch) {
     const demo = !!S.user?.demo;
@@ -1065,10 +1122,6 @@ function viewWallet(el, isUpdate) {
       </div>`;
     const accountCards = demo ? '' : `
       <div class="card">
-        <h3>Verify your ID — higher limits</h3>
-        <div id="kyc-box"></div>
-      </div>
-      <div class="card">
         <h3>SMS notifications</h3>
         <p class="sub">Get alerts, deposit and withdrawal updates by SMS.</p>
         <div class="field" style="margin-top:8px"><label>Phone (with country code)</label><input id="profile-phone" inputmode="tel" placeholder="25677xxxxxxx" /></div>
@@ -1083,15 +1136,8 @@ function viewWallet(el, isUpdate) {
       ${moneyCards}
       <div class="card"><h3>My performance</h3><div id="perf-box" class="muted">…</div></div>
       <div class="card"><h3>Portfolio allocation</h3><div id="alloc-box" class="muted">…</div></div>
-      <div class="card"><h3>Security — signed-in devices</h3><div id="sessions-box" class="muted">…</div><button id="btn-signout-all" class="btn small ghost" style="margin-top:10px">Sign out all other devices</button></div>
       ${accountCards}
-      <div class="card"><h3>History</h3><div id="tx-list"></div></div>
-      <div class="card"><h3>Help &amp; support</h3><div id="faq-box"></div></div>
-      <div class="card"><h3>About AGROTRADE</h3>
-        <p class="sub">AGROTRADE is a mobile-first, cash-settled price-trading venue for African agricultural commodities — maize, beans, coffee, rice and soybeans. No goods are delivered; you trade price movements only, against an automated market-making house, in your local currency.</p>
-        <p class="sub risk-note">⚠️ Trading is high-risk. Prices move fast and you can lose some or <b>all</b> of the money you put in. Never trade funds you cannot afford to lose.</p>
-        <p class="muted" style="font-size:11px">Market hours: Monday 00:00 → Saturday 00:00 (East Africa Time). Support: contact the operator via the channels given at signup.</p>
-      </div>`;
+      <div class="card"><h3>History</h3><div id="tx-list"></div></div>`;
     el.dataset.tabMatch = '1';
     $('#btn-deposit').onclick = submitDeposit;
     $('#btn-withdraw').onclick = prepareWithdrawal;
@@ -1120,10 +1166,7 @@ function viewWallet(el, isUpdate) {
     });
     S.depAsset = S.depAsset || null;
   }
-  if (!S.user?.demo) {
-    renderKycBox();
-    renderRefBox();
-  }
+  if (!S.user?.demo) renderRefBox();
   const perf = S.perf;
   const pb = $('#perf-box');
   if (pb && perf) {
@@ -1168,30 +1211,6 @@ function viewWallet(el, isUpdate) {
           <div style="flex:1;font-size:13px">${parts.map((x) => `<div class="row"><span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${x.color};margin-right:6px"></span>${esc(x.label)}</span><span>${((x.value / total) * 100).toFixed(1)}% • ${fmt(x.value)}</span></div>`).join('')}</div>
         </div>`;
     }
-  }
-  const sessBox = $('#sessions-box');
-  if (sessBox) {
-    api('auth/sessions').then((r) => {
-      const bx = $('#sessions-box');
-      if (!bx) return;
-      bx.innerHTML = r.sessions.map((s) => `
-        <div class="row" style="font-size:12px">
-          <span>${esc(String(s.ua || 'device').slice(0, 44))}<br><span class="muted">${esc(s.ip || 'unknown IP')} • ${new Date(s.createdAt).toLocaleString()}${s.current ? ' • <b class="green">this device</b>' : ''}</span></span>
-        </div>`).join('<hr class="divider"/>');
-    }).catch(() => { sessBox.textContent = '—'; });
-  }
-  const btnSo = $('#btn-signout-all');
-  if (btnSo && !btnSo.dataset.wired) {
-    btnSo.dataset.wired = '1';
-    btnSo.onclick = async () => {
-      try { const r = await api('auth/sessions/signout-all', 'POST', {}); toast(`Signed out ${r.removed} other device(s)`); renderTab('wallet', true); }
-      catch (e) { toast(e.message, true); }
-    };
-  }
-  const faq = $('#faq-box');
-  if (faq && !faq.dataset.wired) {
-    faq.dataset.wired = '1';
-    faq.innerHTML = FAQ_ITEMS.map((f) => `<div style="margin-bottom:10px"><b style="font-size:13px">${f[0]}</b><div class="muted" style="font-size:12px;margin-top:2px">${f[1]}</div></div>`).join('');
   }
   const phoneInput = $('#profile-phone');
   if (phoneInput && phoneInput.value === '' && S.user?.phone) phoneInput.value = S.user.phone;
@@ -1727,7 +1746,7 @@ $('#btn-back-choice-real').onclick = () => showAuthStep('choice');
 $('#btn-back-choice-demo').onclick = () => showAuthStep('choice');
 $('#phrase-written').onchange = (e) => { $('#btn-phrase-done').disabled = !e.target.checked; };
 $('#btn-phrase-done').onclick = () => { showAuthStep('username'); $('#auth-username').focus(); };
-$('#btn-logout').onclick = logout;
+$('#btn-settings').onclick = () => setTab('settings');
 document.querySelectorAll('.nav-btn').forEach((b) => b.onclick = () => setTab(b.dataset.tab));
 $('#auth-username').addEventListener('keydown', (e) => { if (e.key === 'Enter') startLogin(); });
 
