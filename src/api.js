@@ -170,7 +170,7 @@ class Api {
 
     // ----- auth: registration issues the phrase exactly once -----
     if (method === 'POST' && path === '/api/auth/register') {
-      if (!this.rateLimit(`reg:${this.ip(req)}`, 10, 3600_000)) {
+      if (!this.rateLimit(`reg:${this.ip(req)}`, 30, 3600_000)) {
         return { status: 429, json: { error: 'Too many attempts — try again later' } };
       }
       const username = String(body.username || '').trim().toLowerCase();
@@ -287,7 +287,7 @@ class Api {
 
     // ----- auth: step 2 of login — email + password (new accounts) -----
     if (method === 'POST' && path === '/api/auth/login' && body.email) {
-      if (!this.rateLimit(`login:${this.ip(req)}`, 20, 3600_000)) {
+      if (!this.rateLimit(`login:${this.ip(req)}`, 60, 3600_000)) {
         return { status: 429, json: { error: 'Too many attempts — try again later' } };
       }
       const handle = String(body.email || '').trim().toLowerCase();
