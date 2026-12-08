@@ -1498,10 +1498,9 @@ function viewWallet(el, isUpdate) {
         body = `
         <div class="card">
           <h3>Deposit from an external exchange</h3>
-          <p class="sub">Send USDT from Binance, OKX or any wallet to the address below, then paste the transaction hash (TxID). The operator verifies it on the blockchain and your account is credited.</p>
-          <div class="field" style="margin-top:10px"><label>Asset</label><div class="seg" id="dep-asset-seg"></div></div>
-          <div class="field"><label>Deposit address</label><div class="row"><code id="dep-addr" style="font-size:11px;word-break:break-all">\u2014</code><button id="btn-copy-addr" class="btn small ghost">Copy</button></div><div class="muted" style="font-size:11px;margin-top:4px" id="dep-asset-note"></div></div>
-          <div class="field"><label>Scan the QR with your wallet or exchange app</label><div id="dep-qr" class="qr-box"></div><button id="btn-qr-dl" class="btn small ghost">\u2b07 Download QR code</button></div>
+          <p class="sub">Send USDT from Binance, OKX or any wallet to one of the addresses below, then paste the transaction hash (TxID). The watcher verifies it on the blockchain and your account is credited automatically.</p>
+          <div id="dep-addr-list" style="margin-top:10px"></div>
+          <div class="field" style="margin-top:10px"><label>Which network did you send on?</label><div class="seg" id="dep-asset-seg"></div></div>
           <div class="field"><label>Amount you sent (USD)</label><input id="dep-usd" type="number" step="any" inputmode="decimal" placeholder="50" /></div>
           <div class="field"><label>Transaction hash (TxID)</label><input id="dep-hash" placeholder="paste the full TxID" /></div>
           <div class="muted" id="dep-crypto-note" style="font-size:11px"></div>
@@ -1585,7 +1584,7 @@ function viewWallet(el, isUpdate) {
           aq.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2 });
         } catch (_) { aq.innerHTML = '<span class="muted" style="font-size:11px">QR unavailable \u2014 share the address instead</span>'; }
       }
-      if (view === 'deposit') loadCryptoAssets();
+      if (view === 'deposit') { renderExternalAddresses(); loadCryptoAssets(); }
       if (view === 'withdraw') loadWdCryptoAssets();
       S.depAsset = S.depAsset || null;
     }
@@ -1970,11 +1969,53 @@ async function loadNotifications() {
   } catch (_) { /* notifications endpoint not available */ }
 }
 
+function renderExternalAddresses() {
+  const list = $('#dep-addr-list');
+  if (!list) return;
+  const assets = S.cryptoAssets || [];
+  if (!assets.length) {
+    list.innerHTML = '<button id="dep-addr-retry" class="btn small ghost">Load deposit addresses</button><span class="muted" style="font-size:11px;margin-left:8px">Fetching the AGROTRADE addresses\u2026</span>';
+    const rb = $('#dep-addr-retry');
+    if (rb) rb.onclick = () => loadCryptoAssets();
+    return;
+  }
+  list.innerHTML = assets.map((a) => `
+    <div class="dep-net" style="border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:8px">
+      <div class="row" style="justify-content:space-between;align-items:center">
+        <b style="font-size:13px">USDT \u2022 ${esc(a.network)}</b>
+        <button class="btn small ghost" data-copy="${a.id}">Copy</button>
+      </div>
+      <code style="display:block;font-size:11px;word-break:break-all;margin-top:6px">${esc(a.address)}</code>
+      <div class="qr-box" data-qrbox="${a.id}" style="margin-top:8px"></div>
+      <button class="btn small ghost" data-qr="${a.id}" style="margin-top:6px">\u2b07 Download QR code</button>
+      <div class="muted" style="font-size:11px;margin-top:4px">${a.auto ? 'Auto-verified on-chain by the watcher' : 'Verified by the operator'}</div>
+    </div>`).join('');
+  assets.forEach((a) => {
+    const cb = list.querySelector(`[data-copy="${a.id}"]`);
+    if (cb) cb.onclick = async () => {
+      try { await navigator.clipboard.writeText(a.address); toast(`${a.network} address copied`); } catch (_) { toast('Copy failed \u2014 select the address manually', true); }
+    };
+    const box = list.querySelector(`[data-qrbox="${a.id}"]`);
+    const btn = list.querySelector(`[data-qr="${a.id}"]`);
+    let qr = null;
+    try { qr = window.qrcode(0, 'M'); qr.addData(a.address); qr.make(); } catch (_) {}
+    if (box) box.innerHTML = qr ? qr.createSvgTag({ cellSize: 3, margin: 2 }) : '<span class="muted" style="font-size:11px">QR unavailable \u2014 copy the address instead</span>';
+    if (btn) btn.onclick = qr ? () => {
+      const link = document.createElement('a');
+      link.href = qr.createDataURL(10, 4);
+      link.download = `agrotrade-deposit-${a.id}.gif`;
+      link.click();
+      toast('QR code downloaded \u2014 open it and scan from another screen');
+    } : () => toast('QR unavailable \u2014 copy the address instead', true);
+  });
+}
+
 async function loadCryptoAssets() {
   try {
     const r = await api('wallets');
     S.cryptoAssets = r.assets || [];
     S.usdUgx = r.usdUgx;
+    renderExternalAddresses();
     const seg = $('#dep-asset-seg');
     if (!seg) return;
     if (!S.cryptoAssets.length) {
@@ -1986,35 +2027,12 @@ async function loadCryptoAssets() {
     seg.querySelectorAll('[data-asset]').forEach((b) => {
       b.onclick = () => { S.depAsset = b.dataset.asset; loadCryptoAssets(); };
     });
-    const a = S.cryptoAssets.find((x) => x.id === S.depAsset);
-    $('#dep-addr').textContent = a.address;
-    $('#dep-asset-note').textContent = `${a.network}${a.auto ? ' • auto-verified on-chain' : ' • verified by the operator'}`;
-    const qrBox = $('#dep-qr');
-    const dlBtn = $('#btn-qr-dl');
-    try {
-      const qr = window.qrcode(0, 'M');
-      qr.addData(a.address);
-      qr.make();
-      if (qrBox) qrBox.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2 });
-      if (dlBtn) dlBtn.onclick = () => {
-        const link = document.createElement('a');
-        link.href = qr.createDataURL(10, 4);
-        link.download = `agrotrade-deposit-${a.id}.gif`;
-        link.click();
-        toast('QR code downloaded — open it and scan from another screen');
-      };
-    } catch (_) {
-      if (qrBox) qrBox.innerHTML = '<span class="muted" style="font-size:11px">QR unavailable — copy the address instead</span>';
-    }
     const noteEl = $('#dep-crypto-note');
     const usdEl = $('#dep-usd');
-    const updNote = () => { if (noteEl) noteEl.textContent = S.usdUgx ? `≈ ${fmt(Number(usdEl && usdEl.value || 0) * S.usdUgx)} UGX at today's rate (${Number(S.usdUgx).toFixed(0)}/USD) — credited in UGX` : ''; };
+    const updNote = () => { if (noteEl) noteEl.textContent = S.usdUgx ? `\u2248 ${fmt(Number(usdEl && usdEl.value || 0) * S.usdUgx)} UGX at today's rate (${Number(S.usdUgx).toFixed(0)}/USD) \u2014 credited in UGX` : ''; };
     updNote();
     if (usdEl) usdEl.oninput = updNote;
-    $('#btn-copy-addr').onclick = async () => {
-      try { await navigator.clipboard.writeText(a.address); toast('Address copied'); } catch (_) { toast('Copy failed — select the address manually', true); }
-    };
-  } catch (e) { /* wallets endpoint not available */ }
+  } catch (e) { renderExternalAddresses(); }
 }
 
 async function loadWdCryptoAssets() {
