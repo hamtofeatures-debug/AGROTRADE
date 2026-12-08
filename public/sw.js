@@ -1,4 +1,4 @@
-const CACHE = 'agrotrade-v31';
+const CACHE = 'agrotrade-v32';
 const NET_FIRST = ['/app.js', '/styles.css'];
 const ASSETS = ['/', '/styles.css', '/qrcode.js', '/app.js', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];
 

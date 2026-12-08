@@ -1426,6 +1426,11 @@ function viewWallet(el, isUpdate) {
         <button class="action-pill" data-wv="send"><svg class="ic" aria-hidden="true"><use href="#i-arrow-up"/></svg><span>Send</span></button>
       </div>
       <div class="card">
+        <h3><svg class="ic" style="width:15px;height:15px;vertical-align:-3px" aria-hidden="true"><use href="#i-qr"/></svg> Deposit addresses</h3>
+        <p class="sub">Send USDT to any of these addresses from Binance, OKX or your wallet, then submit the TxID in Deposit. The watcher credits you automatically.</p>
+        <div id="dep-addr-list" class="muted">\u2026</div>
+      </div>
+      <div class="card">
         <h3>Assets</h3>
         <div id="assets-box" class="muted">\u2026</div>
       </div>
@@ -1505,6 +1510,7 @@ function viewWallet(el, isUpdate) {
   if (!demo) {
     const bb = $('#wallet-big-balance');
     if (bb && S.user) bb.textContent = money(S.user.balance || 0);
+    renderDepositAddresses();
     const ab = $('#assets-box');
     if (ab) {
       const cash = S.user?.balance || 0;
@@ -1891,11 +1897,32 @@ async function loadNotifications() {
   } catch (_) { /* notifications endpoint not available */ }
 }
 
+function renderDepositAddresses() {
+  const box = $('#dep-addr-list');
+  if (!box) return;
+  const list = S.cryptoAssets || [];
+  if (!list.length) {
+    setHtml(box, '<div class="empty">Loading deposit addresses\u2026</div>');
+    return;
+  }
+  setHtml(box, list.map((a) => `
+    <div class="row" style="align-items:flex-start;margin-bottom:8px">
+      <span style="flex:1"><b style="font-size:12px">${esc(a.id.replace('USDT-', 'USDT '))} \u2022 ${esc(a.network)}</b><br><code class="muted" style="font-size:10.5px;word-break:break-all">${esc(a.address)}</code></span>
+      <button class="btn small ghost" data-copydep="${esc(a.address)}">Copy</button>
+    </div>`).join(''));
+  box.querySelectorAll('[data-copydep]').forEach((b) => {
+    b.onclick = async () => {
+      try { await navigator.clipboard.writeText(b.dataset.copydep); toast('Address copied'); } catch (_) { toast('Copy failed \u2014 select the address manually', true); }
+    };
+  });
+}
+
 async function loadCryptoAssets() {
   try {
     const r = await api('wallets');
     S.cryptoAssets = r.assets || [];
     S.usdUgx = r.usdUgx;
+    renderDepositAddresses();
     const seg = $('#dep-asset-seg');
     if (!seg) return;
     if (!S.cryptoAssets.length) {
