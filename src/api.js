@@ -531,13 +531,14 @@ class Api {
           accruedUgx: round(m.lp.accruedUgx, 0),
           mySharesUgx: held,
           myValueUgx: round(held + m.lp.accruedUgx * share, 2),
+          myLockedUntil: (m.lp.locks || {})[me.id] || 0,
         };
       });
       return this.ok({ pools });
     }
 
     if (method === 'POST' && seg[1] === 'pools' && seg[3] === 'add' && me) {
-      const r = this.engine.addLiquidity(me, seg[2], body.amountUgx);
+      const r = this.engine.addLiquidity(me, seg[2], body.amountUgx, body.months);
       return r.error ? this.bad(r.error) : this.ok({ user: publicUser(me) });
     }
 
