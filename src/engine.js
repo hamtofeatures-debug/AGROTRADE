@@ -1368,12 +1368,18 @@ class Engine {
     const u = this.state.users[d.userId];
     if (!u) return;
     if (r.manual) {
-      d.autoNote = 'Chain API unreachable — waiting for operator review';
+      d.autoNote = 'Chain check unreachable — the watcher keeps retrying';
       this.save();
       return;
     }
     if (!r.ok || !r.confirmed) {
-      d.autoNote = `Chain check failed: ${r.error || 'not confirmed'} — waiting for operator review`;
+      if (r.retryable) {
+        d.autoNote = 'Transaction not visible on-chain yet — the watcher keeps checking';
+        this.save();
+        return;
+      }
+      d.chainRejected = true;
+      d.autoNote = `Chain check failed: ${r.error || 'not confirmed'} — operator review`;
       this.audit('crypto_deposit_reject', 'system', `${d.asset} ${d.txHash.slice(0, 18)}… ${d.autoNote.slice(0, 80)}`);
       this.save();
       return;
@@ -1395,6 +1401,28 @@ class Engine {
     this.notifyUser(u, `AGROTRADE: crypto deposit of $${r.amountUsd.toFixed(2)} (${d.asset}) verified on-chain. ${credited.toFixed(0)} UGX credited.`);
     this.audit('crypto_deposit_auto', 'system', `@${u.username} ${d.asset} $${r.amountUsd.toFixed(2)} → ${credited.toFixed(0)} UGX`);
     this.save();
+  }
+
+  // The watcher re-checks every pending crypto deposit every 30s (up to 2h) so
+  // deposits submitted before on-chain confirmation still finalize themselves.
+  processPendingDeposits(t) {
+    if (t - (this._lastDepCheck || 0) < 30_000) return;
+    this._lastDepCheck = t;
+    if (process.env.AGRO_CRYPTO_OFFLINE === '1') return;
+    for (const d of this.state.deposits) {
+      if (d.status !== 'pending' || d.method !== 'crypto' || d.chainRejected) continue;
+      const attempts = (d.autoAttempts || 0) + 1;
+      d.autoAttempts = attempts;
+      if (attempts > 240) {
+        if (attempts === 241) {
+          d.autoNote = 'Transaction never appeared on-chain — operator review required';
+          this.audit('crypto_deposit_unseen', 'system', `${d.asset} ${String(d.txHash || '').slice(0, 18)}… not seen after 2h of checks`);
+          this.save();
+        }
+        continue;
+      }
+      this.verifyCryptoDeposit(d);
+    }
   }
 
   requestCryptoWithdrawal(user, { asset, address, amountUsd }) {
@@ -1690,6 +1718,7 @@ class Engine {
     this.processPaperRisk();
     this.processAlerts();
     this.runVaultStrategies();
+    this.processPendingDeposits(t);
     this.save();
   }
 

@@ -44,18 +44,18 @@ Rice and Soybeans — in three markets:
 
 ### Depositing with crypto (Binance, OKX, any wallet)
 
-1. In the Wallet tab switch the deposit toggle to **₿ Crypto** and pick the asset:
-   **USDT (TRC20)** or **BTC** are auto-verified; **USDT (BEP20 / ERC20)** are reviewed
-   manually by the operator.
+1. In the Wallet tab pick the asset: **USDT on BNB Chain (BEP20)**, **X Layer** or
+   **Solana**.
 2. Copy the deposit address shown and send the exact amount from your exchange or
-   wallet (on Binance/OKX use **Withdraw → USDT → TRON (TRC20)**, network fees apply).
+   wallet (on Binance/OKX use **Withdraw → USDT → that network**, network fees apply).
 3. Paste the **transaction hash (TxID)** from your exchange's withdrawal history and
    the USD amount you sent.
-4. Auto assets are checked on the blockchain within seconds — right address, confirmed,
-   enough value — and your balance is credited in UGX at the live USD/UGX rate. If the
-   chain check cannot confirm it (wrong address, not yet confirmed, amount below what
-   you declared), the deposit waits for the operator's manual review with an explorer
-   link so you can show the transaction.
+4. The watcher checks the blockchain automatically — right address, confirmed, enough
+   value — and your balance is credited in UGX at the live USD/UGX rate without anyone
+   touching it. If you submit before the transfer confirms, the watcher keeps re-checking
+   and credits you the moment it appears. Only a genuinely failed check (wrong address,
+   no USDT to your address, amount far below what you declared) leaves the deposit for
+   the operator's manual review, with an explorer link so you can show the transaction.
 5. Each TxID can only be used once, and your account's daily deposit limit still
    applies.
 

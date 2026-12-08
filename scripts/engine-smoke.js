@@ -115,4 +115,38 @@ function mkUser(id, bal) {
   console.log('swap slippage guard: mid-trade price jump rejected, funds restored ok');
 }
 
-console.log('ENGINE SMOKE PASSED');
+// ---- crypto deposits: watcher auto-verification credits without the operator ----
+{
+  const u = mkUser('usr_dep', 0);
+  u.kycLevel = 1;
+  e._verifyCrypto = async ({ asset, txHash, address }) => {
+    assert(asset === 'USDT-BEP20', 'asset must pass through');
+    assert(txHash === 'SMOKEAUTOTXHASH00001' && address, 'txHash/address must pass through');
+    return { ok: true, confirmed: true, amountUsd: 10 };
+  };
+  const before = u.balance;
+  const r = e.requestCryptoDeposit(u, { asset: 'USDT-BEP20', amountUsd: 10, txHash: 'SMOKEAUTOTXHASH00001' });
+  assert(!r.error, 'crypto deposit failed: ' + (r.error || ''));
+  await1 = new Promise((res) => setTimeout(res, 150));
+  await1.then(() => {
+    const credited = u.balance - before;
+    const expected = 10 * e.usdUgxRate();
+    assert(credited >= expected * 0.99, 'watcher must auto-credit the deposit, got ' + credited);
+    assert(r.deposit.status === 'approved' && r.deposit.autoVerified, 'deposit must be auto-approved');
+    const dup = e.requestCryptoDeposit(u, { asset: 'USDT-BEP20', amountUsd: 10, txHash: 'SMOKEAUTOTXHASH00001' });
+    assert(dup.error && /already used/.test(dup.error), 'dup hash must be rejected');
+    e._verifyCrypto = async () => ({ ok: false, confirmed: false, error: 'No USDT transfer to the deposit address found in this transaction' });
+    const bad = e.requestCryptoDeposit(u, { asset: 'USDT-BEP20', amountUsd: 10, txHash: 'SMOKEFAUDTXHASH0001' });
+    assert(!bad.error, 'fraud deposit request must still be accepted for checking');
+    return new Promise((res) => setTimeout(res, 150));
+  }).then(() => {
+    const d = e.state.deposits.find((x) => x.txHash === 'SMOKEFAUDTXHASH0001');
+    assert(d && d.status === 'pending' && d.chainRejected, 'fraudulent tx must stay pending for operator review');
+    console.log('crypto deposits: watcher auto-verify + instant credit + dup-hash guard + fraud hold ok');
+    console.log('ENGINE SMOKE PASSED');
+    process.exit(0);
+  }).catch((err) => { console.error(err); process.exit(1); });
+}
+
+var await1;
+setTimeout(() => { console.error('ENGINE SMOKE TIMED OUT'); process.exit(1); }, 15_000).unref();

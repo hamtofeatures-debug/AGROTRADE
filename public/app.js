@@ -1551,7 +1551,7 @@ async function submitDeposit() {
   if (txHash.length < 10) return toast('Paste the full transaction hash (TxID)', true);
   try {
     const r = await api('deposits', 'POST', { method: 'crypto', asset, amountUsd, txHash });
-    toast('Deposit submitted — the operator is verifying it on the blockchain');
+    toast('Deposit submitted — the watcher verifies it on-chain and credits your account automatically');
     $('#dep-usd').value = ''; $('#dep-hash').value = '';
     renderTab('wallet', true);
   } catch (e) { toast(e.message, true); }
