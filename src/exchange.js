@@ -12,10 +12,9 @@ const BINANCE_BASE = process.env.BINANCE_API_BASE || 'https://api.binance.com';
 
 // Binance network identifiers per AGROTRADE asset
 const NETWORKS = {
-  'USDT-TRC20': { coin: 'USDT', network: 'TRX', decimals: 2 },
   'USDT-BEP20': { coin: 'USDT', network: 'BSC', decimals: 2 },
-  'USDT-ERC20': { coin: 'USDT', network: 'ETH', decimals: 2 },
-  BTC: { coin: 'BTC', network: 'BTC', decimals: 8 },
+  'USDT-XLAYER': { coin: 'USDT', network: 'XLAYER', decimals: 2 },
+  'USDT-SOL': { coin: 'USDT', network: 'SOL', decimals: 2 },
 };
 
 function autoPayConfigured() {
@@ -28,11 +27,6 @@ function signQuery(params, apiSecret) {
   return `${qs}&signature=${sig}`;
 }
 
-async function btcUsdPrice() {
-  const { btcUsd } = require('./chaincheck');
-  return btcUsd();
-}
-
 // Submits the withdrawal. Resolves { ok: true, id, txId } when Binance accepted
 // the request, or { ok: false, error } when it refused. The txId may be empty
 // until Binance broadcasts; the operator confirms in Watchtower before approving.
@@ -40,12 +34,7 @@ async function binanceWithdraw({ asset, address, amountUsd, withdrawOrderId }) {
   const net = NETWORKS[asset];
   if (!net) return { ok: false, error: 'Unsupported asset' };
   if (!autoPayConfigured()) return { ok: false, error: 'Binance auto-pay is not configured — set BINANCE_API_KEY and BINANCE_API_SECRET' };
-  let amount = Number(amountUsd);
-  if (asset === 'BTC') {
-    const px = await btcUsdPrice();
-    if (!(px > 0)) return { ok: false, error: 'BTC price unavailable — try again' };
-    amount = amountUsd / px;
-  }
+  const amount = Number(amountUsd);
   const params = {
     coin: net.coin,
     network: net.network,

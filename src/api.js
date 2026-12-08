@@ -451,11 +451,7 @@ class Api {
 
     // ----- deposits -----
     if (method === 'POST' && path === '/api/deposits' && me) {
-      if (body.method === 'crypto') {
-        const r = this.engine.requestCryptoDeposit(me, body);
-        return r.error ? this.bad(r.error) : this.ok({ deposit: r.deposit });
-      }
-      const r = this.engine.requestDeposit(me, body);
+      const r = this.engine.requestCryptoDeposit(me, body);
       return r.error ? this.bad(r.error) : this.ok({ deposit: r.deposit });
     }
 
@@ -488,15 +484,7 @@ class Api {
         this.intents.set(txnId, { userId: me.id, method: 'crypto', asset, address, amountUsd, amount: amountUgx, challengeId: c.challengeId, expiresAt: Date.now() + WITHDRAWAL_INTENT_TTL_MS });
         return this.ok({ txnId, challengeId: c.challengeId, positions: c.positions, ttl: WITHDRAWAL_INTENT_TTL_MS });
       }
-      const amount = round(Number(body.amountUgx) || 0, 2);
-      const phone = String(body.phone || '').replace(/\s/g, '');
-      if (amount < 5000) return this.bad('Minimum withdrawal is 5,000 UGX');
-      if (me.balance < amount) return this.bad('Insufficient balance');
-      if (!countries.isValidPhone(phone)) return this.bad('Enter a valid mobile money number with country code, e.g. 25677xxxxxxx or 2547xxxxxxxx');
-      const txnId = newId('txn');
-      const c = this.createChallenge(me.id, 'withdrawal', { txnId, amount, phone });
-      this.intents.set(txnId, { userId: me.id, amount, phone, challengeId: c.challengeId, expiresAt: Date.now() + WITHDRAWAL_INTENT_TTL_MS });
-      return this.ok({ txnId, challengeId: c.challengeId, positions: c.positions, ttl: WITHDRAWAL_INTENT_TTL_MS });
+      return this.bad('Crypto withdrawals only — choose an asset and wallet address');
     }
 
     if (method === 'POST' && path === '/api/withdrawals/confirm' && me) {
@@ -509,9 +497,7 @@ class Api {
       const r = this.verifyChallenge(intent.challengeId, body.words, 'withdrawal');
       if (r.error) return this.bad(r.error, 401);
       this.intents.delete(body.txnId);
-      const w = intent.method === 'crypto'
-        ? this.engine.requestCryptoWithdrawal(me, { asset: intent.asset, address: intent.address, amountUsd: intent.amountUsd })
-        : this.engine.requestWithdrawal(me, { amountUgx: intent.amount, phone: intent.phone });
+      const w = this.engine.requestCryptoWithdrawal(me, { asset: intent.asset, address: intent.address, amountUsd: intent.amountUsd });
       if (w.error) return this.bad(w.error);
       return this.ok({ user: publicUser(me), withdrawal: w.withdrawal });
     }
