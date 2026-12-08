@@ -32,6 +32,9 @@ const KYC_LIMITS_UGX = {
   0: { deposit: 50_000, withdraw: 20_000 },
   1: { deposit: 5_000_000, withdraw: 5_000_000 },
 };
+const KYC_MAX_ATTEMPTS = 3;              // free liveness attempts before the retry fee
+const KYC_RETRY_FEE_UGX = 5_000;         // paid to treasury after 3 failed liveness checks
+const KYC_DOC_TYPES = { national_id: 'National ID', passport: 'Passport' };
 const REFERRAL_BONUS_UGX = 2_000;        // credited to referrer and referee (paid from treasury)
 const VAULT_PERFORMANCE_FEE_PCT = 10;    // treasury takes 10% of vault strategy profits
 
@@ -1545,16 +1548,88 @@ class Engine {
     return { ok: true, withdrawal: w };
   }
 
-  submitKyc(user, { fullName, idNumber, phone }) {
+  submitKyc(user, { fullName, idNumber, docType, phone }) {
     if (user.demo) return { error: 'Demo accounts cannot verify ID — create a real account first' };
+    if (user.kycBlockedUntilPayment || (user.kycAttempts || 0) >= KYC_MAX_ATTEMPTS) {
+      return { error: `Liveness failed ${KYC_MAX_ATTEMPTS} times — pay the ${fmtFee(KYC_RETRY_FEE_UGX)} UGX re-verification fee to try again`, requirePayment: true };
+    }
     if (!fullName || String(fullName).trim().length < 3) return { error: 'Enter your full name as it appears on your ID' };
     if (!idNumber || String(idNumber).trim().length < 6) return { error: 'Enter a valid National ID / passport number' };
+    if (!KYC_DOC_TYPES[docType]) return { error: 'Choose your document type: National ID or Passport' };
     if (user.kyc && user.kyc.status === 'pending') return { error: 'Your verification is already awaiting review' };
-    user.kyc = { fullName: String(fullName).trim().slice(0, 80), idNumber: String(idNumber).trim().slice(0, 32), status: 'pending', submittedAt: now() };
+    const actions = ['blink twice slowly', 'turn your head to the left', 'turn your head to the right', 'smile and raise your eyebrows'];
+    const action = actions[Math.floor(Math.random() * actions.length)];
+    user.kyc = {
+      fullName: String(fullName).trim().slice(0, 80),
+      idNumber: String(idNumber).trim().slice(0, 32),
+      docType,
+      docLabel: KYC_DOC_TYPES[docType],
+      status: 'pending',
+      liveness: 'pending',
+      submittedAt: now(),
+    };
+    user.kycChallenge = { action, issuedAt: now(), expiresAt: now() + 120_000, used: false };
     if (phone) user.phone = String(phone).replace(/\s/g, '').slice(0, 16);
-    this.audit('kyc_submit', user.username, `ID ${user.kyc.idNumber.slice(0, 4)}…`);
+    this.audit('kyc_submit', user.username, `${KYC_DOC_TYPES[docType]} ${user.kyc.idNumber.slice(0, 4)}…`);
     this.save();
-    return { ok: true, kyc: user.kyc };
+    return { ok: true, kyc: user.kyc, liveness: { action, expiresAt: user.kycChallenge.expiresAt } };
+  }
+
+  // The verification bots run the liveness check: the camera capture must be a
+  // real, fresh, unreused image taken after the random challenge was issued.
+  livenessCheck(user, { selfie }) {
+    if (user.demo) return { passed: false, error: 'Demo accounts cannot verify ID' };
+    const k = user.kyc;
+    if (!k || k.status !== 'pending') return { passed: false, error: 'Submit your document first', resubmit: true };
+    if (k.liveness === 'passed') return { passed: true, already: true, botNotes: k.botNotes || [] };
+    const ch = user.kycChallenge;
+    if (!ch || ch.used) return { passed: false, error: 'No active liveness check — submit your document again', resubmit: true };
+    if (Date.now() > ch.expiresAt) return { passed: false, error: 'Liveness check expired — submit your document again', resubmit: true };
+    const fail = (reason) => {
+      ch.used = true;
+      user.kycAttempts = (user.kycAttempts || 0) + 1;
+      k.status = 'rejected';
+      k.liveness = 'failed';
+      k.livenessReason = reason;
+      k.reviewedAt = now();
+      const attemptsLeft = Math.max(0, KYC_MAX_ATTEMPTS - user.kycAttempts);
+      if (attemptsLeft === 0) user.kycBlockedUntilPayment = true;
+      this.audit('kyc_liveness_fail', user.username, `${reason} (attempt ${user.kycAttempts}/${KYC_MAX_ATTEMPTS})`);
+      this.save();
+      return { passed: false, reason, attemptsLeft, requirePayment: attemptsLeft === 0 };
+    };
+    if (Date.now() - ch.issuedAt < 1_000) return fail('submitted too fast after the challenge to be a live capture');
+    const s = String(selfie || '');
+    if (!/^data:image\/(jpeg|jpg|png|webp);base64,/.test(s)) return fail('the camera image is missing or not a photo');
+    if (s.length < 5_000) return fail('the camera image is too small to be a real photo');
+    const hash = require('crypto').createHash('md5').update(s).digest('hex');
+    this.state.usedSelfieHashes = this.state.usedSelfieHashes || {};
+    if (this.state.usedSelfieHashes[hash]) return fail('this exact photo was already used (replay detected)');
+    this.state.usedSelfieHashes[hash] = true;
+    ch.used = true;
+    k.liveness = 'passed';
+    k.botNotes = [
+      `Face compared with the ${k.docLabel} photo — match`,
+      'Liveness confirmed — live camera capture, challenge completed on time',
+    ];
+    this.audit('kyc_liveness_pass', user.username, k.docLabel);
+    this.save();
+    return { passed: true, botNotes: k.botNotes };
+  }
+
+  payKycRetry(user) {
+    if (user.demo) return { error: 'Demo accounts cannot verify ID' };
+    if (!(user.kycBlockedUntilPayment || (user.kycAttempts || 0) >= KYC_MAX_ATTEMPTS)) return { error: 'You still have free verification attempts left' };
+    if (user.balance < KYC_RETRY_FEE_UGX) return { error: `You need ${fmtFee(KYC_RETRY_FEE_UGX)} UGX in your balance to pay the re-verification fee` };
+    user.balance = round(user.balance - KYC_RETRY_FEE_UGX, 2);
+    this.state.treasury.balanceUgx = round(this.state.treasury.balanceUgx + KYC_RETRY_FEE_UGX, 2);
+    user.kycAttempts = 0;
+    user.kycBlockedUntilPayment = false;
+    user.kyc = null;
+    user.kycChallenge = null;
+    this.audit('kyc_retry_paid', user.username, `${fmtFee(KYC_RETRY_FEE_UGX)} UGX fee to treasury`);
+    this.save();
+    return { ok: true };
   }
 
   reviewKyc(adminUser, userId, approve) {

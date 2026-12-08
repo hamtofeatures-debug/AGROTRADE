@@ -74,18 +74,56 @@ console.log('admin phrase login ok');
 await j('/admin/markethours', 'POST', { force: 'open' }, A);
 console.log('market forced open for tests');
 
-// ---- KYC: submit -> admin approve -> limits raised (needed before large deposits) ----
+// ---- KYC: document (ID/passport) -> bot liveness -> admin approve -> limits raised ----
 {
-  await j('/kyc', 'POST', { fullName: 'Joseph Kamya', idNumber: 'CM90123456XYZ', phone: '256771234567' }, T);
-  const blocked = await j('/kyc', 'POST', { fullName: 'Joseph Again', idNumber: 'CM90999999' }, T);
+  await j('/kyc', 'POST', { fullName: 'Joseph Kamya', idNumber: 'CM90123456XYZ', docType: 'national_id', phone: '256771234567' }, T);
+  const blocked = await j('/kyc', 'POST', { fullName: 'Joseph Again', idNumber: 'CM90999999', docType: 'national_id' }, T);
   if (!blocked.error) throw new Error('duplicate pending KYC must be blocked');
+  await new Promise((r) => setTimeout(r, 1100));
+  const lv = await j('/kyc/liveness', 'POST', { selfie: 'data:image/png;base64,' + 'K'.repeat(6000) }, T);
+  if (!lv.liveness || !lv.liveness.passed) throw new Error('liveness must pass for a fresh live capture: ' + JSON.stringify(lv));
+  if (!lv.liveness.botNotes || !lv.liveness.botNotes.length) throw new Error('bots must attach comparison notes');
   const pending = await j('/admin/kyc', 'GET', null, A);
   if (!pending.pending.length) throw new Error('admin must see pending KYC');
+  if (pending.pending[0].kyc.liveness !== 'passed') throw new Error('admin must see the liveness result');
   const rev = await j(`/admin/kyc/${pending.pending[0].userId}/review`, 'POST', { approve: true }, A);
   if (!rev.ok) throw new Error('kyc review failed: ' + JSON.stringify(rev));
   const me = await j('/me', 'GET', null, T);
   if (me.user.kycLevel !== 1) throw new Error('kyc level must be 1, got ' + me.user.kycLevel);
-  console.log('KYC: submitted -> approved -> level', me.user.kycLevel, '(5M/day limits unlocked)');
+  console.log('KYC: national ID submitted -> bot liveness passed -> approved -> level', me.user.kycLevel, '(5M/day limits unlocked)');
+}
+
+// ---- practice mode removed from real accounts: paper routes must reject ----
+{
+  const pBlocked = await j('/paper/order', 'POST', { pair: 'MAIZE-BEANS', side: 'long', notionalUgx: 10_000, leverage: 1 }, T);
+  if (!pBlocked.error || !/demo accounts/i.test(pBlocked.error)) throw new Error('real-account paper order must be blocked, got: ' + JSON.stringify(pBlocked));
+  console.log('practice mode removed from real accounts: paper routes rejected ok');
+}
+
+// ---- KYC liveness: 3 failed attempts -> payment required -> fee resets attempts ----
+{
+  const reg2 = await j('/auth/register', 'POST', { username: 'kycfail', country: 'UG', tz: 'Africa/Kampala' });
+  if (reg2.error) throw new Error('kycfail register failed: ' + reg2.error);
+  const F = await loginAs('kycfail', reg2.phrase);
+  const dep = await j('/deposits', 'POST', { method: 'crypto', asset: 'USDT-BEP20', amountUsd: 10, txHash: 'SMOKEKYCFEEDEP01' }, F);
+  if (dep.error) throw new Error('kycfail deposit failed: ' + dep.error);
+  const dl = await j('/admin/deposits', 'GET', null, A);
+  const d2 = dl.deposits.find((d) => d.status === 'pending');
+  await j(`/admin/deposits/${d2.id}/review`, 'POST', { approve: true }, A);
+  for (let i = 0; i < 3; i++) {
+    await j('/kyc', 'POST', { fullName: 'Fail Test', idNumber: 'CMFAIL0000' + i, docType: 'passport' }, F);
+    await new Promise((r) => setTimeout(r, 1100));
+    const bad = await j('/kyc/liveness', 'POST', { selfie: 'tiny' }, F);
+    if (bad.liveness.passed) throw new Error('tiny selfie must fail liveness');
+    if (i < 2 && bad.liveness.requirePayment) throw new Error('payment must only be required after 3 failures');
+  }
+  const blk = await j('/kyc', 'POST', { fullName: 'Fail Test', idNumber: 'CMFAIL9999', docType: 'passport' }, F);
+  if (!blk.error || !/re-verification fee/.test(blk.error)) throw new Error('4th attempt must require payment, got: ' + JSON.stringify(blk));
+  const paid = await j('/kyc/pay-retry', 'POST', {}, F);
+  if (paid.error) throw new Error('pay-retry failed: ' + paid.error);
+  const after = await j('/kyc', 'POST', { fullName: 'Fail Test', idNumber: 'CMFAILRESET1', docType: 'passport' }, F);
+  if (after.error) throw new Error('resubmission after payment must work: ' + after.error);
+  console.log('KYC liveness: 3 failed bot checks -> payment gate -> fee paid -> attempts reset ok');
 }
 
 let m = await j('/markets');
@@ -269,13 +307,16 @@ console.log('re-login with fresh sample ok');
   console.log('demo account: username+password login + wrong-password reject + 1M paper + practice trade + real-money blocked + phrase login blocked ok');
 }
 
-// ---- practice (paper) trading ----
+// ---- practice (paper) trading — demo accounts only ----
 {
-  const po = await j('/paper/order', 'POST', { pair: 'MAIZE-BEANS', side: 'long', notionalUgx: 100_000, leverage: 2 }, T);
+  const dAcct = await j('/auth/demo', 'POST', { username: 'papertrader', password: 'paper1234' });
+  if (dAcct.error) throw new Error('demo papertrader login failed: ' + dAcct.error);
+  const PT = dAcct.token;
+  const po = await j('/paper/order', 'POST', { pair: 'MAIZE-BEANS', side: 'long', notionalUgx: 100_000, leverage: 2 }, PT);
   if (!po.position) throw new Error('paper order failed: ' + JSON.stringify(po));
-  const pc = await j(`/paper/${po.position.id}/close`, 'POST', null, T);
+  const pc = await j(`/paper/${po.position.id}/close`, 'POST', null, PT);
   if (typeof pc.result.pnl !== 'number') throw new Error('paper close failed');
-  console.log('practice mode: opened + closed, paper pnl', pc.result.pnl, '| paper balance', po.user.paper.balance);
+  console.log('demo practice: opened + closed, paper pnl', pc.result.pnl, '| paper balance', po.user.paper.balance);
 }
 
 // ---- referrals ----

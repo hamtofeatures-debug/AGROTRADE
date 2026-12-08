@@ -485,8 +485,6 @@ function viewTrade(el, isUpdate) {
         <div id="limit-fields" class="hidden field"><label>Limit price (UGX)</label><input id="t-limit" type="number" step="any" placeholder="1250" /></div>
         <div class="field"><label>Stop-loss price (UGX, optional)</label><input id="t-sl" type="number" step="any" placeholder="auto for market orders" /></div>
         <div class="field"><label>Take-profit price (UGX, optional)</label><input id="t-tp" type="number" step="any" /></div>
-        <label class="check-row"><input type="checkbox" id="practice-mode" /> 🧪 Practice mode (funny money, no risk, no house impact)</label>
-        <div class="muted" id="practice-info" style="font-size:11px;margin:4px 0"></div>
         <button id="btn-submit-order" class="btn primary">Place order</button>
         <div class="risk-note">⚠️ Trading is risky — you can lose your entire margin. At high leverage even a small move against you wipes the position (50x ≈ 1.8% move, 20x ≈ 4.5%, 10x ≈ 9%). By placing orders you accept the Terms &amp; Conditions.</div>
       </div>
@@ -542,23 +540,7 @@ function viewTrade(el, isUpdate) {
   updateTradeHeader();
   drawMainChart();
 
-  const pm = $('#practice-mode');
-  if (pm) {
-    if (S.user?.demo) {
-      S.practice = true;
-      pm.checked = true;
-      pm.disabled = true;
-    } else {
-      pm.checked = !!S.practice;
-      pm.onchange = () => { S.practice = pm.checked; renderTab('trade', true); };
-    }
-  }
-  const pinfo = $('#practice-info');
-  if (pinfo) {
-    pinfo.textContent = S.practice
-      ? `Practice balance: ${fmt(S.user?.paper?.balance || 0)} UGX (paper)`
-      : (S.risk ? `Limits: max ${fmt(S.risk.maxNotionalUgx)} UGX per position • max ${S.risk.maxLeverage}x today • daily stop −${fmt(S.risk.dailyLossLimitUgx)} UGX` : '');
-  }
+  if (S.user?.demo) S.practice = true;
   const btn = $('#btn-submit-order');
   if (btn) btn.textContent = S.practice ? 'Place PRACTICE order' : 'Place order';
 
@@ -1432,36 +1414,92 @@ function viewWallet(el, isUpdate) {
 function renderKycBox() {
   const box = $('#kyc-box');
   if (!box) return;
-  const u = S.user || {};
-  const limits = u.kycLevel ? '5,000,000 UGX/day deposits • 5,000,000 UGX/day withdrawals' : '50,000 UGX/day deposits • 20,000 UGX/day withdrawals';
-  if (u.kycStatus === 'approved') {
-    box.innerHTML = `<p class="sub green">✅ Verified — ${esc(limits)}</p>`;
-  } else if (u.kycStatus === 'pending') {
-    box.innerHTML = `<p class="sub">⏳ Verification submitted — the operator is reviewing your ID. Current limits: ${esc(limits)}.</p>`;
-  } else if (u.kycStatus === 'rejected') {
-    box.innerHTML = `<p class="sub red">❌ Verification was rejected. You can submit again below.</p>
-      <div class="field" style="margin-top:8px"><label>Full name (as on ID)</label><input id="kyc-name" /></div>
-      <div class="field"><label>National ID / passport number</label><input id="kyc-id" /></div>
-      <button id="btn-kyc" class="btn small primary">Submit for verification</button>`;
-    $('#btn-kyc').onclick = submitKyc;
-  } else {
-    box.innerHTML = `<p class="sub">Current limits: ${esc(limits)}. Verify your National ID to raise them.</p>
-      <div class="field" style="margin-top:8px"><label>Full name (as on ID)</label><input id="kyc-name" /></div>
-      <div class="field"><label>National ID / passport number</label><input id="kyc-id" /></div>
+  api('kyc').then((info) => {
+    if (!$('#kyc-box')) return;
+    const limits = info.kycLevel ? '5,000,000 UGX/day deposits • 5,000,000 UGX/day withdrawals' : '50,000 UGX/day deposits • 20,000 UGX/day withdrawals';
+    const k = info.kyc || {};
+    if (info.kycLevel >= 1 && k.status === 'approved') {
+      setHtml(box, `<p class="sub green">✅ Verified — ${esc(limits)}${k.botNotes ? `<br><span class="muted" style="font-size:11px">🤖 ${esc(k.botNotes.join(' • '))}</span>` : ''}</p>`);
+      return;
+    }
+    if (info.requirePayment) {
+      setHtml(box, `<p class="sub red">❌ Liveness failed ${info.maxAttempts} times — the verification bots rejected your attempts.</p>
+        <p class="sub">Pay the <b>${fmt(info.retryFeeUgx)} UGX</b> re-verification fee from your balance if you want to verify again.</p>
+        <button id="btn-kyc-pay" class="btn small primary">Pay ${fmt(info.retryFeeUgx)} UGX &amp; retry verification</button>`);
+      $('#btn-kyc-pay').onclick = payKycRetry;
+      return;
+    }
+    if (k.status === 'pending' && k.liveness === 'passed') {
+      setHtml(box, `<p class="sub">🤖 Liveness check passed — the bots compared your face with your ${esc(k.docLabel || 'document')}. ⏳ Awaiting final operator approval. Limits: ${esc(limits)}.</p>`);
+      return;
+    }
+    if (k.status === 'pending' && info.challenge) {
+      setHtml(box, `<p class="sub">🤖 <b>Bot liveness check</b> — into the camera, please: <b>${esc(info.challenge.action)}</b>, then capture your selfie.</p>
+        <div class="field" style="margin-top:8px"><label>Selfie (front camera)</label><input id="kyc-selfie" type="file" accept="image/*" capture="user" /></div>
+        <button id="btn-kyc-selfie" class="btn small primary">Run liveness check</button>
+        <div class="muted" style="font-size:11px;margin-top:4px">Attempt ${(info.attempts || 0) + 1} of ${info.maxAttempts} — failed attempts count toward the limit.</div>`);
+      $('#btn-kyc-selfie').onclick = submitSelfie;
+      return;
+    }
+    const docSeg = `
+      <div class="field" style="margin-top:8px"><label>Document type</label>
+        <div class="seg" id="kyc-doc-seg"><button data-doc="national_id" class="${(S.kycDoc || 'national_id') === 'national_id' ? 'active' : ''}">🪪 National ID</button><button data-doc="passport" class="${S.kycDoc === 'passport' ? 'active' : ''}">🛂 Passport</button></div>
+      </div>`;
+    const failNote = k.status === 'rejected' && k.liveness === 'failed'
+      ? `<p class="sub red">❌ Liveness failed: ${esc(k.livenessReason || 'rejected by the bots')}. ${Math.max(0, info.maxAttempts - info.attempts)} free attempts left.</p>`
+      : `<p class="sub">Current limits: ${esc(limits)}. Verify to raise them — the bots run a live face check against your document.</p>`;
+    setHtml(box, `${failNote}
+      ${docSeg}
+      <div class="field" style="margin-top:8px"><label>Full name (as on document)</label><input id="kyc-name" /></div>
+      <div class="field"><label>${S.kycDoc === 'passport' ? 'Passport' : 'National ID'} number</label><input id="kyc-id" /></div>
       <div class="field"><label>Phone for SMS (with country code)</label><input id="kyc-phone" inputmode="tel" placeholder="25677xxxxxxx" /></div>
-      <button id="btn-kyc" class="btn small primary">Submit for verification</button>`;
+      <button id="btn-kyc" class="btn small primary">Submit document → liveness check</button>`);
+    box.querySelectorAll('#kyc-doc-seg button').forEach((b) => {
+      b.onclick = () => { S.kycDoc = b.dataset.doc; renderKycBox(); };
+    });
     $('#btn-kyc').onclick = submitKyc;
-  }
+  }).catch(() => {});
 }
 
 async function submitKyc() {
   try {
-    await api('kyc', 'POST', {
+    const r = await api('kyc', 'POST', {
       fullName: $('#kyc-name').value.trim(),
       idNumber: $('#kyc-id').value.trim(),
+      docType: S.kycDoc || 'national_id',
       phone: ($('#kyc-phone') ? $('#kyc-phone').value.trim() : ''),
     });
-    toast('Verification submitted — awaiting review');
+    S.kycChallenge = r.liveness;
+    toast('Document submitted — now complete the bot liveness check');
+    refreshMe();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function submitSelfie() {
+  const inp = $('#kyc-selfie');
+  const f = inp && inp.files && inp.files[0];
+  if (!f) return toast('Capture the selfie first', true);
+  try {
+    const dataUrl = await new Promise((res, rej) => {
+      const fr = new FileReader();
+      fr.onload = () => res(fr.result);
+      fr.onerror = () => rej(new Error('Could not read the photo'));
+      fr.readAsDataURL(f);
+    });
+    const r = await api('kyc/liveness', 'POST', { selfie: dataUrl });
+    const lv = r.liveness || {};
+    if (lv.passed) toast('🤖 Liveness passed — the operator now does the final approval');
+    else if (lv.requirePayment) toast(`Liveness failed: ${lv.reason || 'rejected'}. Pay the re-verification fee to try again`, true);
+    else if (lv.resubmit) toast(lv.error || 'Liveness check expired — submit your document again', true);
+    else toast(`Liveness failed: ${lv.reason || 'rejected'}. ${lv.attemptsLeft} attempt(s) left`, true);
+    refreshMe();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function payKycRetry() {
+  try {
+    await api('kyc/pay-retry', 'POST', {});
+    toast('Re-verification fee paid — you can submit your document again');
     refreshMe();
   } catch (e) { toast(e.message, true); }
 }
@@ -1777,7 +1815,7 @@ function viewAdmin(el, isUpdate) {
     if (!r.pending.length) { setHtml(el2, '<div class="empty">No pending verifications</div>'); return; }
     setHtml(el2, r.pending.map((k) => `
       <div class="pos-row">
-        <div class="row"><b>${esc(k.username)}</b><span class="muted">${esc(k.kyc.fullName)} • ${esc(k.kyc.idNumber)}</span></div>
+        <div class="row"><b>${esc(k.username)}</b><span class="muted">${esc(k.kyc.fullName)} • ${esc(k.kyc.docLabel || 'document')} ${esc(k.kyc.idNumber)} • 🤖 liveness: ${esc(k.kyc.liveness || 'pending')}</span></div>
         <div class="row" style="margin-top:8px">
           <button class="btn small primary" data-kyc-approve="${k.userId}">✓ Approve</button>
           <button class="btn small sell" data-kyc-reject="${k.userId}">✕ Reject</button>
