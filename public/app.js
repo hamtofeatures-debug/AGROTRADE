@@ -28,6 +28,48 @@ const S = {
   timers: [],
 };
 
+/* ---- offline cache: last-known markets/candles so graphs & trends survive being offline ---- */
+function saveMarketSnapshot(r) {
+  try {
+    const ms = {};
+    for (const [id, m] of Object.entries(r.markets || {})) {
+      ms[id] = Object.assign({}, m, {
+        candles: (m.candles || []).slice(-120),
+        hourCandles: (m.hourCandles || []).slice(-168),
+        dayCandles: (m.dayCandles || []).slice(-35),
+      });
+    }
+    localStorage.setItem('agro_markets_cache', JSON.stringify({ savedAt: Date.now(), markets: ms, commodities: r.commodities, paused: r.paused, marketHours: r.marketHours }));
+  } catch (_) { /* storage full — the older snapshot stays in place */ }
+}
+function loadMarketSnapshot() {
+  try { return JSON.parse(localStorage.getItem('agro_markets_cache') || 'null'); } catch (_) { return null; }
+}
+function setOfflineBanner(on) {
+  const b = $('#offline-banner');
+  if (!b) return;
+  const snap = loadMarketSnapshot();
+  if (on && snap) {
+    const when = new Date(snap.savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    b.textContent = `📴 Offline — showing trends saved at ${when}. Everything updates when you're back online.`;
+    b.classList.remove('hidden');
+  } else {
+    b.classList.add('hidden');
+  }
+}
+function applyMarketSnapshot(snap, offline) {
+  if (!snap || !snap.markets) return false;
+  S.markets = snap.markets;
+  S.commodities = snap.commodities || [];
+  S.paused = !!snap.paused;
+  S.marketHours = snap.marketHours || {};
+  setOfflineBanner(!!offline);
+  renderViewIfDynamic();
+  return true;
+}
+window.addEventListener('online', () => { setOfflineBanner(false); refreshMarkets(); });
+window.addEventListener('offline', () => { if (loadMarketSnapshot()) setOfflineBanner(true); });
+
 function curCountry() {
   const code = S.user?.currency || 'UGX';
   return S.countries.find((c) => c.currency === code) || { code: 'UG', currency: 'UGX', symbol: 'UGX', fxUgx: 1 };
@@ -244,7 +286,12 @@ async function refreshMarkets() {
       }
     }
     renderViewIfDynamic();
-  } catch (_) { /* ignore */ }
+    saveMarketSnapshot(r);
+    setOfflineBanner(false);
+  } catch (_) {
+    if (S.markets && S.markets.length) { setOfflineBanner(navigator.onLine === false); return; }
+    applyMarketSnapshot(loadMarketSnapshot(), true);
+  }
 }
 
 function renderViewIfDynamic() {
@@ -263,6 +310,7 @@ function enterApp() {
   clearTimers();
   S.timers.push(setInterval(refreshMe, 2500));
   S.timers.push(setInterval(refreshMarkets, 2500));
+  applyMarketSnapshot(loadMarketSnapshot(), navigator.onLine === false);
   refreshMe();
   refreshMarkets();
   setTab('markets');
