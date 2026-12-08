@@ -2,6 +2,10 @@
 'use strict';
 
 const $ = (sel) => document.querySelector(sel);
+function setHtml(el, html) {
+  if (!el || el.innerHTML === html) return;
+  el.innerHTML = html;
+}
 const fmt = (n, dp = 0) => Number(n).toLocaleString('en-UG', { maximumFractionDigits: dp, minimumFractionDigits: dp });
 const fmtUgx = (n) => `${fmt(n)} UGX`;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -334,26 +338,26 @@ function viewMarkets(el, isUpdate) {
     const q = (S.mkQ || '').toLowerCase();
     const f = S.mkF || 'all';
     const shown = S.markets.filter((m) => (f === 'all' || (f === 'up' ? m.change24h >= 0 : m.change24h < 0)) && m.id.toLowerCase().includes(q));
-    list.innerHTML = shown.map((m) => {
-      const chg = m.change24h;
-      const cls = chg >= 0 ? 'up' : 'down';
-      const sig = chg >= 0 ? '▲' : '▼';
-      return `
+    const sig = shown.map((m) => m.id).join(',');
+    if (list.dataset.rows !== sig) {
+      list.dataset.rows = sig;
+      list.innerHTML = shown.map((m) => `
       <div class="market-row" data-pair="${m.id}">
         ${cropIcon(m.base)}
         <div style="flex:1">
           <div class="market-name">${m.base} / ${m.quote}</div>
-          <div class="market-sub">vol ${fmt(m.volume24h)} UGX/24h • spread ${m.spreadBps} bps${m.shock ? ` • <span class="red">⚡ shock ${m.shock.pct > 0 ? '+' : ''}${m.shock.pct}%</span>` : ''}${S.autoPrices && S.autoPrices.enabled && !S.autoPrices.offline ? ' • <span class="green">🌍 auto</span>' : ''}</div>
+          <div class="market-sub"></div>
         </div>
         <div class="market-price">
-          <div class="p">${fmt(m.priceUgx)}</div>
-          <div class="chg ${cls}">${sig} ${Math.abs(chg).toFixed(2)}%</div>
+          <div class="p"></div>
+          <div class="chg"></div>
         </div>
-      </div>`;
-    }).join('');
-    list.querySelectorAll('.market-row').forEach((row) => {
-      row.onclick = () => { S.selectedPair = row.dataset.pair; localStorage.setItem('agro_pair', S.selectedPair); setTab('trade'); };
-    });
+      </div>`).join('');
+      list.querySelectorAll('.market-row').forEach((row) => {
+        row.onclick = () => { S.selectedPair = row.dataset.pair; localStorage.setItem('agro_pair', S.selectedPair); setTab('trade'); };
+      });
+    }
+    shown.forEach((m) => updateMarketRow(list.querySelector(`[data-pair="${m.id}"]`), m));
   }
   const mkSearch = $('#mk-search');
   if (mkSearch && !mkSearch.dataset.wired) {
@@ -374,49 +378,71 @@ function viewMarkets(el, isUpdate) {
   const movers = $('#movers-list');
   if (movers) {
     const top = [...S.markets].sort((a, b) => Math.abs(b.change24h) - Math.abs(a.change24h)).slice(0, 3);
-    movers.innerHTML = top.map((m) => {
-      const chg = m.change24h;
-      const cls = chg >= 0 ? 'up' : 'down';
-      const sig = chg >= 0 ? '▲' : '▼';
-      return `
+    const sig = top.map((m) => m.id).join(',');
+    if (movers.dataset.rows !== sig) {
+      movers.dataset.rows = sig;
+      movers.innerHTML = top.map((m) => `
       <div class="market-row" data-mover="${m.id}">
         ${cropIcon(m.base)}
         <div style="flex:1">
           <div class="market-name">${m.base} / ${m.quote}</div>
-          <div class="market-sub">${m.shock ? '⚡ shock move' : 'biggest 24h move'}</div>
+          <div class="market-sub">${m.shock ? '⚡' : 'biggest 24h move'}</div>
         </div>
         <div class="market-price">
-          <div class="p">${fmt(m.priceUgx)}</div>
-          <div class="chg ${cls}">${sig} ${Math.abs(chg).toFixed(2)}%</div>
+          <div class="p"></div>
+          <div class="chg"></div>
         </div>
-      </div>`;
-    }).join('');
-    movers.querySelectorAll('[data-mover]').forEach((row) => {
-      row.onclick = () => { S.selectedPair = row.dataset.mover; localStorage.setItem('agro_pair', S.selectedPair); setTab('trade'); };
-    });
+      </div>`).join('');
+      movers.querySelectorAll('[data-mover]').forEach((row) => {
+        row.onclick = () => { S.selectedPair = row.dataset.mover; localStorage.setItem('agro_pair', S.selectedPair); setTab('trade'); };
+      });
+    }
+    top.forEach((m) => updateMarketRow(movers.querySelector(`[data-mover="${m.id}"]`), m));
   }
   const cl = $('#commodity-list');
-  if (cl) cl.innerHTML = S.commodities.map((c) => `<span class="chip">${c.name}: <b class="green">${fmt(c.ugx)}</b> UGX/unit</span>`).join('');
+  if (cl) setHtml(cl, S.commodities.map((c) => `<span class="chip">${c.name}: <b class="green">${fmt(c.ugx)}</b> UGX/unit</span>`).join(''));
   const lb = $('#leader-list');
   if (lb) {
     api('leaderboard').then((r) => {
-      lb.innerHTML = r.leaders.length
+      setHtml(lb, r.leaders.length
         ? r.leaders.map((l, i) => `<div class="row" style="font-size:13px"><span>${['🥇','🥈','🥉'][i] || `${i + 1}.`} ${esc(l.username)}</span><span class="${l.pnlTotalUgx >= 0 ? 'green' : 'red'}">${l.pnlTotalUgx >= 0 ? '+' : ''}${fmt(l.pnlTotalUgx)} UGX <span class="muted">(${l.winRatePct}% win)</span></span></div>`).join('<hr class="divider"/>')
-        : '<div class="empty">No closed trades yet — be the first on the board</div>';
+        : '<div class="empty">No closed trades yet — be the first on the board</div>');
     }).catch(() => {});
   }
   const al = $('#alerts-list');
   if (al) {
     const mine = (S.myAlerts || []);
-    if (!mine.length) al.innerHTML = '<div class="empty">No alerts yet. Open a market and tap 🔔 to set one.</div>';
-    else al.innerHTML = mine.map((a) => `
+    if (!mine.length) setHtml(al, '<div class="empty">No alerts yet. Open a market and tap 🔔 to set one.</div>');
+    else setHtml(al, mine.map((a) => `
       <div class="row">
         <span>${esc(a.pair)} ${a.direction === 'above' ? '≥' : '≤'} <b>${fmt(a.priceUgx)}</b> <span class="badge ${a.status}">${a.status}</span></span>
         <button class="btn small ghost" data-del-alert="${a.id}">✕</button>
-      </div>`).join('');
+      </div>`).join(''));
     al.querySelectorAll('[data-del-alert]').forEach((b) => {
       b.onclick = async () => { try { await api(`alerts/${b.dataset.delAlert}`, 'DELETE'); refreshMe(); } catch (e) { toast(e.message, true); } };
     });
+  }
+}
+
+function updateMarketRow(row, m, withSub = true) {
+  if (!row) return;
+  const chg = m.change24h;
+  const cls = chg >= 0 ? 'up' : 'down';
+  const sig = chg >= 0 ? '▲' : '▼';
+  if (withSub) {
+    const sub = `vol ${fmt(m.volume24h)} UGX/24h • spread ${m.spreadBps} bps${m.shock ? ` • <span class="red">⚡ ${m.shock.pct > 0 ? '+' : ''}${m.shock.pct}%</span>` : ''}${S.autoPrices && S.autoPrices.enabled && !S.autoPrices.offline ? ' • <span class="green">🌍 auto</span>' : ''}`;
+    setHtml(row.querySelector('.market-sub'), sub);
+  }
+  const p = row.querySelector('.p');
+  if (p && p.textContent !== fmt(m.priceUgx)) p.textContent = fmt(m.priceUgx);
+  const c = row.querySelector('.chg');
+  if (c) {
+    const txt = `${sig} ${Math.abs(chg).toFixed(2)}%`;
+    if (c.textContent !== txt) c.textContent = txt;
+    if (!c.classList.contains(cls)) {
+      c.classList.remove('up', 'down');
+      c.classList.add(cls);
+    }
   }
 }
 
@@ -542,8 +568,8 @@ function viewTrade(el, isUpdate) {
     const paper = S.practice ? (S.user?.paper?.positions || []).slice().reverse() : [];
     const positions = S.practice ? paper : real;
     $('#pos-list-title').textContent = S.practice ? 'Practice positions (paper)' : 'Open positions';
-    if (!positions.length) posList.innerHTML = `<div class="empty">${S.practice ? 'No practice positions' : 'No open positions'}</div>`;
-    else posList.innerHTML = positions.map((p) => {
+    if (!positions.length) setHtml(posList, `<div class="empty">${S.practice ? 'No practice positions' : 'No open positions'}</div>`);
+    else setHtml(posList, positions.map((p) => {
       const mm = S.markets.find((x) => x.id === p.pair);
       const priceUgx = mm ? mm.priceUgx : p.entryUgx;
       const pnl = p.side === 'long' ? p.qtyBase * (priceUgx - p.entryUgx) : p.qtyBase * (p.entryUgx - priceUgx);
@@ -560,7 +586,7 @@ function viewTrade(el, isUpdate) {
         </div>
         ${p.tag !== 'swap' ? `<button class="btn small primary" data-close="${p.id}" data-paper="${p.tag === 'paper' ? 1 : 0}" style="margin-top:8px">Close position</button>` : ''}
       </div>`;
-    }).join('');
+    }).join(''));
     posList.querySelectorAll('[data-close]').forEach((b) => {
       b.onclick = async () => {
         try {
@@ -578,12 +604,12 @@ function viewTrade(el, isUpdate) {
   const ordList = $('#order-list');
   if (ordList) {
     const orders = (S.user?.pendingOrders || []).slice().reverse();
-    if (!orders.length) ordList.innerHTML = '<div class="empty">No pending orders</div>';
-    else ordList.innerHTML = orders.map((o) => `
+    if (!orders.length) setHtml(ordList, '<div class="empty">No pending orders</div>');
+    else setHtml(ordList, orders.map((o) => `
       <div class="pos-row row">
         <span><b>${o.side === 'long' ? 'BUY' : 'SELL'}</b> limit @ ${fmt(o.triggerPriceUgx)} UGX • ${fmt(o.notionalUgx)} UGX ${o.leverage}x</span>
         <button class="btn small ghost" data-cancel="${o.id}">✕</button>
-      </div>`).join('');
+      </div>`).join(''));
     ordList.querySelectorAll('[data-cancel]').forEach((b) => {
       b.onclick = async () => { try { await api(`orders/${b.dataset.cancel}`, 'DELETE'); refreshMe(); } catch (e) { toast(e.message, true); } };
     });
@@ -610,7 +636,7 @@ function updateTradeHeader() {
   chgEl.textContent = `${m.change24h >= 0 ? '▲' : '▼'} ${Math.abs(m.change24h).toFixed(2)}% / 24h`;
   chgEl.className = `chg ${m.change24h >= 0 ? 'up' : 'down'}`;
   const meta = $('#trade-meta');
-  if (meta) meta.innerHTML = `Spread ${m.spreadBps} bps • house inv ${fmt(m.houseInventoryUgx)} UGX`;
+  if (meta) setHtml(meta, `Spread ${m.spreadBps} bps • house inv ${fmt(m.houseInventoryUgx)} UGX`);
   const label = $('#t-amt-label'), hint = $('#t-amt-hint'), amt = $('#t-amount');
   if (label) label.textContent = `Amount (${cur()})`;
   if (hint && amt) hint.textContent = amt.value ? `≈ ${fmt(toUgx(Number(amt.value)))} UGX` : '';
@@ -855,8 +881,8 @@ function viewSwap(el, isUpdate) {
   const hold = $('#swap-holdings');
   if (hold) {
     const swaps = (S.user?.positions || []).filter((p) => p.tag === 'swap');
-    if (!swaps.length) hold.innerHTML = '<div class="empty">No swapped commodity balances</div>';
-    else hold.innerHTML = swaps.map((p) => {
+    if (!swaps.length) setHtml(hold, '<div class="empty">No swapped commodity balances</div>');
+    else setHtml(hold, swaps.map((p) => {
       const mm = S.markets.find((x) => x.id === p.pair);
       const value = p.qtyBase * (mm ? mm.priceUgx : p.entryUgx);
       return `
@@ -864,7 +890,7 @@ function viewSwap(el, isUpdate) {
         <span><b>${fmt(p.qtyBase, 2)} ${p.pair.split('-')[0]}</b><br><span class="muted" style="font-size:12px">≈ ${fmt(value)} UGX</span></span>
         <button class="btn small ghost" data-swapback="${p.id}">Swap back → UGX</button>
       </div>`;
-    }).join('');
+    }).join(''));
     hold.querySelectorAll('[data-swapback]').forEach((b) => {
       b.onclick = async () => {
         try {
@@ -984,7 +1010,7 @@ function renderLiquidityView(body, isUpdate) {
     if (el2.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
     const saved = {};
     el2.querySelectorAll('input[id^="lp-amt-"]').forEach((inp) => { saved[inp.id] = inp.value; });
-    el2.innerHTML = r.pools.map((p) => {
+    setHtml(el2, r.pools.map((p) => {
       const locked = p.myLockedUntil && Date.now() < p.myLockedUntil;
       return `
       <div class="pos-row">
@@ -996,7 +1022,7 @@ function renderLiquidityView(body, isUpdate) {
           <button class="btn small ghost" data-lp-remove="${p.pair}" ${locked ? 'disabled title="Stake is locked"' : ''}>Exit</button>
         </div>
       </div>`;
-    }).join('');
+    }).join(''));
     el2.querySelectorAll('input[id^="lp-amt-"]').forEach((inp) => { if (saved[inp.id] !== undefined) inp.value = saved[inp.id]; });
     el2.querySelectorAll('[data-lp-add]').forEach((b) => {
       b.onclick = async () => {
@@ -1016,7 +1042,7 @@ function renderLiquidityView(body, isUpdate) {
   api('vaults').then((r) => {
     const el2 = $('#vaults');
     if (!el2) return;
-    el2.innerHTML = r.vaults.map((v) => `
+    setHtml(el2, r.vaults.map((v) => `
       <div class="pos-row">
         <div class="row"><b>${esc(v.name)}</b><span class="muted">~${v.apyHint}% APY target</span></div>
         <p class="muted" style="font-size:12px;margin-top:4px">${esc(v.desc)}</p>
@@ -1026,7 +1052,7 @@ function renderLiquidityView(body, isUpdate) {
           <button class="btn small primary" data-vault-join="${v.id}">Join</button>
           ${v.myStakeUgx > 0 ? `<button class="btn small ghost" data-vault-leave="${v.id}">Leave</button>` : ''}
         </div>
-      </div>`).join('');
+      </div>`).join(''));
     el2.querySelectorAll('[data-vault-join]').forEach((b) => {
       b.onclick = async () => {
         const amt = toUgx(Number($(`#vault-amt-${b.dataset.vaultJoin}`).value));
@@ -1164,12 +1190,12 @@ function refreshProtectList() {
   api('protect').then((r) => {
     const list = $('#prot-list');
     if (!list) return;
-    if (!r.protections.length) { list.innerHTML = '<div class="empty">No protections yet</div>'; return; }
-    list.innerHTML = r.protections.map((p) => `
+    if (!r.protections.length) { setHtml(list, '<div class="empty">No protections yet</div>'); return; }
+    setHtml(list, r.protections.map((p) => `
       <div class="row">
         <span><b>${p.kind === 'floor' ? '🛡 Floor' : '🔒 Cap'} ${esc(p.marketId)}</b><br><span class="muted" style="font-size:12px">strike ${fmt(p.strikeUgx)} UGX • up to ${fmt(p.maxPayoutUgx)} UGX • ${p.months || Math.round((p.expiryAt - p.openedAt) / 86_400_000 / 30)} months • ends ${new Date(p.expiryAt).toLocaleDateString()}</span></span>
         <span class="badge ${p.status}">${p.status}${p.status === 'settled' && p.payoutUgx > 0 ? ` +${fmt(p.payoutUgx)}` : ''}</span>
-      </div>`).join('<hr class="divider"/>');
+      </div>`).join('<hr class="divider"/>'));
   }).catch(() => {});
 }
 
@@ -1229,10 +1255,10 @@ function viewSettings(el, isUpdate) {
     api('auth/sessions').then((r) => {
       const bx = $('#sessions-box');
       if (!bx) return;
-      bx.innerHTML = r.sessions.map((s) => `
+      setHtml(bx, r.sessions.map((s) => `
         <div class="row" style="font-size:12px">
           <span>${esc(String(s.ua || 'device').slice(0, 44))}<br><span class="muted">${esc(s.ip || 'unknown IP')} • ${new Date(s.createdAt).toLocaleString()}${s.current ? ' • <b class="green">this device</b>' : ''}</span></span>
-        </div>`).join('<hr class="divider"/>');
+        </div>`).join('<hr class="divider"/>'));
     }).catch(() => { sessBox.textContent = '—'; });
   }
   const btnSo = $('#btn-signout-all');
@@ -1351,14 +1377,14 @@ function viewWallet(el, isUpdate) {
   const perf = S.perf;
   const pb = $('#perf-box');
   if (pb && perf) {
-    pb.innerHTML = `
+    setHtml(pb, `
       <div class="stat-grid">
         <div class="stat"><div class="v ${perf.pnlTotalUgx >= 0 ? 'green' : 'red'}">${perf.pnlTotalUgx >= 0 ? '+' : ''}${fmt(perf.pnlTotalUgx)}</div><div class="k">Total PnL (UGX)</div></div>
         <div class="stat"><div class="v">${perf.winRatePct}%</div><div class="k">Win rate</div></div>
         <div class="stat"><div class="v">${perf.closedTrades}</div><div class="k">Closed trades</div></div>
         <div class="stat"><div class="v">${fmt(perf.bestUgx)}</div><div class="k">Best trade</div></div>
         <div class="stat"><div class="v">${fmt(perf.worstUgx)}</div><div class="k">Worst trade</div></div>
-      </div>`;
+      </div>`);
   }
   const alloc = $('#alloc-box');
   if (alloc) {
@@ -1376,7 +1402,7 @@ function viewWallet(el, isUpdate) {
       else parts.push({ label: p.pair, value: val, color: PALETTE[parts.length % PALETTE.length] });
     });
     const total = parts.reduce((a, x) => a + x.value, 0);
-    if (total <= 0) alloc.innerHTML = '<div class="empty">No funds or positions yet</div>';
+    if (total <= 0) setHtml(alloc, '<div class="empty">No funds or positions yet</div>');
     else {
       const C = 2 * Math.PI * 48;
       let off = 0;
@@ -1386,11 +1412,11 @@ function viewWallet(el, isUpdate) {
         off += frac;
         return seg;
       }).join('');
-      alloc.innerHTML = `
+      setHtml(alloc, `
         <div class="row" style="align-items:center;gap:14px">
           <svg width="120" height="120" viewBox="0 0 120 120" style="flex:none">${segs}</svg>
           <div style="flex:1;font-size:13px">${parts.map((x) => `<div class="row"><span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${x.color};margin-right:6px"></span>${esc(x.label)}</span><span>${((x.value / total) * 100).toFixed(1)}% • ${fmt(x.value)}</span></div>`).join('')}</div>
-        </div>`;
+        </div>`);
     }
   }
   const phoneInput = $('#profile-phone');
@@ -1398,31 +1424,31 @@ function viewWallet(el, isUpdate) {
   const tx = $('#tx-list');
   if (tx) {
     const txs = (S.user?.txs || []).slice(0, 30);
-    if (!txs.length) tx.innerHTML = '<div class="empty">No transactions yet</div>';
-    else tx.innerHTML = txs.map((t) => `
+    if (!txs.length) setHtml(tx, '<div class="empty">No transactions yet</div>');
+    else setHtml(tx, txs.map((t) => `
       <div class="row" style="font-size:13px">
         <span>${esc(t.note || t.type)}<br><span class="muted" style="font-size:11px">${new Date(t.t).toLocaleString()}</span></span>
         <span class="${t.amount >= 0 ? 'green' : 'red'}">${t.amount >= 0 ? '+' : ''}${money(t.amount)}</span>
-      </div>`).join('<hr class="divider" />');
+      </div>`).join('<hr class="divider" />'));
   }
   const deps = $('#my-deposits');
   if (deps) {
     api('deposits').then((r) => {
-      deps.innerHTML = r.deposits.slice(0, 5).map((d) => `
+      setHtml(deps, r.deposits.slice(0, 5).map((d) => `
         <div class="row" style="font-size:13px">
           <span>${money(d.amount)} • ${d.network} • <code>${esc(d.txId)}</code></span>
           <span class="badge ${d.status}">${d.status}</span>
-        </div>`).join('');
+        </div>`).join(''));
     }).catch(() => {});
   }
   const wds = $('#my-withdrawals');
   if (wds) {
     api('withdrawals').then((r) => {
-      wds.innerHTML = r.withdrawals.slice(0, 5).map((w) => `
+      setHtml(wds, r.withdrawals.slice(0, 5).map((w) => `
         <div class="row" style="font-size:13px">
           <span>${w.method === 'crypto' ? `₿ ${w.asset} ($${w.amountUsd}) → <code style="font-size:11px">${esc(String(w.address).slice(0, 12))}…</code>${w.txId ? ` <a class="link" href="${esc(w.explorer || '#')}" target="_blank" rel="noopener">tx ↗</a>` : ''}` : `${money(w.amount)} → ${esc(w.phone)}`}</span>
           <span class="badge ${w.status}">${w.status}</span>
-        </div>`).join('');
+        </div>`).join(''));
     }).catch(() => {});
   }
   const depCur = cur();
@@ -1729,7 +1755,7 @@ function viewAdmin(el, isUpdate) {
       : 'Binance auto-pay: not connected — set BINANCE_API_KEY and BINANCE_API_SECRET on the server to submit payouts automatically (payouts stay manual until then)';
     const st = $('#wt-stats');
     if (!st) return;
-    st.innerHTML = `
+    setHtml(st, `
       <div class="stat"><div class="v">${fmt(w.treasury.balanceUgx)}</div><div class="k">Treasury UGX</div></div>
       <div class="stat"><div class="v">${fmt(w.bots.capitalUgx)}</div><div class="k">House equity</div></div>
       <div class="stat"><div class="v">${w.stats.users}</div><div class="k">Users</div></div>
@@ -1737,40 +1763,40 @@ function viewAdmin(el, isUpdate) {
       <div class="stat"><div class="v">${fmt(w.stats.openNotionalUgx)}</div><div class="k">Open notional</div></div>
       <div class="stat"><div class="v">${fmt(w.stats.lpTotalUgx)}</div><div class="k">Liquidity UGX</div></div>
       <div class="stat"><div class="v">${fmt(w.treasury.feesUgx)}</div><div class="k">Fees earned</div></div>
-      <div class="stat"><div class="v">${fmt(w.stats.vaultTvlUgx)}</div><div class="k">Vault TVL</div></div>`;
-    $('#wt-markets').innerHTML = w.markets.map((m) => `
+      <div class="stat"><div class="v">${fmt(w.stats.vaultTvlUgx)}</div><div class="k">Vault TVL</div></div>`);
+    setHtml($('#wt-markets'), w.markets.map((m) => `
       <div class="row" style="font-size:13px">
         <span><b>${m.id}</b></span>
         <span class="muted">${fmt(m.priceUgx)} UGX (θ ${fmt(m.thetaUgx)}) • spr ${m.spreadBps}bps • inv ${fmt(m.houseInventoryUgx)} • vol ${fmt(m.volume24h)} • LP ${fmt(m.lpUgx)}${m.lastHouseFlow ? ` • <span class="green">house ${m.lastHouseFlow.side === 'long' ? 'bought' : 'sold'} ${fmt(m.lastHouseFlow.notionalUgx)} ${m.lastHouseFlow.agoSec}s ago</span>` : ''}</span>
-      </div>`).join('<hr class="divider"/>');
+      </div>`).join('<hr class="divider"/>'));
     const wtUsers = $('#wt-users');
     if (wtUsers) {
       const badge = { verified: 'badge approved', overridden: 'badge pending', unknown: 'badge pending', mismatch: 'badge rejected' };
-      wtUsers.innerHTML = (w.recentUsers || []).slice(0, 10).map((u) => `
+      setHtml(wtUsers, (w.recentUsers || []).slice(0, 10).map((u) => `
         <div class="row" style="font-size:13px">
           <span><b>${esc(u.username)}</b> <span class="muted">${esc(u.country)}</span></span>
           <span class="muted">${fmt(u.balance)} ${esc(u.currency)} • loc <span class="${badge[u.locStatus] || 'badge pending'}">${esc(u.locStatus)}</span></span>
-        </div>`).join('<hr class="divider"/>') || '<div class="empty">No users yet</div>';
+        </div>`).join('<hr class="divider"/>') || '<div class="empty">No users yet</div>');
     }
     const wtAudit = $('#wt-audit');
     if (wtAudit) {
-      wtAudit.innerHTML = (w.auditLog || []).length
+      setHtml(wtAudit, (w.auditLog || []).length
         ? w.auditLog.map((a) => `
           <div class="row" style="font-size:12px">
             <span><b>${esc(a.action)}</b> <span class="muted">by ${esc(a.actor)}</span>${a.details ? ` — ${esc(a.details)}` : ''}</span>
             <span class="muted">${new Date(a.t).toLocaleTimeString()}</span>
           </div>`).join('<hr class="divider"/>')
-        : '<div class="empty">No admin actions yet</div>';
+        : '<div class="empty">No admin actions yet</div>');
     }
     const wtNotifs = $('#wt-notifs');
     if (wtNotifs) {
-      wtNotifs.innerHTML = (w.notifications || []).length
+      setHtml(wtNotifs, (w.notifications || []).length
         ? w.notifications.map((n) => `
           <div class="row" style="font-size:12px">
             <span>${esc(n.message)}</span>
             <span class="muted">${esc(n.status)}</span>
           </div>`).join('<hr class="divider"/>')
-        : '<div class="empty">No notifications yet</div>';
+        : '<div class="empty">No notifications yet</div>');
     }
     $('#btn-pause').textContent = w.paused ? '▶ Resume market' : '⏸ Pause market';
     $('#btn-bots').textContent = w.bots.enabled ? 'Bots: ON (turn off)' : 'Bots: OFF (turn on)';
@@ -1805,15 +1831,15 @@ function viewAdmin(el, isUpdate) {
   api('admin/kyc').then((r) => {
     const el2 = $('#admin-kyc');
     if (!el2) return;
-    if (!r.pending.length) { el2.innerHTML = '<div class="empty">No pending verifications</div>'; return; }
-    el2.innerHTML = r.pending.map((k) => `
+    if (!r.pending.length) { setHtml(el2, '<div class="empty">No pending verifications</div>'); return; }
+    setHtml(el2, r.pending.map((k) => `
       <div class="pos-row">
         <div class="row"><b>${esc(k.username)}</b><span class="muted">${esc(k.kyc.fullName)} • ${esc(k.kyc.idNumber)}</span></div>
         <div class="row" style="margin-top:8px">
           <button class="btn small primary" data-kyc-approve="${k.userId}">✓ Approve</button>
           <button class="btn small sell" data-kyc-reject="${k.userId}">✕ Reject</button>
         </div>
-      </div>`).join('');
+      </div>`).join(''));
     el2.querySelectorAll('[data-kyc-approve]').forEach((b) => {
       b.onclick = async () => { try { await api(`admin/kyc/${b.dataset.kycApprove}/review`, 'POST', { approve: true }); toast('KYC approved'); viewAdmin(el, true); } catch (e) { toast(e.message, true); } };
     });
@@ -1839,8 +1865,8 @@ function viewAdmin(el, isUpdate) {
     const el2 = $('#admin-deposits');
     if (!el2) return;
     const pend = r.deposits.filter((d) => d.status === 'pending');
-    if (!pend.length) { el2.innerHTML = '<div class="empty">No pending deposits</div>'; return; }
-    el2.innerHTML = pend.map((d) => `
+    if (!pend.length) { setHtml(el2, '<div class="empty">No pending deposits</div>'); return; }
+    setHtml(el2, pend.map((d) => `
       <div class="pos-row">
         <div class="row"><b>${esc(d.username)}</b><span>${fmt(d.amount)} UGX • ${d.method === 'crypto' ? `₿ ${esc(d.asset)} ($${Number(d.amountUsd).toFixed(2)})` : esc(d.network)}</span></div>
         <div class="row muted" style="font-size:12px"><span>tx: <code>${esc(d.txId)}</code>${d.explorer ? ` <a class="link" href="${esc(d.explorer)}" target="_blank" rel="noopener">view on chain ↗</a>` : ''}</span></div>
@@ -1849,7 +1875,7 @@ function viewAdmin(el, isUpdate) {
           <button class="btn small primary" data-approve-dep="${d.id}">✓ Approve</button>
           <button class="btn small sell" data-reject-dep="${d.id}">✕ Reject</button>
         </div>
-      </div>`).join('');
+      </div>`).join(''));
     el2.querySelectorAll('[data-approve-dep]').forEach((b) => b.onclick = () => reviewDeposit(b.dataset.approveDep, true));
     el2.querySelectorAll('[data-reject-dep]').forEach((b) => b.onclick = () => reviewDeposit(b.dataset.rejectDep, false));
   }).catch(() => {});
@@ -1858,8 +1884,8 @@ function viewAdmin(el, isUpdate) {
     const el2 = $('#admin-withdrawals');
     if (!el2) return;
     const pend = r.withdrawals.filter((x) => x.status === 'pending');
-    if (!pend.length) { el2.innerHTML = '<div class="empty">No pending withdrawals</div>'; return; }
-    el2.innerHTML = pend.map((x) => `
+    if (!pend.length) { setHtml(el2, '<div class="empty">No pending withdrawals</div>'); return; }
+    setHtml(el2, pend.map((x) => `
       <div class="pos-row">
         <div class="row"><b>${esc(x.username)}</b><span>${x.method === 'crypto' ? `₿ ${x.asset} — $${x.amountUsd} (net ${fmt(x.netUgx)} UGX after fee) → <code style="font-size:11px">${esc(x.address)}</code>` : `${fmt(x.amount)} UGX → ${esc(x.phone)}`}</span></div>
         ${x.method === 'crypto' ? `<div class="row muted" style="font-size:11px">Send ${x.amountUsd} USD in ${x.asset} to this address, then paste the payout TxID when approving.</div>` : ''}
@@ -1868,7 +1894,7 @@ function viewAdmin(el, isUpdate) {
           <button class="btn small primary" data-pay-wd="${x.id}">✓ Paid &amp; approve</button>
           <button class="btn small sell" data-reject-wd="${x.id}">✕ Reject</button>
         </div>
-      </div>`).join('');
+      </div>`).join(''));
     el2.querySelectorAll('[data-pay-wd]').forEach((b) => b.onclick = () => reviewWithdrawal(b.dataset.payWd, true));
     el2.querySelectorAll('[data-reject-wd]').forEach((b) => b.onclick = () => reviewWithdrawal(b.dataset.rejectWd, false));
     el2.querySelectorAll('[data-autopay-wd]').forEach((b) => b.onclick = () => autoPayWithdrawal(b.dataset.autopayWd));
