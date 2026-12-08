@@ -1,5 +1,5 @@
-const CACHE = 'agrotrade-v39';
-const NET_FIRST = ['/app.js', '/styles.css'];
+const CACHE = 'agrotrade-v40';
+const NET_FIRST = ['/', '/app.js', '/styles.css'];
 const ASSETS = ['/', '/styles.css', '/qrcode.js', '/app.js', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (e) => {
