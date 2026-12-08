@@ -300,6 +300,8 @@ async function refreshMe() {
     $('#cur-code').textContent = cur();
     $('#demo-banner').classList.toggle('hidden', !S.user.demo);
     $('#balance').textContent = moneyNum(S.user.demo ? (S.user.paper?.balance || 0) : S.user.balance);
+    S.unreadNotif = r.unreadNotifications || 0;
+    updateNotifBadge();
     renderViewIfDynamic();
   } catch (e) {
     if (String(e.message).includes('Unauthorized')) { S.token = null; localStorage.removeItem('agro_token'); location.reload(); }
@@ -1253,7 +1255,7 @@ const FAQ_ITEMS = [
 /* ================= SETTINGS ================= */
 
 function viewSettings(el, isUpdate) {
-  const view = ['kyc', 'community', 'support', 'security', 'about'].includes(S.settingsView) ? S.settingsView : 'root';
+  const view = ['kyc', 'community', 'support', 'security', 'about', 'notifications'].includes(S.settingsView) ? S.settingsView : 'root';
   if (!isUpdate || !el.dataset.tabMatch || el.dataset.sview !== view) {
     el.dataset.tabMatch = '1';
     el.dataset.sview = view;
@@ -1271,6 +1273,11 @@ function viewSettings(el, isUpdate) {
           <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-id"/></svg>
           <b>Verification</b>
           <span class="muted">Verify your ID for higher limits</span>
+        </button>
+        <button class="tile" data-sv="notifications">
+          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-bell"/></svg>
+          <b>Notifications</b>
+          <span class="muted">In-app alerts and SMS</span>
         </button>
         <button class="tile" data-sv="community">
           <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-chat"/></svg>
@@ -1315,6 +1322,14 @@ function viewSettings(el, isUpdate) {
     } else if (view === 'support') {
       body = `<div class="card"><h3>\ud83d\udedf Support</h3><p class="sub">Create a support request \u2014 the operator answers you here in the app and closes it when resolved.</p><div id="support-box" class="muted">\u2026</div></div>
       <div class="card"><h3>Help &amp; support</h3><div id="faq-box"></div></div>`;
+    } else if (view === 'notifications') {
+      body = `<div class="card"><h3>Notifications</h3><p class="sub">Deposits, withdrawals, transfers, price alerts and market events \u2014 all in one place.</p><div id="notif-list" class="muted" style="max-height:340px;overflow-y:auto">\u2026</div><button id="btn-notif-read" class="btn small ghost" style="margin-top:8px">Mark all as read</button></div>
+      <div class="card" style="margin-top:10px">
+        <h3>SMS notifications</h3>
+        <p class="sub">Also get alerts, deposit and withdrawal updates by SMS.</p>
+        <div class="field" style="margin-top:8px"><label>Phone (with country code)</label><input id="profile-phone" inputmode="tel" placeholder="25677xxxxxxx" /></div>
+        <button id="btn-save-phone" class="btn small primary">Save phone</button>
+      </div>`;
     } else if (view === 'security') {
       body = '<div class="card"><h3>Security \u2014 signed-in devices</h3><div id="sessions-box" class="muted">\u2026</div><button id="btn-signout-all" class="btn small ghost" style="margin-top:10px">Sign out all other devices</button></div>';
     } else if (view === 'about') {
@@ -1325,17 +1340,29 @@ function viewSettings(el, isUpdate) {
     }
     el.innerHTML = `<button id="btn-settings-back" class="btn small ghost">\u2190 Back</button>${body}`;
     $('#btn-settings-back').onclick = () => { S.settingsView = null; renderTab('settings'); };
-    S._kycAt = 0; S._commAt = 0; S._supAt = 0;
+    S._kycAt = 0; S._commAt = 0; S._supAt = 0; S._notifAt = 0;
     const chatBtn = $('#btn-chat-send');
     if (chatBtn) {
       chatBtn.onclick = sendChat;
       $('#chat-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendChat(); });
     }
+    const phoneInput = $('#profile-phone');
+    if (phoneInput && phoneInput.value === '' && S.user?.phone) phoneInput.value = S.user.phone;
+    const sp = $('#btn-save-phone');
+    if (sp) sp.onclick = savePhone;
+    const nr = $('#btn-notif-read');
+    if (nr) nr.onclick = async () => {
+      try { await api('notifications/read', 'POST', {}); S.unreadNotif = 0; updateNotifBadge(); loadNotifications(); toast('All notifications marked as read'); }
+      catch (e) { toast(e.message, true); }
+    };
   }
   const nowMs = Date.now();
   if (S.settingsView === 'kyc' && !S.user?.demo && nowMs - (S._kycAt || 0) > 15000) { S._kycAt = nowMs; renderKycBox(); }
   if (S.settingsView === 'community' && nowMs - (S._commAt || 0) > 5000) { S._commAt = nowMs; loadCommunity(); }
   if (S.settingsView === 'support' && nowMs - (S._supAt || 0) > 5000) { S._supAt = nowMs; loadSupport(); }
+  if (S.settingsView === 'notifications' && nowMs - (S._notifAt || 0) > 5000) { S._notifAt = nowMs; loadNotifications(); }
+  const notifPhone = $('#profile-phone');
+  if (notifPhone && notifPhone.value === '' && S.user?.phone) notifPhone.value = S.user.phone;
   const sessBox = $('#sessions-box');
   if (sessBox && !sessBox.dataset.loaded) {
     sessBox.dataset.loaded = '1';
@@ -1365,7 +1392,7 @@ function viewSettings(el, isUpdate) {
 
 function viewWallet(el, isUpdate) {
   const demo = !!S.user?.demo;
-  const view = demo ? 'root' : (['deposit', 'withdraw', 'send', 'receive', 'wallets'].includes(S.walletView) ? S.walletView : 'root');
+  const view = demo ? 'root' : (['deposit', 'withdraw', 'send'].includes(S.walletView) ? S.walletView : 'root');
   if (!isUpdate || !el.dataset.tabMatch || el.dataset.wview !== view) {
     el.dataset.tabMatch = '1';
     el.dataset.wview = view;
@@ -1384,18 +1411,19 @@ function viewWallet(el, isUpdate) {
       el.innerHTML = `
       <div class="bank-card" id="bank-card">
         <div class="row" style="justify-content:space-between;align-items:center">
-          <button id="wallet-chip" class="wallet-chip"><span id="wallet-chip-name">\u2026</span> <svg class="ic" style="width:14px;height:14px" aria-hidden="true"><use href="#i-swap"/></svg></button>
+          <span class="wallet-chip" style="cursor:default"><span id="wallet-chip-name">\u2026</span></span>
           <span class="bank-card-brand"><img src="/icon-192.png" alt="" style="width:20px;height:20px;border-radius:5px;vertical-align:-4px"/> AGROTRADE</span>
         </div>
         <div class="bank-balance"><span id="wallet-big-balance">${money(S.user?.balance || 0)}</span></div>
         <div class="bank-sub" id="wallet-chip-state">loading wallet\u2026</div>
+        <div class="row" style="margin-top:8px;gap:6px;align-items:center"><code id="agt-addr" class="muted" style="font-size:11px;flex:1;word-break:break-all">\u2026</code><button id="btn-copy-agt" class="btn small ghost">Copy</button></div>
+        <div class="muted" style="font-size:10px;margin-top:4px">Your AGROTRADE wallet address \u2014 share it to receive money from other users</div>
         <div id="wallet-hero"></div>
       </div>
       <div class="wallet-actions">
-        <button class="action-pill" data-wv="deposit"><svg class="ic" aria-hidden="true"><use href="#i-deposit"/></svg><span>Buy</span></button>
-        <button class="action-pill" data-wv="send"><svg class="ic" aria-hidden="true"><use href="#i-arrow-up"/></svg><span>Send</span></button>
-        <button class="action-pill" data-wv="receive"><svg class="ic" aria-hidden="true"><use href="#i-qr"/></svg><span>Receive</span></button>
+        <button class="action-pill" data-wv="deposit"><svg class="ic" aria-hidden="true"><use href="#i-deposit"/></svg><span>Deposit</span></button>
         <button class="action-pill" data-wv="withdraw"><svg class="ic" aria-hidden="true"><use href="#i-withdraw"/></svg><span>Withdraw</span></button>
+        <button class="action-pill" data-wv="send"><svg class="ic" aria-hidden="true"><use href="#i-arrow-up"/></svg><span>Send</span></button>
       </div>
       <div class="card">
         <h3>Assets</h3>
@@ -1404,28 +1432,24 @@ function viewWallet(el, isUpdate) {
       <div class="card"><h3>My performance</h3><div id="perf-box" class="muted">\u2026</div></div>
       <div class="card"><h3>Portfolio allocation</h3><div id="alloc-box" class="muted">\u2026</div></div>
       <div class="card">
-        <h3>SMS notifications</h3>
-        <p class="sub">Get alerts, deposit and withdrawal updates by SMS.</p>
-        <div class="field" style="margin-top:8px"><label>Phone (with country code)</label><input id="profile-phone" inputmode="tel" placeholder="25677xxxxxxx" /></div>
-        <button id="btn-save-phone" class="btn small primary">Save phone</button>
-      </div>
-      <div class="card">
         <h3>Invite friends \u2014 earn together</h3>
         <p class="sub">Share your code. When a friend signs up with it, you both receive a bonus credited to your balances.</p>
         <div id="ref-box" class="muted" style="font-size:14px"></div>
       </div>
       <div class="card"><h3>History</h3><div id="tx-list"></div></div>`;
-      $('#wallet-chip').onclick = () => { S.walletView = 'wallets'; renderTab('wallet'); };
       el.querySelectorAll('[data-wv]').forEach((b) => { b.onclick = () => { S.walletView = b.dataset.wv; renderTab('wallet'); }; });
-      $('#btn-save-phone').onclick = savePhone;
-      loadWallets();
+      const ca = $('#btn-copy-agt');
+      if (ca) ca.onclick = async () => {
+        const ad = $('#agt-addr');
+        try { await navigator.clipboard.writeText(ad.textContent); toast('Wallet address copied'); } catch (_) { toast('Copy failed \u2014 select the address manually', true); }
+      };
       loadCryptoAssets();
     } else {
       let body = '';
       if (view === 'deposit') {
         body = `
         <div class="card">
-          <h3>Buy crypto \u2014 deposit</h3>
+          <h3>Deposit crypto</h3>
           <p class="sub">Send USDT from Binance, OKX or any wallet to the address below, then paste the transaction hash (TxID). The operator verifies it on the blockchain and your account is credited.</p>
           <div class="field" style="margin-top:10px"><label>Asset</label><div class="seg" id="dep-asset-seg"></div></div>
           <div class="field"><label>Deposit address</label><div class="row"><code id="dep-addr" style="font-size:11px;word-break:break-all">\u2014</code><button id="btn-copy-addr" class="btn small ghost">Copy</button></div><div class="muted" style="font-size:11px;margin-top:4px" id="dep-asset-note"></div></div>
@@ -1453,28 +1477,10 @@ function viewWallet(el, isUpdate) {
         <div class="card">
           <h3>Send to another user</h3>
           <p class="sub">Send money instantly to any AGROTRADE account \u2014 confirmed with words from your connected wallet's phrase.</p>
-          <div class="field" style="margin-top:10px"><label>Recipient username or email</label><input id="tr-to" placeholder="@username or their email" autocapitalize="none" /></div>
+          <div class="field" style="margin-top:10px"><label>Recipient username, email or AGT address</label><input id="tr-to" placeholder="@username, their email or AGT\u2026" autocapitalize="none" /></div>
           <div class="field"><label>Amount (${esc(S.user?.currency || 'UGX')})</label><input id="tr-amount" type="number" step="any" inputmode="decimal" placeholder="5000" /><div class="muted" style="font-size:11px;margin-top:4px" id="tr-note"></div></div>
           <button id="btn-transfer" class="btn ghost">Continue \u2014 verify with phrase</button>
           <div id="tr-confirm" class="hidden"></div>
-        </div>`;
-      } else if (view === 'receive') {
-        body = `
-        <div class="card">
-          <h3>Receive \u2014 your deposit address</h3>
-          <p class="sub">Share this address or QR to receive USDT. Funds sent here and confirmed on-chain are credited to your AGROTRADE wallet.</p>
-          <div class="field" style="margin-top:10px"><label>Network</label><div class="seg" id="dep-asset-seg"></div></div>
-          <div class="field"><label>Your address</label><div class="row"><code id="dep-addr" style="font-size:11px;word-break:break-all">\u2014</code><button id="btn-copy-addr" class="btn small ghost">Copy</button></div><div class="muted" style="font-size:11px;margin-top:4px" id="dep-asset-note"></div></div>
-          <div class="field"><label>Scan the QR with your wallet or exchange app</label><div id="dep-qr" class="qr-box"></div><button id="btn-qr-dl" class="btn small ghost">\u2b07 Download QR code</button></div>
-          <div class="muted" id="dep-crypto-note" style="font-size:11px"></div>
-        </div>`;
-      } else if (view === 'wallets') {
-        body = `
-        <div class="card">
-          <h3>My wallets</h3>
-          <p class="sub">You can hold up to 2 wallets. One wallet is connected to trading \u2014 deposits, trades and payouts use it. Money is switched automatically when you connect the other wallet.</p>
-          <div id="wallets-box" class="muted">\u2026</div>
-          <div id="wallet-phrase-box" style="margin-top:10px"></div>
         </div>`;
       }
       el.innerHTML = `<button id="btn-wallet-back" class="btn small ghost">\u2190 Wallet</button>${body}`;
@@ -1491,9 +1497,8 @@ function viewWallet(el, isUpdate) {
           if (note) note.textContent = Number($('#tr-amount').value || 0) > 0 ? `\u2248 ${fmt(toUgx(Number($('#tr-amount').value)))} UGX` : '';
         });
       }
-      if (view === 'deposit' || view === 'receive') loadCryptoAssets();
+      if (view === 'deposit') loadCryptoAssets();
       if (view === 'withdraw') loadWdCryptoAssets();
-      if (view === 'wallets') loadWallets();
       S.depAsset = S.depAsset || null;
     }
   }
@@ -1504,18 +1509,18 @@ function viewWallet(el, isUpdate) {
     if (ab) {
       const cash = S.user?.balance || 0;
       const rows = [`<div class="asset-row"><span class="asset-ic cash">\u20a6</span><span class="asset-name"><b>Cash</b><br><span class="muted" style="font-size:11px">UGX \u2022 trading balance</span></span><span class="asset-amt"><b>${fmt(cash)}</b> ${esc(S.user?.currency || 'UGX')}</span></div>`];
-      (S.cryptoAssets || []).forEach((a) => rows.push(`<div class="asset-row"><span class="asset-ic">\u20bf</span><span class="asset-name"><b>USDT ${esc(a.network.split(' ')[0] || a.id.replace('USDT-', ''))}</b><br><span class="muted" style="font-size:11px">${esc(a.network)}</span></span><button class="btn small ghost" data-buyasset="${esc(a.id)}">Buy</button></div>`));
+      (S.cryptoAssets || []).forEach((a) => rows.push(`<div class="asset-row"><span class="asset-ic">\u20bf</span><span class="asset-name"><b>USDT ${esc(a.network.split(' ')[0] || a.id.replace('USDT-', ''))}</b><br><span class="muted" style="font-size:11px">${esc(a.network)}</span></span><button class="btn small ghost" data-buyasset="${esc(a.id)}">Deposit</button></div>`));
       setHtml(ab, rows.join('') || '<div class="empty">Loading assets\u2026</div>');
       ab.querySelectorAll('[data-buyasset]').forEach((b) => { b.onclick = () => { S.depAsset = b.dataset.buyasset; S.walletView = 'deposit'; renderTab('wallet'); }; });
     }
-    const ch = $('#wallet-chip-name');
-    if (ch && S.wallets) {
-      const act = S.wallets.find((w) => w.active) || S.wallets[0];
-      if (act) {
-        ch.textContent = act.name;
-        const st = $('#wallet-chip-state');
-        if (st) st.textContent = `${act.active ? 'Connected to trading' : 'Parked'} \u2022 wallet ${S.wallets.findIndex((w) => w.id === act.id) + 1} of ${S.wallets.length}`;
-      }
+    const w0 = (S.user?.wallets || [])[0];
+    if (w0) {
+      const ch = $('#wallet-chip-name');
+      if (ch) ch.textContent = w0.name || 'Main wallet';
+      const st = $('#wallet-chip-state');
+      if (st) st.textContent = 'Main wallet \u2022 connected to trading';
+      const ad = $('#agt-addr');
+      if (ad && w0.address && ad.textContent !== w0.address) ad.textContent = w0.address;
     }
     const hero = $('#wallet-hero');
     if (hero) {
@@ -1527,8 +1532,6 @@ function viewWallet(el, isUpdate) {
       if (af) af.onclick = () => { S.walletView = 'deposit'; renderTab('wallet'); };
     }
     renderRefBox();
-    const phoneInput = $('#profile-phone');
-    if (phoneInput && phoneInput.value === '' && S.user?.phone) phoneInput.value = S.user.phone;
   }
   const perf = S.perf;
   const pb = $('#perf-box');
@@ -1862,9 +1865,35 @@ async function savePhone() {
   } catch (e) { toast(e.message, true); }
 }
 
+function updateNotifBadge() {
+  const b = $('#notif-badge');
+  if (!b) return;
+  const n = S.unreadNotif || 0;
+  b.textContent = n > 99 ? '99+' : String(n);
+  b.classList.toggle('hidden', n === 0);
+}
+
+async function loadNotifications() {
+  try {
+    const r = await api('notifications');
+    S.unreadNotif = r.unread || 0;
+    updateNotifBadge();
+    const box = $('#notif-list');
+    if (!box) return;
+    if (!r.notifications.length) {
+      setHtml(box, '<div class="empty">No notifications yet — deposits, withdrawals, transfers, price alerts and market events will show up here.</div>');
+      return;
+    }
+    setHtml(box, r.notifications.map((n) => `
+      <div class="row" style="font-size:12px;align-items:flex-start">
+        <span>${n.t ? new Date(n.t).toLocaleString() : ''}<br><span class="muted">${esc(n.message)}</span></span>
+      </div>`).join('<hr class="divider"/>'));
+  } catch (_) { /* notifications endpoint not available */ }
+}
+
 async function loadCryptoAssets() {
   try {
-    const r = await api('mywallets');
+    const r = await api('wallets');
     S.cryptoAssets = r.assets || [];
     S.usdUgx = r.usdUgx;
     const seg = $('#dep-asset-seg');
@@ -1911,7 +1940,7 @@ async function loadCryptoAssets() {
 
 async function loadWdCryptoAssets() {
   try {
-    const r = await api('mywallets');
+    const r = await api('wallets');
     S.cryptoAssets = r.assets || [];
     S.usdUgx = r.usdUgx;
     const seg = $('#wd-asset-seg');
@@ -1950,67 +1979,11 @@ async function submitDeposit() {
   } catch (e) { toast(e.message, true); }
 }
 
-async function loadWallets() {
-  try {
-    const r0 = await api('mywallets');
-    S.wallets = r0.wallets || [];
-    const chip = $('#wallet-chip-name');
-    if (chip && S.wallets.length) {
-      const act0 = S.wallets.find((w) => w.active) || S.wallets[0];
-      chip.textContent = act0.name;
-      const st0 = $('#wallet-chip-state');
-      if (st0) st0.textContent = `${act0.active ? 'Connected to trading' : 'Parked'} • wallet ${S.wallets.findIndex((w) => w.id === act0.id) + 1} of ${S.wallets.length}`;
-    }
-  } catch (_) { /* chip keeps placeholder */ }
-  const box = $('#wallets-box');
-  if (!box) return;
-  try {
-    const r = S.wallets ? { wallets: S.wallets, maxWallets: S.wallets.length >= 2 ? 2 : 2 } : null;
-    if (!r) return;
-    if (!$('#wallets-box')) return;
-    setHtml(box, S.wallets.map((w) => `
-      <div class="row" style="font-size:13px">
-        <span>${w.active ? '🟢' : '⚪'} <b>${esc(w.name)}</b><br><span class="muted" style="font-size:11px">${w.active ? 'connected to trading' : 'parked — not connected'}</span></span>
-        <span style="text-align:right"><b>${fmt(w.balance)}</b> ${esc(S.user?.currency || 'UGX')}${w.active ? '' : `<br><button class="btn small ghost" data-connect="${esc(w.id)}" style="margin-top:4px">Connect to trading</button>`}</span>
-      </div>`).join('<hr class="divider"/>') + (S.wallets.length < 2 ? `<button id="btn-new-wallet" class="btn small ghost" style="margin-top:10px">+ Create wallet ${S.wallets.length + 1} of 2</button>` : `<div class="muted" style="font-size:11px;margin-top:8px">Maximum of 2 wallets reached.</div>`));
-    box.onclick = async (e) => {
-      const b = e.target.closest('[data-connect]');
-      if (b) {
-        try {
-          const rr = await api(`mywallets/${b.dataset.connect}/connect`, 'POST', {});
-          S.user = rr.user;
-          S.wallets = null;
-          toast(`${rr.wallet.name} is now connected to trading`);
-          refreshMe();
-          loadWallets();
-        } catch (err) { toast(err.message, true); }
-      }
-    };
-    const nb = $('#btn-new-wallet');
-    if (nb) nb.onclick = createWallet;
-  } catch (_) { /* ignore */ }
-}
-
-async function createWallet() {
-  try {
-    const r = await api('mywallets', 'POST', { name: `Wallet 2` });
-    const box = $('#wallet-phrase-box');
-    if (!box) return;
-    setHtml(box, `
-      <div class="risk-note">🔑 <b>${esc(r.wallet.name)} created.</b> These 12 words secure it — write them down now. They are shown <b>only this once</b>.</div>
-      <div class="phrase-grid" style="margin-top:8px">${r.phrase.map((w, i) => `<div class="phrase-word"><span>${i + 1}</span>${esc(w)}</div>`).join('')}</div>
-      <label class="check-row"><input type="checkbox" id="wphrase-written" /> I have written all 12 words down</label>
-      <button id="btn-wphrase-done" class="btn small primary" disabled>Done — keep my wallet</button>`);
-    $('#wphrase-written').onchange = (e) => { $('#btn-wphrase-done').disabled = !e.target.checked; };
-    $('#btn-wphrase-done').onclick = () => { setHtml(box, ''); toast('Wallet saved — connect it to trading any time'); loadWallets(); };
-  } catch (e) { toast(e.message, true); }
-}
-
 async function prepareTransfer() {
   const to = $('#tr-to').value.trim();
   const amount = Number($('#tr-amount').value || 0);
   const errNote = $('#tr-note');
-  if (!to) { if (errNote) errNote.textContent = 'Enter the recipient username or email'; return; }
+  if (!to) { if (errNote) errNote.textContent = 'Enter the recipient username, email or AGT address'; return; }
   if (!(amount > 0)) { if (errNote) errNote.textContent = 'Enter an amount to send'; return; }
   const amountUgx = Math.round(toUgx(amount));
   try {
@@ -2034,7 +2007,6 @@ async function prepareTransfer() {
         $('#tr-to').value = '';
         $('#tr-amount').value = '';
         refreshMe();
-        loadWallets();
       } catch (e) { if (te) te.textContent = e.message; }
     };
   } catch (e) {
@@ -2386,6 +2358,7 @@ $('#btn-phrase-done').onclick = async () => {
     showAuthStep('login');
   }
 };
+$('#btn-notif').onclick = () => { S.settingsView = 'notifications'; setTab('settings'); };
 $('#btn-settings').onclick = () => setTab('settings');
 document.querySelectorAll('.nav-btn').forEach((b) => b.onclick = () => setTab(b.dataset.tab));
 $('#auth-username').addEventListener('keydown', (e) => { if (e.key === 'Enter') register(); });

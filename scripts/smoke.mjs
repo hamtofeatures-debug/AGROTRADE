@@ -149,24 +149,16 @@ const dep = dlist.deposits.find((d) => d.status === 'pending');
 await j(`/admin/deposits/${dep.id}/review`, 'POST', { approve: true }, A);
 console.log('deposit approved, balance =', (await j('/me', 'GET', null, T)).user.balance);
 
-// ---- wallets: cap of 2, connect switches the trading balance both ways ----
+// ---- wallets: single wallet per account with an in-app AGT address ----
 {
   const wl = await j('/mywallets', 'GET', null, T);
   if (wl.wallets.length !== 1 || !wl.wallets[0].active) throw new Error('account must start with 1 active Main wallet');
-  const w2 = await j('/mywallets', 'POST', { name: 'Savings' }, T);
-  if (!Array.isArray(w2.phrase) || w2.phrase.length !== 12) throw new Error('2nd wallet must issue a 12-word phrase');
-  const cap = await j('/mywallets', 'POST', { name: 'Third' }, T);
-  if (!cap.error || !/maximum of 2/i.test(cap.error)) throw new Error('wallet cap of 2 must be enforced, got ' + JSON.stringify(cap));
-  const balBefore = (await j('/me', 'GET', null, T)).user.balance;
-  const conn = await j(`/mywallets/${w2.wallet.id}/connect`, 'POST', {}, T);
-  if (conn.error) throw new Error('connect failed: ' + conn.error);
+  if (!/^AGT[2-9A-HJ-NP-Z]{10}$/.test(wl.wallets[0].address || '')) throw new Error('Main wallet must carry an AGT address, got ' + JSON.stringify(wl.wallets[0].address));
+  const cap = await j('/mywallets', 'POST', { name: 'Savings' }, T);
+  if (!cap.error || !/maximum of 1/i.test(cap.error)) throw new Error('single-wallet cap must be enforced, got ' + JSON.stringify(cap));
   const me2 = (await j('/me', 'GET', null, T)).user;
-  if (me2.balance !== 0) throw new Error('connecting the empty 2nd wallet must set the trading balance to 0, got ' + me2.balance);
-  const back = await j('/mywallets/wl_main/connect', 'POST', {}, T);
-  if (back.error) throw new Error('connect back failed: ' + back.error);
-  const balAfter = (await j('/me', 'GET', null, T)).user.balance;
-  if (balAfter !== balBefore) throw new Error('switching back to Main must restore the trading balance, ' + balBefore + ' -> ' + balAfter);
-  console.log('wallets: cap 2 enforced, connect switches trading balance both ways ok');
+  if (!me2.wallets || me2.wallets.length !== 1 || !me2.wallets[0].address) throw new Error('/me must expose the single wallet with its address');
+  console.log('wallets: single wallet enforced, AGT address issued ok');
 }
 
 // ---- transfer: phrase-confirmed user-to-user payout ----
