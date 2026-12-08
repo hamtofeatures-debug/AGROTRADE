@@ -1273,6 +1273,7 @@ function viewWallet(el, isUpdate) {
         <p class="sub">Send USDT from Binance, OKX or any wallet to the address below (BNB Chain, X Layer or Solana), then paste the transaction hash (TxID). The operator verifies it on the blockchain and your account is credited.</p>
         <div class="field" style="margin-top:10px"><label>Asset</label><div class="seg" id="dep-asset-seg"></div></div>
         <div class="field"><label>Deposit address</label><div class="row"><code id="dep-addr" style="font-size:11px;word-break:break-all">—</code><button id="btn-copy-addr" class="btn small ghost">Copy</button></div><div class="muted" style="font-size:11px;margin-top:4px" id="dep-asset-note"></div></div>
+        <div class="field"><label>Scan the QR with your wallet or exchange app</label><div id="dep-qr" class="qr-box"></div><button id="btn-qr-dl" class="btn small ghost">⬇ Download QR code</button></div>
         <div class="field"><label>Amount you sent (USD)</label><input id="dep-usd" type="number" step="any" inputmode="decimal" placeholder="50" /></div>
         <div class="field"><label>Transaction hash (TxID)</label><input id="dep-hash" placeholder="paste the full TxID" /></div>
         <div class="muted" id="dep-crypto-note" style="font-size:11px"></div>
@@ -1458,7 +1459,10 @@ function renderKycBox() {
       b.onclick = () => { S.kycDoc = b.dataset.doc; renderKycBox(); };
     });
     $('#btn-kyc').onclick = submitKyc;
-  }).catch(() => {});
+  }).catch(() => {
+    if (!$('#kyc-box')) return;
+    setHtml(box, '<p class="sub red">Verification panel could not load — pull down to refresh, then open Settings again.</p>');
+  });
 }
 
 async function submitKyc() {
@@ -1546,6 +1550,23 @@ async function loadCryptoAssets() {
     const a = S.cryptoAssets.find((x) => x.id === S.depAsset);
     $('#dep-addr').textContent = a.address;
     $('#dep-asset-note').textContent = `${a.network}${a.auto ? ' • auto-verified on-chain' : ' • verified by the operator'}`;
+    const qrBox = $('#dep-qr');
+    const dlBtn = $('#btn-qr-dl');
+    try {
+      const qr = window.qrcode(0, 'M');
+      qr.addData(a.address);
+      qr.make();
+      if (qrBox) qrBox.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2 });
+      if (dlBtn) dlBtn.onclick = () => {
+        const link = document.createElement('a');
+        link.href = qr.createDataURL(10, 4);
+        link.download = `agrotrade-deposit-${a.id}.gif`;
+        link.click();
+        toast('QR code downloaded — open it and scan from another screen');
+      };
+    } catch (_) {
+      if (qrBox) qrBox.innerHTML = '<span class="muted" style="font-size:11px">QR unavailable — copy the address instead</span>';
+    }
     $('#dep-crypto-note').textContent = S.usdUgx ? `≈ ${fmt(Number($('#dep-usd').value || 0) * S.usdUgx)} UGX at today's rate (${Number(S.usdUgx).toFixed(0)}/USD) — credited in UGX` : '';
     $('#dep-usd').oninput = () => { $('#dep-crypto-note').textContent = S.usdUgx ? `≈ ${fmt(Number($('#dep-usd').value || 0) * S.usdUgx)} UGX at today's rate (${Number(S.usdUgx).toFixed(0)}/USD) — credited in UGX` : ''; };
     $('#btn-copy-addr').onclick = async () => {
