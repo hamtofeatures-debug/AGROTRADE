@@ -21,7 +21,6 @@ const MIME = {
 };
 
 const engine = new Engine();
-engine.start();
 
 const api = new Api(engine);
 
@@ -119,14 +118,20 @@ const server = http.createServer(async (req, res) => {
   serveStatic(req, res, url.pathname);
 });
 
-server.listen(PORT, () => {
-  console.log(`AGROTRADE running on http://localhost:${PORT}`);
-  console.log('Admin login: admin / admin1234 (change via PIN in production)');
-});
+// Boot: load the state (database when DATABASE_URL is set, otherwise the local
+// file) BEFORE opening the port, so no request is served against an empty market.
+(async () => {
+  await engine.start();
+  seedAdmin();
+  server.listen(PORT, () => {
+    console.log(`AGROTRADE running on http://localhost:${PORT}`);
+    console.log(`Storage: ${engine.storage === 'postgres' ? 'database (DATABASE_URL)' : 'local state file'}`);
+  });
+})();
 
 // Seed admin account if missing. The admin's password is a 12-word phrase,
 // printed to this console exactly once (or supplied via AGRO_ADMIN_PHRASE).
-(function seedAdmin() {
+function seedAdmin() {
   const crypto = require('crypto');
   const { generatePhrase, hashPhrase, PHRASE_LENGTH } = require('./auth');
   const s = engine.state;
@@ -160,7 +165,7 @@ server.listen(PORT, () => {
     phrase.forEach((w, i) => console.log(`  ${i + 1}. ${w}`));
     console.log('=============================');
   }
-})();
+}
 
 function shutdown() {
   engine.stop();

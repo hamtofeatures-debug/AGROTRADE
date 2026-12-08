@@ -4,6 +4,9 @@ const crypto = require('crypto');
 const { hashPassword, verifyPassword } = require('./auth');
 
 const STATE_PATH = process.env.AGROTRADE_STATE || require('path').join(__dirname, '..', 'data', 'state.json');
+// Optional Postgres storage (e.g. Neon). When DATABASE_URL is set, the whole
+// state is loaded from and saved to a JSONB row there, so it survives deploys
+// on hosts with ephemeral disks. The local file keeps mirroring as a fallback.
 const TICK_MS = 1000;      // slow loop: theta decay, orders, alerts, candles
 const BOT_MS = 10;         // bot high-frequency loop: 10ms market scan
 const CANDLE_MS = 60_000;
@@ -236,16 +239,12 @@ class Engine {
     this.saveTimer = null;
   }
 
-  load() {
-    const fs = require('fs');
-    try {
-      if (fs.existsSync(STATE_PATH)) {
-        let raw = JSON.parse(fs.readFileSync(STATE_PATH, 'utf8'));
-        if (raw && Object.values(raw.users || {}).some((u) => !u.phraseHashes && !u.demo)) {
-          console.error('[engine] state file uses the old PIN auth format — starting fresh');
-          raw = null;
-        }
-        if (raw && raw.commodities && raw.markets) {
+  applyState(raw) {
+    if (raw && Object.values(raw.users || {}).some((u) => !u.phraseHashes && !u.demo)) {
+      console.error('[engine] state uses the old PIN auth format — starting fresh');
+      raw = null;
+    }
+    if (raw && raw.commodities && raw.markets) {
           // Hardcoded seeds always win: reset market microstructure to code values.
           for (const s of MARKET_SEEDS) {
             if (!raw.markets[s.id]) continue;
@@ -289,7 +288,14 @@ class Engine {
             v.status = 'live';
           }
           if (!this.state.bots.inventoryBase) this.state.bots.inventoryBase = {};
-        }
+    }
+  }
+
+  load() {
+    const fs = require('fs');
+    try {
+      if (fs.existsSync(STATE_PATH)) {
+        this.applyState(JSON.parse(fs.readFileSync(STATE_PATH, 'utf8')));
       }
     } catch (e) {
       console.error('[engine] failed to load state, starting fresh:', e.message);
@@ -301,17 +307,94 @@ class Engine {
     if (this.saveTimer) return;
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
-      const fs = require('fs');
-      try {
-        fs.mkdirSync(require('path').dirname(STATE_PATH), { recursive: true });
-        const tmp = `${STATE_PATH}.tmp`;
-        fs.writeFileSync(tmp, JSON.stringify(this.state));
-        fs.renameSync(tmp, STATE_PATH);
-        this.backupIfNeeded();
-      } catch (e) {
-        console.error('[engine] save failed:', e.message);
-      }
+      this.persist();
     }, SAVE_DEBOUNCE_MS());
+  }
+
+  persist() {
+    if (this.storage === 'postgres' && this.db) this.persistDb();
+    this.persistFile();
+  }
+
+  persistFile() {
+    const fs = require('fs');
+    try {
+      fs.mkdirSync(require('path').dirname(STATE_PATH), { recursive: true });
+      const tmp = `${STATE_PATH}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(this.state));
+      fs.renameSync(tmp, STATE_PATH);
+      this.backupIfNeeded();
+    } catch (e) {
+      console.error('[engine] save failed:', e.message);
+    }
+  }
+
+  async persistDb() {
+    try {
+      await this.db.query(
+        `INSERT INTO agrotrade_state (id, data, updated_at) VALUES ('main', $1::jsonb, now())
+         ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`,
+        [JSON.stringify(this.state)]
+      );
+      await this.dbBackup();
+    } catch (e) {
+      console.error('[engine] database save failed (local file mirror is still written):', e.message);
+    }
+  }
+
+  async dbBackup() {
+    if (this._dbBackupDay === new Date().toISOString().slice(0, 10)) return;
+    try {
+      const day = new Date().toISOString().slice(0, 10);
+      await this.db.query('INSERT INTO agrotrade_backups (day, data) VALUES ($1, $2::jsonb) ON CONFLICT (day) DO NOTHING', [day, JSON.stringify(this.state)]);
+      await this.db.query('DELETE FROM agrotrade_backups WHERE day IN (SELECT day FROM agrotrade_backups ORDER BY day DESC OFFSET 14)');
+      this._dbBackupDay = day;
+    } catch (e) {
+      console.error('[engine] database backup failed:', e.message);
+    }
+  }
+
+  // Postgres/Neon storage: when DATABASE_URL is set, the state lives in a JSONB
+  // row there and survives every deploy. If the database cannot be reached at
+  // boot the engine falls back to the local state file so the market keeps running.
+  async initStorage() {
+    if (!process.env.DATABASE_URL && !process.env.NEON_DATABASE_URL) { this.load(); return; }
+    let pg;
+    try { pg = require('pg'); } catch (_) {
+      console.error('[engine] DATABASE_URL is set but the pg driver is not installed — using the local state file');
+      this.load(); return;
+    }
+    this.db = new pg.Pool({
+      connectionString: process.env.DATABASE_URL || process.env.NEON_DATABASE_URL,
+      ssl: { rejectUnauthorized: false },
+      max: 2,
+      connectionTimeoutMillis: 10_000,
+    });
+    try {
+      await this.db.query('CREATE TABLE IF NOT EXISTS agrotrade_state (id TEXT PRIMARY KEY, data JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())');
+      await this.db.query('CREATE TABLE IF NOT EXISTS agrotrade_backups (day TEXT PRIMARY KEY, data JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())');
+      const r = await this.db.query("SELECT data FROM agrotrade_state WHERE id = 'main'");
+      if (r.rows.length) {
+        this.applyState(r.rows[0].data);
+        console.log('[engine] state loaded from the database — users, balances and market history intact');
+      } else {
+        console.log('[engine] empty database — saving the fresh seed state');
+        await this.persistDb();
+      }
+      this.storage = 'postgres';
+    } catch (e) {
+      console.error('[engine] database unreachable (' + e.message + ') — falling back to the local state file');
+      try { await this.db.end(); } catch (_) { /* already closed */ }
+      this.db = null;
+      this.load();
+    }
+  }
+
+  flushSave() {
+    if (!this.saveTimer) return;
+    clearTimeout(this.saveTimer);
+    this.saveTimer = null;
+    this.persist();
   }
 
   // Daily backup rotation: one snapshot per day, keep the last 14.
@@ -2206,8 +2289,8 @@ class Engine {
     }
   }
 
-  start() {
-    this.load();
+  async start() {
+    await this.initStorage();
     this.timer = setInterval(() => this.tick(), TICK_MS);
     this.botTimer = setInterval(() => this.botLoop(), BOT_MS); // 10ms bot reaction loop
     this.startPriceFeedTimer();
@@ -2223,8 +2306,12 @@ class Engine {
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
-      const fs = require('fs');
-      try { fs.writeFileSync(STATE_PATH, JSON.stringify(this.state)); } catch (_) { /* best effort */ }
+      this.persist();
+    }
+    if (this.db) {
+      const db = this.db;
+      this.db = null;
+      setTimeout(() => { try { db.end(); } catch (_) { /* already closed */ } }, 2000);
     }
   }
 }

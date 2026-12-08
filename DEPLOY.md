@@ -11,7 +11,29 @@ All users, balances, positions, history, pools and vaults are stored in one JSON
 
 - Free tiers (Render free instance, Heroku basic dynos, most container platforms) use an **ephemeral disk**: every new deploy starts from a clean file system, so `data/state.json` is wiped.
 
-## The fix: put the state file on a persistent volume
+## Option A (recommended): store the data in Neon Postgres
+
+The engine can keep its entire state (users, balances, positions, history, market data) in a Postgres database instead of the server's disk — a Neon free-tier database is enough and survives every deploy with no upgrade needed.
+
+1. In Neon, copy the **pooled connection string** (the one containing `-pooler`).
+2. In Render: your service → **Environment** → add:
+
+   ```
+   DATABASE_URL=postgresql://neondb_owner:YOUR-PASSWORD@ep-xxxx-pooler...neon.tech/neondb?sslmode=require
+   ```
+
+   (The value is the whole connection string — no quotes.)
+
+3. Save — Render redeploys. On boot the app creates two tables (`agrotrade_state`, `agrotrade_backups`) and loads the state from the database. The log shows `Storage: database (DATABASE_URL)`.
+
+Notes:
+
+- The local `data/state.json` keeps mirroring every save as a fallback; if the database is ever unreachable at boot, the app runs from the file instead of going down.
+- One snapshot per day is written to the `agrotrade_backups` table (the last 14 days are kept), in addition to the local daily backups.
+- The keep-alive variable below is still recommended: it stops the host from sleeping the service, which would pause the bots between user visits.
+- Existing file data is not migrated automatically — deploy the database setting once, then register users (or copy the file content into the `agrotrade_state` row) if you need the old accounts.
+
+## Option B: put the state file on a persistent volume
 
 The server reads the state file path from the `AGROTRADE_STATE` environment variable (a full file path). Point it at any directory that lives on a persistent disk and the data survives every deploy — the app creates the directory automatically if it is missing.
 
