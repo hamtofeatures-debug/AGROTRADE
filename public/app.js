@@ -1238,35 +1238,79 @@ const FAQ_ITEMS = [
 /* ================= SETTINGS ================= */
 
 function viewSettings(el, isUpdate) {
-  if (!isUpdate || !el.dataset.tabMatch) {
+  const view = ['kyc', 'community', 'support', 'security', 'about'].includes(S.settingsView) ? S.settingsView : 'root';
+  if (!isUpdate || !el.dataset.tabMatch || el.dataset.sview !== view) {
+    el.dataset.tabMatch = '1';
+    el.dataset.sview = view;
     const demo = !!S.user?.demo;
-    const verifyCard = demo
-      ? `<div class="card"><h3>ID verification</h3><p class="sub">🧪 Demo account — verification is disabled. Log out and create a real account to verify your ID and unlock higher limits.</p></div>`
-      : `<div class="card"><h3>Verify your ID — higher limits</h3><div id="kyc-box" class="muted">…</div></div>`;
-    el.innerHTML = `
+    if (view === 'root') {
+      el.innerHTML = `
       <div class="card">
         <h3>Account</h3>
         <div class="row"><span class="muted">Username</span><b>@${esc(S.user?.username || '')}</b></div>
-        <div class="row"><span class="muted">Country</span><span>${esc(S.user?.country || '')} • ${esc(S.user?.currency || '')}</span></div>
-        <div class="row"><span class="muted">Account type</span><span>${demo ? '🧪 Demo' : '💰 Real'}</span></div>
+        <div class="row"><span class="muted">Country</span><span>${esc(S.user?.country || '')} \u2022 ${esc(S.user?.currency || '')}</span></div>
+        <div class="row"><span class="muted">Account type</span><span>${demo ? '\ud83e\uddea Demo' : '\ud83d\udcb0 Real'}</span></div>
       </div>
-      ${verifyCard}
-      <div class="card"><h3>Security — signed-in devices</h3><div id="sessions-box" class="muted">…</div><button id="btn-signout-all" class="btn small ghost" style="margin-top:10px">Sign out all other devices</button></div>
-      <div class="card"><h3>💬 Trading community</h3><p class="sub">Ask questions and share ideas with other traders.</p><div id="community-list" class="muted" style="max-height:320px;overflow-y:auto">…</div>
-        <div class="row" style="margin-top:8px;gap:6px"><input id="chat-input" placeholder="Write a message…" style="flex:1" maxlength="500" /><button id="btn-chat-send" class="btn small primary">Send</button></div>
+      <div class="tile-grid" style="margin-top:10px">
+        <button class="tile" data-sv="kyc">
+          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-shield"/></svg>
+          <b>Verification</b>
+          <span class="muted">Verify your ID for higher limits</span>
+        </button>
+        <button class="tile" data-sv="community">
+          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-chart"/></svg>
+          <b>Trading community</b>
+          <span class="muted">Chat and ask questions</span>
+        </button>
+        <button class="tile" data-sv="support">
+          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-bolt"/></svg>
+          <b>Support &amp; help</b>
+          <span class="muted">Tickets, answers and FAQ</span>
+        </button>
+        <button class="tile" data-sv="security">
+          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-coins"/></svg>
+          <b>Security</b>
+          <span class="muted">Signed-in devices</span>
+        </button>
+        <button class="tile" data-sv="about">
+          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-globe"/></svg>
+          <b>About</b>
+          <span class="muted">What AGROTRADE is</span>
+        </button>
       </div>
-      <div class="card"><h3>🛟 Support</h3><p class="sub">Create a support request — the operator answers you here in the app and closes it when resolved.</p><div id="support-box" class="muted">…</div></div>
-      <div class="card"><h3>Help &amp; support</h3><div id="faq-box"></div></div>
-      <div class="card"><h3>About AGROTRADE</h3>
-        <p class="sub">AGROTRADE is a mobile-first, cash-settled price-trading venue for African agricultural commodities — maize, beans, coffee, rice and soybeans. No goods are delivered; you trade price movements only, against an automated market-making house, in your local currency.</p>
-        <p class="muted" style="font-size:11px">Market hours: Monday 00:00 → Saturday 00:00 (East Africa Time). Support: open a ticket in the Support card above.</p>
-      </div>
-      <div class="card">
+      <div class="card" style="margin-top:10px">
         <button id="btn-logout" class="btn ghost" style="width:100%">Log out</button>
-        <p class="muted" style="font-size:11px;margin-top:8px;text-align:center">AGROTRADE • cash-settled commodity price trading</p>
+        <p class="muted" style="font-size:11px;margin-top:8px;text-align:center">AGROTRADE \u2022 cash-settled commodity price trading</p>
       </div>`;
-    el.dataset.tabMatch = '1';
-    $('#btn-logout').onclick = logout;
+      $('#btn-logout').onclick = logout;
+      el.querySelectorAll('[data-sv]').forEach((b) => {
+        b.onclick = () => { S.settingsView = b.dataset.sv; renderTab('settings'); };
+      });
+      return;
+    }
+    let body = '';
+    if (view === 'kyc') {
+      body = demo
+        ? '<div class="card"><h3>ID verification</h3><p class="sub">\ud83e\uddea Demo account \u2014 verification is disabled. Log out and create a real account to verify your ID and unlock higher limits.</p></div>'
+        : '<div class="card"><h3>Verify your ID \u2014 higher limits</h3><div id="kyc-box" class="muted">\u2026</div></div>';
+    } else if (view === 'community') {
+      body = `<div class="card"><h3>\ud83d\udcac Trading community</h3><p class="sub">Ask questions and share ideas with other traders.</p><div id="community-list" class="muted" style="max-height:380px;overflow-y:auto">\u2026</div>
+        <div class="row" style="margin-top:8px;gap:6px"><input id="chat-input" placeholder="Write a message\u2026" style="flex:1" maxlength="500" /><button id="btn-chat-send" class="btn small primary">Send</button></div>
+      </div>`;
+    } else if (view === 'support') {
+      body = `<div class="card"><h3>\ud83d\udedf Support</h3><p class="sub">Create a support request \u2014 the operator answers you here in the app and closes it when resolved.</p><div id="support-box" class="muted">\u2026</div></div>
+      <div class="card"><h3>Help &amp; support</h3><div id="faq-box"></div></div>`;
+    } else if (view === 'security') {
+      body = '<div class="card"><h3>Security \u2014 signed-in devices</h3><div id="sessions-box" class="muted">\u2026</div><button id="btn-signout-all" class="btn small ghost" style="margin-top:10px">Sign out all other devices</button></div>';
+    } else if (view === 'about') {
+      body = `<div class="card"><h3>About AGROTRADE</h3>
+        <p class="sub">AGROTRADE is a mobile-first, cash-settled price-trading venue for African agricultural commodities \u2014 maize, beans, coffee, rice and soybeans. No goods are delivered; you trade price movements only, against an automated market-making house, in your local currency.</p>
+        <p class="muted" style="font-size:11px">Market hours: Monday 00:00 \u2192 Saturday 00:00 (East Africa Time). Support: open a ticket in the Support tile.</p>
+      </div>`;
+    }
+    el.innerHTML = `<button id="btn-settings-back" class="btn small ghost">\u2190 Back</button>${body}`;
+    $('#btn-settings-back').onclick = () => { S.settingsView = null; renderTab('settings'); };
+    S._kycAt = 0; S._commAt = 0; S._supAt = 0;
     const chatBtn = $('#btn-chat-send');
     if (chatBtn) {
       chatBtn.onclick = sendChat;
@@ -1274,25 +1318,26 @@ function viewSettings(el, isUpdate) {
     }
   }
   const nowMs = Date.now();
-  if (!S.user?.demo && nowMs - (S._kycAt || 0) > 15000) { S._kycAt = nowMs; renderKycBox(); }
-  if (nowMs - (S._commAt || 0) > 5000) { S._commAt = nowMs; loadCommunity(); }
-  if (nowMs - (S._supAt || 0) > 5000) { S._supAt = nowMs; loadSupport(); }
+  if (S.settingsView === 'kyc' && !S.user?.demo && nowMs - (S._kycAt || 0) > 15000) { S._kycAt = nowMs; renderKycBox(); }
+  if (S.settingsView === 'community' && nowMs - (S._commAt || 0) > 5000) { S._commAt = nowMs; loadCommunity(); }
+  if (S.settingsView === 'support' && nowMs - (S._supAt || 0) > 5000) { S._supAt = nowMs; loadSupport(); }
   const sessBox = $('#sessions-box');
-  if (sessBox && !isUpdate) {
+  if (sessBox && !sessBox.dataset.loaded) {
+    sessBox.dataset.loaded = '1';
     api('auth/sessions').then((r) => {
       const bx = $('#sessions-box');
       if (!bx) return;
       setHtml(bx, r.sessions.map((s) => `
         <div class="row" style="font-size:12px">
-          <span>${esc(String(s.ua || 'device').slice(0, 44))}<br><span class="muted">${esc(s.ip || 'unknown IP')} • ${new Date(s.createdAt).toLocaleString()}${s.current ? ' • <b class="green">this device</b>' : ''}</span></span>
+          <span>${esc(String(s.ua || 'device').slice(0, 44))}<br><span class="muted">${esc(s.ip || 'unknown IP')} \u2022 ${new Date(s.createdAt).toLocaleString()}${s.current ? ' \u2022 <b class="green">this device</b>' : ''}</span></span>
         </div>`).join('<hr class="divider"/>'));
-    }).catch(() => { sessBox.textContent = '—'; });
+    }).catch(() => { sessBox.textContent = '\u2014'; });
   }
   const btnSo = $('#btn-signout-all');
   if (btnSo && !btnSo.dataset.wired) {
     btnSo.dataset.wired = '1';
     btnSo.onclick = async () => {
-      try { const r = await api('auth/sessions/signout-all', 'POST', {}); toast(`Signed out ${r.removed} other device(s)`); renderTab('settings', true); }
+      try { const r = await api('auth/sessions/signout-all', 'POST', {}); toast(`Signed out ${r.removed} other device(s)`); S.settingsView = 'security'; renderTab('settings'); }
       catch (e) { toast(e.message, true); }
     };
   }
