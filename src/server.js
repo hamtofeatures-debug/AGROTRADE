@@ -124,6 +124,25 @@ server.listen(PORT, () => {
   console.log('Admin login: admin / admin1234 (change via PIN in production)');
 });
 
+// Keep-alive: hosts like the Render free tier put idle services to sleep after
+// ~15 minutes without inbound traffic, which would stop the market-making bots
+// whenever every user is offline. When AGRO_KEEPALIVE_URL is set to the app's
+// public URL, the server pings itself every 10 minutes so the engine (10 ms bot
+// loop, house flow, price feed) keeps running around the clock and users come
+// back to a market that kept moving instead of one frozen at their logout time.
+if (process.env.AGRO_KEEPALIVE_URL) {
+  const KEEPALIVE_URL = String(process.env.AGRO_KEEPALIVE_URL).replace(/\/$/, '');
+  let lastDown = 0;
+  setInterval(() => {
+    fetch(`${KEEPALIVE_URL}/api/config`, { signal: AbortSignal.timeout(15_000) })
+      .then(() => { lastDown = 0; })
+      .catch((e) => {
+        if (!lastDown) console.error('[keepalive] ping failed — the host may be sleeping the service:', e.message);
+        lastDown = Date.now();
+      });
+  }, 10 * 60_000).unref();
+}
+
 // Seed admin account if missing. The admin's password is a 12-word phrase,
 // printed to this console exactly once (or supplied via AGRO_ADMIN_PHRASE).
 (function seedAdmin() {

@@ -41,6 +41,22 @@ or simply run on the host (no container) — the file then lives at `<repo>/data
 
 Mount a persistent volume (e.g. at `/app/data` or `/var/data/agrotrade`) and set `AGROTRADE_STATE` to the state file path inside that volume, exactly as for Render.
 
+## Keeping the bots trading while everyone is offline
+
+The market engine runs entirely on the server: the 10 ms bot loop, the background house flow and the candle recorder all keep working whether or not any user has the app open. Users who log back in find the market exactly where the bots carried it to, and the app shows the trends that were printed while they were away (offline snapshot).
+
+Two things can stop the bots — both are hosting settings, not code:
+
+1. **Idle sleep.** Free tiers (Render free instance, most similar platforms) put a service to sleep after ~15 minutes with no incoming requests. While asleep, no trading happens — the market freezes at its last state and resumes from there on the next visit. To keep the market alive 24/7, set the environment variable:
+
+   ```
+   AGRO_KEEPALIVE_URL=https://your-app.onrender.com
+   ```
+
+   The server then pings itself every 10 minutes so the host never sleeps it. Alternatively, point a free external monitor (UptimeRobot, cron-job.org) at the app's URL every 5–10 minutes, or use a paid instance, which never sleeps.
+
+2. **Market hours.** By design the market is open Monday 00:00 → Saturday 00:00 EAT. During the weekend close the bots rest and prices hold flat until Monday open.
+
 ## Restoring from a backup
 
 1. Stop the server.
