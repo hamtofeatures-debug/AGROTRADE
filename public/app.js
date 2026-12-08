@@ -1425,11 +1425,19 @@ function viewWallet(el, isUpdate) {
   if (tx) {
     const txs = (S.user?.txs || []).slice(0, 30);
     if (!txs.length) setHtml(tx, '<div class="empty">No transactions yet</div>');
-    else setHtml(tx, txs.map((t) => `
+    else setHtml(tx, txs.map((t) => {
+      const isPaper = (t.meta && t.meta.paper) || t.type === 'paper_close' || t.type === 'paper_auto';
+      if (isPaper) return `
+      <div class="row" style="font-size:13px;opacity:.75">
+        <span>🧪 ${esc(t.note || t.type)}<br><span class="muted" style="font-size:11px">${new Date(t.t).toLocaleString()} • practice money, not real funds</span></span>
+        <span class="muted">🧪 paper</span>
+      </div>`;
+      return `
       <div class="row" style="font-size:13px">
         <span>${esc(t.note || t.type)}<br><span class="muted" style="font-size:11px">${new Date(t.t).toLocaleString()}</span></span>
         <span class="${t.amount >= 0 ? 'green' : 'red'}">${t.amount >= 0 ? '+' : ''}${money(t.amount)}</span>
-      </div>`).join('<hr class="divider" />'));
+      </div>`;
+    }).join('<hr class="divider" />'));
   }
   const deps = $('#my-deposits');
   if (deps) {
