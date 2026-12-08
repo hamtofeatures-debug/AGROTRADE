@@ -1,7 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
-const { newId, round, now, REFERENCE_DRIFT_BAND_PCT, KYC_LIMITS_UGX, REFERRAL_BONUS_UGX, PAPER_START_UGX, HOUSE_EQUITY_FLOOR_PCT } = require('./engine');
+const { newId, round, now, REFERENCE_DRIFT_BAND_PCT, KYC_LIMITS_UGX, KYC_MAX_ATTEMPTS, KYC_RETRY_FEE_UGX, REFERRAL_BONUS_UGX, PAPER_START_UGX, HOUSE_EQUITY_FLOOR_PCT } = require('./engine');
 const { generatePhrase, hashPhrase, verifyWord, PHRASE_LENGTH, SAMPLE_SIZE } = require('./auth');
 const countries = require('./countries');
 const { isValidAddress } = require('./chaincheck');
