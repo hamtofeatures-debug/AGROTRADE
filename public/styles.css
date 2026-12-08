@@ -333,8 +333,6 @@ input[type=number]::-webkit-outer-spin-button, input[type=number]::-webkit-inner
 .bank-card-brand { font-size: 11px; letter-spacing: 1.2px; opacity: .85; font-weight: 600; }
 .wallet-chip { display: inline-flex; align-items: center; gap: 6px; background: rgba(255,255,255,.14); color: #fff; border: 1px solid rgba(255,255,255,.25); border-radius: 999px; padding: 5px 12px; font-size: 13px; font-weight: 600; cursor: pointer; font-family: inherit; }
 .wallet-chip:active { background: rgba(255,255,255,.22); }
-.wallet-hero-cta { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.18); font-size: 13px; }
-.wallet-hero-cta .btn { margin-top: 6px; }
 .btn.dark { background: #0f172a; color: #fff; border: none; }
 .btn.dark:disabled { opacity: .6; }
 .wallet-actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 10px 0 4px; }
