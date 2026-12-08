@@ -41,7 +41,7 @@
         <div id="auth-step-choice">
           <button id="btn-choice-real" class="choice-card">
             <svg class="choice-ic" aria-hidden="true"><use href="#i-shield"/></svg>
-            <span class="choice-txt"><b>Real account</b><small>Trade with real money — deposits &amp; withdrawals, secured by your 12-word phrase.</small></span>
+            <span class="choice-txt"><b>Real account</b><small>Trade with real money — log in with email &amp; password, wallets secured by 12-word phrases.</small></span>
           </button>
           <button id="btn-choice-demo" class="choice-card">
             <svg class="choice-ic" aria-hidden="true"><use href="#i-coins"/></svg>
@@ -49,10 +49,25 @@
           </button>
         </div>
 
-        <!-- Step 1: real account (username) -->
-        <div id="auth-step-username" class="hidden">
-          <button id="btn-back-choice-real" class="back-choice">← All account types</button>
-          <div class="field"><label>Username</label><input id="auth-username" autocomplete="username" placeholder="e.g. joseph" /></div>
+        <!-- Step 1a: real account log in (email + password) -->
+        <div id="auth-step-login" class="hidden">
+          <button id="btn-back-choice-login" class="back-choice">← All account types</button>
+          <div class="field"><label>Email</label><input id="auth-email" type="email" autocomplete="email" placeholder="you@example.com" /></div>
+          <div class="field"><label>Password</label><input id="auth-password" type="password" autocomplete="current-password" placeholder="your password" /></div>
+          <div id="auth-error" class="error"></div>
+          <button id="btn-login" class="btn primary">Log in</button>
+          <div class="row muted" style="font-size:12px;margin-top:10px;justify-content:space-between">
+            <button id="btn-goto-register" class="link" style="background:none;border:none;cursor:pointer">Create account</button>
+            <button id="btn-goto-phrase-login" class="link" style="background:none;border:none;cursor:pointer">Old account? Use phrase</button>
+          </div>
+        </div>
+
+        <!-- Step 1b: real account registration (email + password) -->
+        <div id="auth-step-register" class="hidden">
+          <button id="btn-back-login" class="back-choice">← Back to log in</button>
+          <div class="field"><label>Username (your public handle)</label><input id="auth-username" autocomplete="username" placeholder="e.g. joseph" /></div>
+          <div class="field"><label>Email</label><input id="reg-email" type="email" autocomplete="email" placeholder="you@example.com" /></div>
+          <div class="field"><label>Password (min 8 characters)</label><input id="reg-password" type="password" autocomplete="new-password" placeholder="choose a strong password" /></div>
           <div class="field" id="country-field">
             <label>Country <span class="muted" id="loc-detect-note"></span></label>
             <select id="auth-country"></select>
@@ -70,8 +85,15 @@
             </div>
           </div>
           <div id="auth-error" class="error"></div>
-          <button id="btn-login" class="btn primary">Log in</button>
-          <button id="btn-register" class="btn ghost">Create account</button>
+          <button id="btn-register" class="btn primary">Create account</button>
+        </div>
+
+        <!-- Step 1c: legacy phrase login (username first) -->
+        <div id="auth-step-phrase-user" class="hidden">
+          <button id="btn-back-login-2" class="back-choice">← Back to log in</button>
+          <div class="field"><label>Username</label><input id="phrase-username" autocomplete="username" placeholder="your username" /></div>
+          <div id="phrase-user-error" class="error"></div>
+          <button id="btn-phrase-user-next" class="btn primary">Continue — ask for my phrase words</button>
         </div>
 
         <!-- Step 1d: demo login -->
@@ -87,10 +109,10 @@
           </div>
         </div>
 
-        <!-- Step 2a: your phrase (registration) -->
+        <!-- Step 2a: your wallet phrase (registration) -->
         <div id="auth-step-phrase" class="hidden">
-          <h3 style="margin-bottom:6px">Your secret phrase</h3>
-          <p class="muted" style="font-size:13px;margin-bottom:10px">These 12 words <b>are</b> your password. Write them down on paper and keep them safe. They are shown <b>only this once</b> — we store no copy. Every login and every money transfer will ask for a few of them.</p>
+          <h3 style="margin-bottom:6px">Your Main wallet phrase</h3>
+          <p class="muted" style="font-size:13px;margin-bottom:10px">These 12 words <b>secure your Main wallet</b>. Write them down on paper and keep them safe. They are shown <b>only this once</b> — we store no copy. Sending money and withdrawals will ask for a few of them. Logging in uses your email and password.</p>
           <div id="phrase-grid" class="phrase-grid"></div>
           <label class="check-row"><input type="checkbox" id="phrase-written" /> I have written all 12 words down</label>
           <div id="phrase-error" class="error"></div>

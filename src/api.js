@@ -1,8 +1,8 @@
 'use strict';
 
 const crypto = require('crypto');
-const { newId, round, now, REFERENCE_DRIFT_BAND_PCT, KYC_LIMITS_UGX, KYC_MAX_ATTEMPTS, KYC_RETRY_FEE_UGX, REFERRAL_BONUS_UGX, PAPER_START_UGX, HOUSE_EQUITY_FLOOR_PCT } = require('./engine');
-const { generatePhrase, hashPhrase, verifyWord, PHRASE_LENGTH, SAMPLE_SIZE } = require('./auth');
+const { newId, round, now, REFERENCE_DRIFT_BAND_PCT, KYC_LIMITS_UGX, KYC_MAX_ATTEMPTS, KYC_RETRY_FEE_UGX, MAX_WALLETS, REFERRAL_BONUS_UGX, PAPER_START_UGX, HOUSE_EQUITY_FLOOR_PCT } = require('./engine');
+const { generatePhrase, hashPhrase, verifyWord, hashPassword, verifyPassword, PHRASE_LENGTH, SAMPLE_SIZE } = require('./auth');
 const countries = require('./countries');
 const { isValidAddress } = require('./chaincheck');
 
@@ -31,6 +31,9 @@ function publicUser(u) {
     kycStatus: u.kyc ? u.kyc.status : 'none',
     refCode: u.refCode || '',
     refEarned: u.refEarned || 0,
+    email: u.email || '',
+    wallets: (u.wallets || []).map((w) => ({ id: w.id, name: w.name, balance: w.id === u.activeWalletId ? u.balance : w.balance, active: w.id === u.activeWalletId })),
+    activeWalletId: u.activeWalletId || null,
     demo: !!u.demo,
     paper: { balance: u.paper ? u.paper.balance : 0, positions: u.paper ? u.paper.positions : [] },
     txs: (u.txs || []).slice(0, 50),
@@ -114,12 +117,22 @@ class Api {
     }
 
     const user = c.userId ? this.s().users[c.userId] : null;
-    if (!user || !Array.isArray(user.phraseHashes)) {
+    let salt = user && user.salt;
+    let hashes = user && user.phraseHashes;
+    if (user && c.meta && c.meta.walletId) {
+      const w = (user.wallets || []).find((x) => x.id === c.meta.walletId);
+      if (!w || !Array.isArray(w.phraseHashes)) {
+        return { error: 'Incorrect words — check your phrase and try again' };
+      }
+      salt = w.salt;
+      hashes = w.phraseHashes;
+    }
+    if (!user || !Array.isArray(hashes)) {
       return { error: 'Incorrect words — check your phrase and try again' };
     }
     for (let i = 0; i < c.positions.length; i++) {
       const pos = c.positions[i] - 1;
-      if (!verifyWord(words[i], user.salt, pos, user.phraseHashes[pos])) {
+      if (!verifyWord(words[i], salt, pos, hashes[pos])) {
         return { error: 'Incorrect words — check your phrase and try again' };
       }
     }
@@ -163,6 +176,11 @@ class Api {
       const username = String(body.username || '').trim().toLowerCase();
       if (!/^[a-z0-9_]{3,20}$/.test(username)) return this.bad('Username: 3-20 letters, numbers or _');
       if (Object.values(s.users).some((u) => u.username === username)) return this.bad('Username taken');
+      const email = String(body.email || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return this.bad('Enter a valid email address');
+      if (Object.values(s.users).some((u) => u.email === email)) return this.bad('That email already has an account — log in instead');
+      const password = String(body.password || '');
+      if (password.length < 8) return this.bad('Password: at least 8 characters');
       const loc = countries.resolveLocation(String(body.country || countries.DEFAULT_COUNTRY), {
         lat: body.lat,
         lon: body.lon,
@@ -180,14 +198,19 @@ class Api {
           },
         };
       }
+      const passSalt = crypto.randomBytes(16).toString('hex');
       const phrase = generatePhrase();
-      const salt = crypto.randomBytes(16).toString('hex');
+      const wSalt = crypto.randomBytes(16).toString('hex');
+      const wallet = { id: 'wl_main', name: 'Main wallet', balance: 0, salt: wSalt, phraseHashes: hashPhrase(phrase, wSalt), createdAt: now() };
       const user = {
         id: newId('usr'),
         username,
+        email,
         role: 'user',
-        salt,
-        phraseHashes: hashPhrase(phrase, salt),
+        passwordSalt: passSalt,
+        passwordHash: hashPassword(password, passSalt),
+        wallets: [wallet],
+        activeWalletId: wallet.id,
         balance: 0,
         country: loc.selected.code,
         currency: loc.selected.currency,
@@ -206,7 +229,10 @@ class Api {
       this.engine.save();
       return this.ok({
         username,
+        email,
         phrase,
+        walletId: wallet.id,
+        walletName: wallet.name,
         refCode: user.refCode,
         country: user.country,
         currency: user.currency,
@@ -214,7 +240,7 @@ class Api {
         fxUgx: loc.selected.fxUgx,
         locStatus: user.locStatus,
         locSource: user.locSource,
-        note: 'Write these 12 words down. They are your password and are shown only once.',
+        note: 'Write these 12 words down. They secure your Main wallet and are shown only once — sending money and withdrawals will ask for a few of them.',
       });
     }
 
@@ -259,7 +285,21 @@ class Api {
       return this.ok({ challengeId: c.challengeId, positions: c.positions, ttl: CHALLENGE_TTL_MS });
     }
 
-    // ----- auth: step 2 of login — verify sampled words -----
+    // ----- auth: step 2 of login — email + password (new accounts) -----
+    if (method === 'POST' && path === '/api/auth/login' && body.email) {
+      if (!this.rateLimit(`login:${this.ip(req)}`, 20, 3600_000)) {
+        return { status: 429, json: { error: 'Too many attempts — try again later' } };
+      }
+      const email = String(body.email || '').trim().toLowerCase();
+      const user = Object.values(s.users).find((u) => u.email === email && !u.demo);
+      if (!user || !user.passwordHash || !verifyPassword(String(body.password || ''), user.passwordSalt, user.passwordHash)) {
+        return this.bad('Wrong email or password', 401);
+      }
+      const token = this.issueToken(user, req);
+      return this.ok({ token, user: publicUser(user) });
+    }
+
+    // ----- auth: step 2 of login — verify sampled words (phrase accounts) -----
     if (method === 'POST' && path === '/api/auth/login') {
       const username = String(body.username || '').trim().toLowerCase();
       const r = this.verifyChallenge(body.challengeId, body.words, 'login');
@@ -369,6 +409,115 @@ class Api {
         retryFeeUgx: KYC_RETRY_FEE_UGX,
         challenge: active,
       });
+    }
+
+    // ----- wallets: up to 2 per account, one connected to trading -----
+    if (method === 'GET' && path === '/api/mywallets' && me) {
+      return this.ok({ wallets: this.engine.listWallets(me), activeWalletId: me.activeWalletId || null, maxWallets: MAX_WALLETS });
+    }
+    if (method === 'POST' && path === '/api/mywallets' && me) {
+      const r = this.engine.createUserWallet(me, body.name);
+      if (r.error) return this.bad(r.error);
+      return this.ok({
+        wallet: r.wallet,
+        phrase: r.phrase,
+        note: 'Write these 12 words down. They secure this wallet and are shown only once — sending money and withdrawals from it will ask for a few of them.',
+      });
+    }
+    if (method === 'POST' && seg[1] === 'mywallets' && seg[3] === 'connect' && me) {
+      const r = this.engine.connectWallet(me, seg[2]);
+      if (r.error) return this.bad(r.error);
+      return this.ok({ ...r, user: publicUser(me) });
+    }
+    if (method === 'POST' && seg[1] === 'mywallets' && seg[3] === 'challenge' && me) {
+      const w = (me.wallets || []).find((x) => x.id === seg[2]);
+      if (!w) return this.bad('Wallet not found');
+      if (!this.rateLimit(`chal:${this.ip(req)}`, RATE_LIMIT_CHALLENGES_PER_HOUR, 3600_000)) {
+        return { status: 429, json: { error: 'Too many attempts — try again later' } };
+      }
+      const c = this.createChallenge(me.id, 'transfer', { walletId: w.id });
+      return this.ok({ challengeId: c.challengeId, positions: c.positions, walletName: w.name, ttl: CHALLENGE_TTL_MS });
+    }
+
+    // ----- send money to another user (phrase-confirmed) -----
+    if (method === 'POST' && path === '/api/transfer' && me) {
+      if (!this.rateLimit(`transfer:${me.id}`, 10, 3600_000)) {
+        return this.bad('Too many transfers — try again later', 429);
+      }
+      const r = this.verifyChallenge(body.challengeId, body.words, 'transfer');
+      if (r.error) return this.bad(r.error, 401);
+      if (!r.user || r.user.id !== me.id) return this.bad('Challenge does not match the logged-in account');
+      const handle = String(body.to || '').trim().toLowerCase().replace(/^@/, '');
+      const to = Object.values(s.users).find((u) => u.username === handle || (u.email && u.email === handle));
+      if (!to || to.demo) return this.bad('No AGROTRADE user found with that username or email');
+      if (to.id === me.id) return this.bad('You cannot send money to yourself');
+      const t = this.engine.transferToUser(me, to, Number(body.amountUgx));
+      if (t.error) return this.bad(t.error);
+      return this.ok({ ...t, user: publicUser(me) });
+    }
+
+    // ----- trading community chat -----
+    if (method === 'GET' && path === '/api/community' && me) {
+      return this.ok({ messages: (s.community || []).slice(0, 100) });
+    }
+    if (method === 'POST' && path === '/api/community' && me) {
+      if (me.demo) return this.bad('Demo accounts cannot post in the community');
+      if (!this.rateLimit(`chat:${me.id}`, 10, 60_000)) {
+        return this.bad('Slow down — wait a moment before posting again', 429);
+      }
+      const text = String(body.text || '').trim().slice(0, 500);
+      if (!text) return this.bad('Write a message first');
+      s.community = s.community || [];
+      s.community.unshift({ id: newId('msg'), userId: me.id, username: me.username, text, t: now() });
+      if (s.community.length > 200) s.community.length = 200;
+      this.engine.save();
+      return this.ok({ ok: true });
+    }
+    if (method === 'DELETE' && seg[1] === 'community' && seg[2] && me && me.role === 'admin') {
+      s.community = (s.community || []).filter((m) => m.id !== seg[2]);
+      this.engine.save();
+      return this.ok({ ok: true });
+    }
+
+    // ----- in-app support requests -----
+    if (method === 'POST' && path === '/api/support' && me) {
+      const subject = String(body.subject || '').trim().slice(0, 120);
+      const text = String(body.text || '').trim().slice(0, 1000);
+      if (!subject) return this.bad('Give your request a short subject');
+      s.support = s.support || [];
+      const open = s.support.filter((t) => t.userId === me.id && t.status === 'open');
+      if (open.length >= 3) return this.bad('You already have 3 open requests — wait for an answer before opening another');
+      const ticket = { id: newId('sup'), userId: me.id, username: me.username, subject, status: 'open', messages: [{ by: 'user', text: text || subject, t: now() }], createdAt: now(), closedAt: null };
+      s.support.unshift(ticket);
+      if (s.support.length > 300) s.support.length = 300;
+      this.engine.audit('support_created', me.username, subject.slice(0, 80));
+      this.engine.save();
+      return this.ok({ ticket });
+    }
+    if (method === 'GET' && path === '/api/support' && me) {
+      const tickets = me.role === 'admin' ? (s.support || []) : (s.support || []).filter((t) => t.userId === me.id);
+      return this.ok({ tickets, isAdmin: me.role === 'admin' });
+    }
+    if (method === 'POST' && seg[1] === 'support' && seg[3] === 'close' && me) {
+      const t = (s.support || []).find((x) => x.id === seg[2]);
+      if (!t) return this.bad('Support request not found');
+      if (me.role !== 'admin') return this.bad('Only the operator can close a support request');
+      t.status = 'closed';
+      t.closedAt = now();
+      this.engine.audit('support_closed', me.username, t.subject.slice(0, 80));
+      this.engine.save();
+      return this.ok({ ticket: t });
+    }
+    if (method === 'POST' && seg[1] === 'support' && seg[2] && me) {
+      const t = (s.support || []).find((x) => x.id === seg[2] && (x.userId === me.id || me.role === 'admin'));
+      if (!t) return this.bad('Support request not found');
+      if (t.status === 'closed') return this.bad('This request is closed — open a new one if you still need help');
+      const text = String(body.text || '').trim().slice(0, 1000);
+      if (!text) return this.bad('Write a message');
+      t.messages.push({ by: me.role === 'admin' && t.userId !== me.id ? 'admin' : 'user', text, t: now() });
+      if (t.messages.length > 50) t.messages.length = 50;
+      this.engine.save();
+      return this.ok({ ticket: t });
     }
 
     // ----- practice (paper) trading — demo accounts only -----
@@ -501,7 +650,7 @@ class Api {
         const amountUgx = round(amountUsd * this.engine.usdUgxRate(), 2);
         if (me.balance < amountUgx) return this.bad('Insufficient balance');
         const txnId = newId('txn');
-        const c = this.createChallenge(me.id, 'withdrawal', { txnId, amount: amountUgx, crypto: true });
+        const c = this.createChallenge(me.id, 'withdrawal', { txnId, amount: amountUgx, crypto: true, walletId: me.activeWalletId });
         this.intents.set(txnId, { userId: me.id, method: 'crypto', asset, address, amountUsd, amount: amountUgx, challengeId: c.challengeId, expiresAt: Date.now() + WITHDRAWAL_INTENT_TTL_MS });
         return this.ok({ txnId, challengeId: c.challengeId, positions: c.positions, ttl: WITHDRAWAL_INTENT_TTL_MS });
       }
