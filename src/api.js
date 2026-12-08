@@ -1,7 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
-const { newId, round, now, REFERENCE_DRIFT_BAND_PCT, KYC_LIMITS_UGX, KYC_MAX_ATTEMPTS, KYC_RETRY_FEE_UGX, MAX_WALLETS, REFERRAL_BONUS_UGX, PAPER_START_UGX, HOUSE_EQUITY_FLOOR_PCT } = require('./engine');
+const { newId, round, now, newWalletAddress, REFERENCE_DRIFT_BAND_PCT, KYC_LIMITS_UGX, KYC_MAX_ATTEMPTS, KYC_RETRY_FEE_UGX, MAX_WALLETS, REFERRAL_BONUS_UGX, PAPER_START_UGX, HOUSE_EQUITY_FLOOR_PCT } = require('./engine');
 const { generatePhrase, hashPhrase, verifyWord, hashPassword, verifyPassword, PHRASE_LENGTH, SAMPLE_SIZE } = require('./auth');
 const countries = require('./countries');
 const { isValidAddress } = require('./chaincheck');
@@ -42,7 +42,7 @@ function publicUser(u) {
     refCode: u.refCode || '',
     refEarned: u.refEarned || 0,
     email: u.email || '',
-    wallets: (u.wallets || []).map((w) => ({ id: w.id, name: w.name, balance: w.id === u.activeWalletId ? u.balance : w.balance, active: w.id === u.activeWalletId })),
+    wallets: (u.wallets || []).map((w) => ({ id: w.id, name: w.name, balance: w.id === u.activeWalletId ? u.balance : w.balance, active: w.id === u.activeWalletId, address: w.address || '' })),
     activeWalletId: u.activeWalletId || null,
     demo: !!u.demo,
     paper: { balance: u.paper ? u.paper.balance : 0, positions: u.paper ? u.paper.positions : [] },
@@ -271,7 +271,7 @@ class Api {
       const passSalt = crypto.randomBytes(16).toString('hex');
       const phrase = generatePhrase();
       const wSalt = crypto.randomBytes(16).toString('hex');
-      const wallet = { id: 'wl_main', name: 'Main wallet', balance: 0, salt: wSalt, phraseHashes: await hashPhrase(phrase, wSalt), createdAt: now() };
+      const wallet = { id: 'wl_main', name: 'Main wallet', balance: 0, salt: wSalt, phraseHashes: await hashPhrase(phrase, wSalt), address: newWalletAddress(), createdAt: now() };
       const user = {
         id: newId('usr'),
         username,
@@ -456,11 +456,14 @@ class Api {
     // ----- me -----
     if (method === 'GET' && path === '/api/me') {
       if (!me) return this.bad('Unauthorized', 401);
+      const mine = (s.notifications || []).filter((n) => (n.userId && n.userId === me.id) || (!n.userId && n.username === me.username));
+      const lastRead = me.lastReadNotifAt || 0;
       return this.ok({
         user: publicUser(me),
         alerts: s.alerts.filter((a) => a.userId === me.id),
         risk: this.engine.riskStatus(me),
         performance: this.engine.performanceStats(me),
+        unreadNotifications: mine.filter((n) => n.t > lastRead).length,
       });
     }
 
@@ -538,9 +541,12 @@ class Api {
       const r = await this.verifyChallenge(body.challengeId, body.words, 'transfer');
       if (r.error) return this.bad(r.error, 401);
       if (!r.user || r.user.id !== me.id) return this.bad('Challenge does not match the logged-in account');
-      const handle = String(body.to || '').trim().toLowerCase().replace(/^@/, '');
-      const to = Object.values(s.users).find((u) => u.username === handle || (u.email && u.email === handle));
-      if (!to || to.demo) return this.bad('No AGROTRADE user found with that username or email');
+      const raw = String(body.to || '').trim();
+      const handle = raw.toLowerCase().replace(/^@/, '');
+      const addr = raw.toUpperCase();
+      const to = Object.values(s.users).find((u) => u.username === handle || (u.email && u.email === handle))
+        || Object.values(s.users).find((u) => (u.wallets || []).some((w) => (w.address || '').toUpperCase() === addr));
+      if (!to || to.demo) return this.bad('No AGROTRADE wallet found for that username, email or address');
       if (to.id === me.id) return this.bad('You cannot send money to yourself');
       const t = this.engine.transferToUser(me, to, Number(body.amountUgx));
       if (t.error) return this.bad(t.error);
@@ -708,6 +714,21 @@ class Api {
     if (method === 'POST' && path === '/api/auth/sessions/signout-all' && me) {
       const auth = (req.headers.authorization || '').replace('Bearer ', '');
       return this.ok(this.engine.signOutAllSessions(me.id, hashToken(auth)));
+    }
+
+    // ----- notification inbox (in-app + SMS log) -----
+    if (method === 'GET' && path === '/api/notifications' && me) {
+      const mine = (s.notifications || []).filter((n) => (n.userId && n.userId === me.id) || (!n.userId && n.username === me.username));
+      const lastRead = me.lastReadNotifAt || 0;
+      return this.ok({
+        notifications: mine.slice(0, 50),
+        unread: mine.filter((n) => n.t > lastRead).length,
+      });
+    }
+    if (method === 'POST' && path === '/api/notifications/read' && me) {
+      me.lastReadNotifAt = now();
+      this.engine.save();
+      return this.ok({ ok: true });
     }
 
     // ----- deposits -----

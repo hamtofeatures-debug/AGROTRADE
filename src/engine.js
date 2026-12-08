@@ -30,7 +30,7 @@ const DAILY_LOSS_LIMIT_PCT = 30;         // a user may lose at most 30% of day-s
 const MAX_POSITION_NOTIONAL_UGX = 20_000_000;
 const NEW_ACCOUNT_MAX_LEVERAGE = 2;      // accounts younger than the grace period trade at max 2x
 const MAX_LEVERAGE = 50;                 // house-wide ceiling; wipe-out move ≈ 90% / leverage
-const MAX_WALLETS = 2;                   // wallets per account; one is connected to trading
+const MAX_WALLETS = 1;                   // one wallet per account, always connected to trading
 const LEVERAGE_GRACE_HOURS = 72;
 const KYC_LIMITS_UGX = {
   0: { deposit: 50_000, withdraw: 20_000 },
@@ -317,6 +317,17 @@ class Engine {
               u.activeWalletId = 'wl_main';
             }
             if (!u.activeWalletId || !u.wallets.some((w) => w.id === u.activeWalletId)) u.activeWalletId = u.wallets[0].id;
+            // One wallet per account: fold any extra wallets' balances into the
+            // connected wallet and drop them (same owner, nothing is lost).
+            if (u.wallets.length > 1) {
+              const keep = u.wallets.find((w) => w.id === u.activeWalletId);
+              for (const w of u.wallets) {
+                if (w.id !== keep.id) keep.balance = round((keep.balance || 0) + (w.balance || 0), 2);
+              }
+              u.wallets = [keep];
+              u.activeWalletId = keep.id;
+            }
+            if (!u.wallets[0].address) u.wallets[0].address = newWalletAddress();
           }
           this.state.community = this.state.community || [];
           this.state.support = this.state.support || [];
@@ -1669,6 +1680,7 @@ class Engine {
       name: w.name,
       balance: w.id === user.activeWalletId ? round(user.balance, 2) : round(w.balance, 2),
       active: w.id === user.activeWalletId,
+      address: w.address || '',
       createdAt: w.createdAt,
     }));
   }
@@ -1680,7 +1692,7 @@ class Engine {
     const clean = String(name || '').trim().slice(0, 24) || `Wallet ${user.wallets.length + 1}`;
     const phrase = generatePhrase();
     const salt = crypto.randomBytes(16).toString('hex');
-    const wallet = { id: newId('wl'), name: clean, balance: 0, salt, phraseHashes: await hashPhrase(phrase, salt), createdAt: now() };
+    const wallet = { id: newId('wl'), name: clean, balance: 0, salt, phraseHashes: await hashPhrase(phrase, salt), address: newWalletAddress(), createdAt: now() };
     user.wallets.push(wallet);
     this.audit('wallet_created', user.username, `${clean} (wallet ${user.wallets.length}/${MAX_WALLETS})`);
     this.save();
@@ -1879,7 +1891,7 @@ class Engine {
   notifyUser(user, message) {
     const n = require('./notify');
     const phone = user.phone || '';
-    const entry = { t: now(), username: user.username, to: phone || null, message: String(message).slice(0, 160), status: phone ? 'queued' : 'logged' };
+    const entry = { t: now(), userId: user.id, username: user.username, to: phone || null, message: String(message).slice(0, 160), status: phone ? 'queued' : 'logged' };
     this.state.notifications = this.state.notifications || [];
     this.state.notifications.unshift(entry);
     if (this.state.notifications.length > 200) this.state.notifications.length = 200;
@@ -2451,8 +2463,19 @@ function fmtFee(x, dp = 0) {
   return Number(x).toLocaleString('en-UG', { maximumFractionDigits: dp });
 }
 
+// In-app wallet address: AGT + 16 unambiguous base32 chars. Users send money
+// to each other with this address (it only works inside AGROTRADE).
+const WALLET_ADDR_CHARS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+function newWalletAddress() {
+  const bytes = crypto.randomBytes(10);
+  let out = 'AGT';
+  for (const b of bytes) out += WALLET_ADDR_CHARS[b % WALLET_ADDR_CHARS.length];
+  return out;
+}
+
 module.exports = {
   Engine,
+  newWalletAddress,
   isMarketOpenAt,
   nextMarketBoundaryAt,
   MARKET_CLOSED_MSG,
