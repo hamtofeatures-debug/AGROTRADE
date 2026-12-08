@@ -309,6 +309,8 @@ class Api {
           lpTotalUgx: m.lp.totalUgx,
           sparkline: m.tickHistory.slice(-60).map((p) => p.p),
           candles: m.candles,
+          hourCandles: m.hourCandles || [],
+          dayCandles: m.dayCandles || [],
         };
       });
       return this.ok({

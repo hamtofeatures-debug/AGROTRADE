@@ -7,7 +7,9 @@ const STATE_PATH = process.env.AGROTRADE_STATE || require('path').join(__dirname
 const TICK_MS = 1000;      // slow loop: theta decay, orders, alerts, candles
 const BOT_MS = 10;         // bot high-frequency loop: 10ms market scan
 const CANDLE_MS = 60_000;
-const MAX_CANDLES = 240;
+const MAX_CANDLES = 1440;        // 1-minute candles: a full day of history
+const MAX_HOUR_CANDLES = 720;    // hourly candles: 30 days of history
+const MAX_DAY_CANDLES = 35;      // daily candles: 5 weeks of history
 const MAX_TICKS_KEPT = 120;
 
 // ---------------------------------------------------------------------------
@@ -246,6 +248,7 @@ class Engine {
           this.state.marketHours = Object.assign({ force: MARKET_FORCE_ENV }, this.state.marketHours || {});
           this.state.cryptoWallets = this.state.cryptoWallets || {};
           this.state.usedCryptoTx = this.state.usedCryptoTx || {};
+          for (const m of Object.values(this.state.markets)) this.backfillCandles(m);
           this.state.priceFeed = Object.assign({
             enabled: true, pollMs: PRICE_POLL_DEFAULT_MS, offline: PRICE_FEED_OFFLINE,
             usdUgx: null, world: {}, factors: {}, lastFetchAt: null, lastOkAt: null,
@@ -668,6 +671,49 @@ class Engine {
     }
 
     return { ok: true, execPrice: round(price, 4) };
+  }
+
+  upsertCandle(arr, t, p, periodMs, max) {
+    const bucket = Math.floor(t / periodMs) * periodMs;
+    let c = arr[arr.length - 1];
+    if (!c || c.t !== bucket) {
+      c = { t: bucket, o: p, h: p, l: p, c: p };
+      arr.push(c);
+      if (arr.length > max) arr.shift();
+    } else {
+      c.h = Math.max(c.h, p);
+      c.l = Math.min(c.l, p);
+      c.c = p;
+    }
+  }
+
+  // Aggregates finer candles into coarser ones (used at load so the 1D/1W/1M
+  // views have history immediately instead of building it up from nothing).
+  backfillCandles(m) {
+    const merge = (src, periodMs, max) => {
+      const out = [];
+      for (const c of src || []) {
+        const bucket = Math.floor(c.t / periodMs) * periodMs;
+        let last = out[out.length - 1];
+        if (!last || last.t !== bucket) {
+          out.push({ t: bucket, o: c.o, h: c.h, l: c.l, c: c.c });
+          if (out.length > max) out.shift();
+        } else {
+          last.h = Math.max(last.h, c.h);
+          last.l = Math.min(last.l, c.l);
+          last.c = c.c;
+        }
+      }
+      return out;
+    };
+    m.hourCandles = m.hourCandles || [];
+    m.dayCandles = m.dayCandles || [];
+    if (m.hourCandles.length < 2 && m.candles.length > 1) {
+      m.hourCandles = merge(m.candles, 3600_000, MAX_HOUR_CANDLES);
+    }
+    if (m.dayCandles.length < 2 && m.hourCandles.length > 1) {
+      m.dayCandles = merge(m.hourCandles, 86_400_000, MAX_DAY_CANDLES);
+    }
   }
 
   updateTheta(m) {
@@ -1327,6 +1373,12 @@ class Engine {
         c.l = Math.min(c.l, p);
         c.c = p;
       }
+
+      // coarser series so users can see 1-day / 1-week / 1-month trends
+      m.hourCandles = m.hourCandles || [];
+      this.upsertCandle(m.hourCandles, t, p, 3600_000, MAX_HOUR_CANDLES);
+      m.dayCandles = m.dayCandles || [];
+      this.upsertCandle(m.dayCandles, t, p, 86_400_000, MAX_DAY_CANDLES);
 
       if (!m.dayOpenAt || t - m.dayOpenAt > 24 * 3600 * 1000) {
         m.dayOpenAt = t;
