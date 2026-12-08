@@ -1456,7 +1456,6 @@ function viewWallet(el, isUpdate) {
           <button id="btn-eye" class="eye-btn" title="Show or hide balance"><svg class="ic" aria-hidden="true"><use href="#i-eye"/></svg></button>
         </div>
         <div class="bank-sub" id="wallet-chip-state">loading wallet\u2026</div>
-        <div id="wallet-hero"></div>
       </div>
       <div class="row" style="gap:8px;margin-top:10px">
         <button class="btn primary" data-wv="deposit" style="flex:1">Add funds</button>
@@ -1576,20 +1575,6 @@ function viewWallet(el, isUpdate) {
         const ad = $('#agt-addr');
         try { await navigator.clipboard.writeText(ad.textContent); toast('Wallet address copied'); } catch (_) { toast('Copy failed \u2014 select the address manually', true); }
       };
-      el.querySelectorAll('[data-dep]').forEach((b) => {
-        b.onclick = () => {
-          S.depMode = b.dataset.dep;
-          if (b.dataset.dep === 'internal') S.walletView = 'receive';
-          renderTab('wallet');
-        };
-      });
-      el.querySelectorAll('[data-send]').forEach((b) => {
-        b.onclick = () => {
-          if (b.dataset.send === 'withdraw') { S.walletView = 'withdraw'; }
-          else { S.sendMode = 'app'; }
-          renderTab('wallet');
-        };
-      });
       const aq = $('#agt-qr');
       const agtAddr = ((S.user?.wallets || [])[0] || {}).address;
       if (aq && agtAddr) {
@@ -1621,15 +1606,6 @@ function viewWallet(el, isUpdate) {
       if (st) st.textContent = `Main wallet \u2022 @${esc(S.user?.username || '')}`;
       const ad = $('#agt-addr');
       if (ad && w0.address && ad.textContent !== w0.address) ad.textContent = w0.address;
-    }
-    const hero = $('#wallet-hero');
-    if (hero) {
-      const zero = !(S.user?.balance > 0);
-      setHtml(hero, zero
-        ? `<div class="wallet-hero-cta"><b>Fund your wallet</b><span class="muted">Add crypto to start trading \u2014 it lands as ${esc(S.user?.currency || 'UGX')} cash.</span><button id="btn-add-funds" class="btn dark">Add funds</button></div>`
-        : '');
-      const af = $('#btn-add-funds');
-      if (af) af.onclick = () => { S.walletView = 'deposit'; renderTab('wallet'); };
     }
   }
   const perf = S.perf;
@@ -2462,6 +2438,21 @@ $('#btn-phrase-done').onclick = async () => {
   }
 };
 $('#btn-notif').onclick = () => { S.settingsView = 'notifications'; setTab('settings'); };
+$('#view').addEventListener('click', (e) => {
+  const dep = e.target.closest('[data-dep]');
+  if (dep) {
+    S.depMode = dep.dataset.dep;
+    if (dep.dataset.dep === 'internal') S.walletView = 'receive';
+    renderTab('wallet');
+    return;
+  }
+  const snd = e.target.closest('[data-send]');
+  if (snd) {
+    if (snd.dataset.send === 'withdraw') S.walletView = 'withdraw';
+    else S.sendMode = 'app';
+    renderTab('wallet');
+  }
+});
 $('#btn-settings').onclick = () => setTab('settings');
 document.querySelectorAll('.nav-btn').forEach((b) => b.onclick = () => setTab(b.dataset.tab));
 $('#auth-username').addEventListener('keydown', (e) => { if (e.key === 'Enter') register(); });
