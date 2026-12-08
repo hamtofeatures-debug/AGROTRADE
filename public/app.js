@@ -2293,6 +2293,12 @@ $('#reg-password').addEventListener('keydown', (e) => { if (e.key === 'Enter') r
 async function boot() {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!sessionStorage.getItem('agro_sw_reloaded')) {
+        sessionStorage.setItem('agro_sw_reloaded', '1');
+        location.reload();
+      }
+    });
   }
   const refParam = new URLSearchParams(location.search).get('ref');
   if (refParam) {
