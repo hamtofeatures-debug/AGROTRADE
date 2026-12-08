@@ -41,7 +41,7 @@
         <div id="auth-step-choice">
           <button id="btn-choice-real" class="choice-card">
             <svg class="choice-ic" aria-hidden="true"><use href="#i-shield"/></svg>
-            <span class="choice-txt"><b>Real account</b><small>Trade with real money — deposits &amp; withdrawals, secured by your 12-word phrase.</small></span>
+            <span class="choice-txt"><b>Real account</b><small>Trade with real money — log in with email &amp; password, wallets secured by 12-word phrases.</small></span>
           </button>
           <button id="btn-choice-demo" class="choice-card">
             <svg class="choice-ic" aria-hidden="true"><use href="#i-coins"/></svg>
@@ -49,10 +49,26 @@
           </button>
         </div>
 
-        <!-- Step 1: real account (username) -->
-        <div id="auth-step-username" class="hidden">
-          <button id="btn-back-choice-real" class="back-choice">← All account types</button>
-          <div class="field"><label>Username</label><input id="auth-username" autocomplete="username" placeholder="e.g. joseph" /></div>
+        <!-- Step 1a: real account log in (email + password) -->
+        <div id="auth-step-login" class="hidden">
+          <button id="btn-back-choice-login" class="back-choice">← All account types</button>
+          <div class="field"><label>Email or username</label><input id="auth-email" type="text" autocomplete="username" placeholder="you@example.com" /></div>
+          <div class="field"><label>Password</label><input id="auth-password" type="password" autocomplete="current-password" placeholder="your password" /></div>
+          <div id="auth-error" class="error"></div>
+          <button id="btn-login" class="btn primary" style="width:100%">Login</button>
+          <button id="btn-forgot" class="link muted" style="background:none;border:none;cursor:pointer;font-size:12px;margin-top:10px;display:block;width:100%">Forgot Password?</button>
+          <div class="row muted" style="font-size:12px;margin-top:10px;justify-content:space-between">
+            <button id="btn-goto-register" class="link" style="background:none;border:none;cursor:pointer">Create account</button>
+            <button id="btn-goto-phrase-login" class="link" style="background:none;border:none;cursor:pointer">Old account? Use phrase</button>
+          </div>
+        </div>
+
+        <!-- Step 1b: real account registration (email + password) -->
+        <div id="auth-step-register" class="hidden">
+          <button id="btn-back-login" class="back-choice">← Back to log in</button>
+          <div class="field"><label>Username (your public handle)</label><input id="auth-username" autocomplete="username" placeholder="e.g. joseph" /></div>
+          <div class="field"><label>Email</label><input id="reg-email" type="email" autocomplete="email" placeholder="you@example.com" /></div>
+          <div class="field"><label>Password (min 8 characters)</label><input id="reg-password" type="password" autocomplete="new-password" placeholder="choose a strong password" /></div>
           <div class="field" id="country-field">
             <label>Country <span class="muted" id="loc-detect-note"></span></label>
             <select id="auth-country"></select>
@@ -62,16 +78,16 @@
             <input type="checkbox" id="terms-accepted" />
             <span>I am 18+, I accept the Terms &amp; Conditions and I understand this is <b>high-risk</b>: I can lose some or all of my funds</span>
           </label>
-          <div id="loc-mismatch" class="hidden" style="margin:6px 0">
-            <div class="risk-note" id="loc-mismatch-msg"></div>
-            <div class="row" style="margin-top:8px">
-              <button id="btn-loc-detected" class="btn primary">Use detected country</button>
-              <button id="btn-loc-override" class="btn ghost">Keep my choice anyway</button>
-            </div>
-          </div>
           <div id="auth-error" class="error"></div>
-          <button id="btn-login" class="btn primary">Log in</button>
-          <button id="btn-register" class="btn ghost">Create account</button>
+          <button id="btn-register" class="btn primary">Create account</button>
+        </div>
+
+        <!-- Step 1c: legacy phrase login (username first) -->
+        <div id="auth-step-phrase-user" class="hidden">
+          <button id="btn-back-login-2" class="back-choice">← Back to log in</button>
+          <div class="field"><label>Username</label><input id="phrase-username" autocomplete="username" placeholder="your username" /></div>
+          <div id="phrase-user-error" class="error"></div>
+          <button id="btn-phrase-user-next" class="btn primary">Continue — ask for my phrase words</button>
         </div>
 
         <!-- Step 1d: demo login -->
@@ -87,10 +103,10 @@
           </div>
         </div>
 
-        <!-- Step 2a: your phrase (registration) -->
+        <!-- Step 2a: your wallet phrase (registration) -->
         <div id="auth-step-phrase" class="hidden">
-          <h3 style="margin-bottom:6px">Your secret phrase</h3>
-          <p class="muted" style="font-size:13px;margin-bottom:10px">These 12 words <b>are</b> your password. Write them down on paper and keep them safe. They are shown <b>only this once</b> — we store no copy. Every login and every money transfer will ask for a few of them.</p>
+          <h3 style="margin-bottom:6px">Your Main wallet phrase</h3>
+          <p class="muted" style="font-size:13px;margin-bottom:10px">These 12 words <b>secure your Main wallet</b>. Write them down on paper and keep them safe. They are shown <b>only this once</b> — we store no copy. Sending money and withdrawals will ask for a few of them. Logging in uses your email and password.</p>
           <div id="phrase-grid" class="phrase-grid"></div>
           <label class="check-row"><input type="checkbox" id="phrase-written" /> I have written all 12 words down</label>
           <div id="phrase-error" class="error"></div>
@@ -135,36 +151,6 @@
         <button data-tab="admin" class="nav-btn admin-only hidden"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg><span class="nav-label">Watchtower</span></button>
       </nav>
     </section>
-
-    <!-- Animated welcome slides (risk warning first-run walkthrough) -->
-    <div id="welcome" class="welcome hidden">
-      <div class="welcome-box">
-        <button id="w-skip" class="welcome-skip">Skip</button>
-        <div class="welcome-viewport">
-          <div class="welcome-track" id="w-track">
-            <div class="w-slide">
-              <span class="w-icon w-green"><svg aria-hidden="true"><use href="#i-globe"/></svg></span>
-              <h2>Welcome to AGROTRADE</h2>
-              <p>Trade the <b>prices</b> of maize, beans, coffee, rice and soybeans. Cash-settled in your currency — no delivery, pure price.</p>
-            </div>
-            <div class="w-slide">
-              <span class="w-icon w-blue"><svg aria-hidden="true"><use href="#i-chart"/></svg></span>
-              <h2>Prices move with demand</h2>
-              <p>When more people buy, prices rise; when they sell, prices fall. Market-making bots keep the market liquid, and live world prices anchor the market every few seconds.</p>
-            </div>
-            <div class="w-slide w-risk">
-              <span class="w-icon w-amber"><svg aria-hidden="true"><use href="#i-bolt"/></svg></span>
-              <h2>⚠️ Risk warning</h2>
-              <p><b>Trading is high-risk. You can lose some or ALL of your funds.</b> Start small, learn in the demo account, and never trade money you cannot afford to lose.</p>
-            </div>
-          </div>
-        </div>
-        <div class="welcome-foot">
-          <div class="w-dots" id="w-dots"></div>
-          <button id="w-next" class="btn primary w-next">Next</button>
-        </div>
-      </div>
-    </div>
 
     <div id="toast" class="toast hidden"></div>
   </div>

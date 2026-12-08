@@ -133,18 +133,24 @@ function clearTimers() {
 /* ================= AUTH ================= */
 
 function showAuthStep(step) {
-  ['choice', 'username', 'phrase', 'challenge', 'demo'].forEach((x) => {
-    $(`#auth-step-${x}`).classList.toggle('hidden', x !== step);
+  ['choice', 'login', 'register', 'phrase-user', 'phrase', 'challenge', 'demo'].forEach((x) => {
+    const el = $(`#auth-step-${x}`);
+    if (el) el.classList.toggle('hidden', x !== step);
   });
   $('#auth-error').textContent = '';
   $('#demo-error').textContent = '';
-  if (step === 'username') $('#auth-username').focus();
+  const pu = $('#phrase-user-error');
+  if (pu) pu.textContent = '';
+  if (step === 'login') $('#auth-email').focus();
+  if (step === 'register') $('#auth-username').focus();
 }
 
-async function register(override = false) {
+async function register(override = false, silentCountry = null) {
   const username = $('#auth-username').value.trim();
+  const email = $('#reg-email').value.trim();
+  const password = $('#reg-password').value;
   $('#auth-error').textContent = '';
-  $('#loc-mismatch').classList.add('hidden');
+  if (!email || !password) { $('#auth-error').textContent = 'Enter your email and a password (min 8 characters)'; return; }
   if (!$('#terms-accepted').checked) {
     $('#auth-error').textContent = 'You must accept the Terms & Conditions and confirm you understand the risks before creating an account';
     return;
@@ -160,6 +166,8 @@ async function register(override = false) {
   try {
     const r = await api('auth/register', 'POST', {
       username,
+      email,
+      password,
       country: S.locPending.country,
       lat: S.locPending.lat,
       lon: S.locPending.lon,
@@ -167,30 +175,53 @@ async function register(override = false) {
       refCode: $('#auth-ref') ? $('#auth-ref').value.trim().toUpperCase() : '',
       override,
     });
+    S.pendingAuth = { email: email.trim().toLowerCase(), password };
     $('#phrase-grid').innerHTML = r.phrase
       .map((w, i) => `<div class="phrase-word"><span>${i + 1}</span>${esc(w)}</div>`)
       .join('');
     $('#phrase-written').checked = false;
     $('#btn-phrase-done').disabled = true;
+    $('#btn-phrase-done').textContent = 'Continue to my account';
     showAuthStep('phrase');
-    $('#auth-username').value = '';
-    toast(`Account in ${r.currency} (${r.country}) — location ${r.locStatus === 'verified' ? 'verified via ' + r.locSource : r.locStatus}`);
+    $('#reg-password').value = '';
+    toast(`Account ready — wallet in ${r.currency}`);
   } catch (e) {
-    if (e.json?.detectedCode) {
-      $('#loc-mismatch-msg').textContent = `📍 ${e.message}`;
-      $('#btn-loc-detected').textContent = `Use detected: ${e.json.detectedName}`;
-      $('#btn-loc-detected').dataset.code = e.json.detectedCode;
-      $('#loc-mismatch').classList.remove('hidden');
+    if (e.json?.detectedCode && !silentCountry) {
+      await register(true, e.json.detectedCode);
     } else {
       $('#auth-error').textContent = e.message;
     }
   }
 }
 
-async function startLogin() {
-  const username = $('#auth-username').value.trim();
+async function emailLogin() {
+  const email = $('#auth-email').value.trim();
+  const password = $('#auth-password').value;
   $('#auth-error').textContent = '';
-  if (!username) { $('#auth-error').textContent = 'Enter your username'; return; }
+  if (!email || !password) { $('#auth-error').textContent = 'Enter your email and password'; return; }
+  try {
+    const r = await api('auth/login', 'POST', { email, password });
+    finishLogin(r);
+  } catch (e) {
+    $('#auth-error').textContent = e.message;
+  }
+}
+
+function finishLogin(r) {
+  S.token = r.token;
+  S.user = r.user;
+  S.pendingChallenge = null;
+  S.pendingAuth = null;
+  localStorage.setItem('agro_token', r.token);
+  $('#cur-code').textContent = cur();
+  enterApp();
+}
+
+async function phraseLoginStart() {
+  const username = $('#phrase-username').value.trim();
+  const err = $('#phrase-user-error');
+  if (err) err.textContent = '';
+  if (!username) { if (err) err.textContent = 'Enter your username'; return; }
   try {
     const r = await api('auth/challenge', 'POST', { username });
     S.pendingChallenge = { ...r, username };
@@ -199,11 +230,10 @@ async function startLogin() {
       .join('');
     $('#challenge-error').textContent = '';
     showAuthStep('challenge');
-    $('#auth-username').value = username;
     const first = $('#chal-word-0');
     if (first) first.focus();
   } catch (e) {
-    $('#auth-error').textContent = e.message;
+    if (err) err.textContent = e.message;
   }
 }
 
@@ -214,12 +244,7 @@ async function verifyLogin() {
   $('#challenge-error').textContent = '';
   try {
     const r = await api('auth/login', 'POST', { username: c.username, challengeId: c.challengeId, words });
-    S.token = r.token;
-    S.user = r.user;
-    S.pendingChallenge = null;
-    localStorage.setItem('agro_token', r.token);
-    $('#cur-code').textContent = cur();
-    enterApp();
+    finishLogin(r);
   } catch (e) {
     $('#challenge-error').textContent = e.message;
   }
@@ -314,37 +339,6 @@ function enterApp() {
   refreshMe();
   refreshMarkets();
   setTab('markets');
-  showWelcome();
-}
-
-let WELCOME_N = 0;
-function showWelcome() {
-  const box = $('#welcome');
-  if (!box) return;
-  WELCOME_N = 0;
-  renderWelcomeSlide();
-  box.classList.remove('hidden');
-}
-
-function renderWelcomeSlide() {
-  const track = $('#w-track'), dots = $('#w-dots'), next = $('#w-next');
-  const total = track.children.length;
-  track.style.transform = `translateX(-${WELCOME_N * 100}%)`;
-  dots.innerHTML = Array.from({ length: total }, (_, i) => `<span class="${i === WELCOME_N ? 'on' : ''}"></span>`).join('');
-  next.textContent = WELCOME_N === total - 1 ? 'I understand — start trading' : 'Next';
-  [...track.children].forEach((s, i) => {
-    if (i === WELCOME_N) {
-      [...s.children].forEach((el) => {
-        el.style.animation = 'none';
-        void el.offsetWidth;
-        el.style.animation = '';
-      });
-    }
-  });
-}
-
-function closeWelcome() {
-  $('#welcome').classList.add('hidden');
 }
 
 function setTab(tab) {
@@ -369,7 +363,6 @@ function viewMarkets(el, isUpdate) {
       ? '<div class="card"><h3>Commodity reference prices</h3><div id="commodity-list" class="muted"></div></div>'
       : '';
     el.innerHTML = `
-      <div class="card risk-note">⚠️ <b>Risk warning:</b> trading commodity prices is high-risk. You can lose some or <b>all</b> of your funds.</div>
       <div class="card" id="movers-card"><h3>🔥 Top movers (24h)</h3><div id="movers-list" class="muted"></div></div>
       <div class="card" id="markets-card"><h3>Markets</h3>
         <input id="mk-search" autocomplete="off" placeholder="Search markets…" style="width:100%;margin-bottom:8px" />
@@ -534,7 +527,6 @@ function viewTrade(el, isUpdate) {
         <div class="field"><label>Stop-loss price (UGX, optional)</label><input id="t-sl" type="number" step="any" placeholder="auto for market orders" /></div>
         <div class="field"><label>Take-profit price (UGX, optional)</label><input id="t-tp" type="number" step="any" /></div>
         <button id="btn-submit-order" class="btn primary">Place order</button>
-        <div class="risk-note">⚠️ Trading is risky — you can lose your entire margin. At high leverage even a small move against you wipes the position (50x ≈ 1.8% move, 20x ≈ 4.5%, 10x ≈ 9%). By placing orders you accept the Terms &amp; Conditions.</div>
       </div>
       <div class="card"><h3 id="pos-list-title">Open positions</h3><div id="pos-list"></div></div>
       <div class="card"><h3>Pending orders</h3><div id="order-list"></div></div>`;
@@ -747,13 +739,9 @@ function drawMainChart() {
   const closes = cs.map((c) => c.c);
 
   ctx.strokeStyle = cssVar('--line');
-  ctx.fillStyle = cssVar('--muted');
-  ctx.font = '10px monospace';
   for (let i = 0; i <= 4; i++) {
-    const p = lo + (range * i) / 4;
-    const yy = y(p);
+    const yy = y(lo + (range * i) / 4);
     ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(w, yy); ctx.stroke();
-    ctx.fillText(fmt(p), 4, yy - 3);
   }
 
   cs.forEach((c, i) => {
@@ -792,11 +780,9 @@ function drawMainChart() {
   ctx.strokeStyle = cssVar('--line');
   ctx.strokeRect(0, subTop, w, sh);
   if (ind === 'RSI') {
-    ctx.fillStyle = cssVar('--muted');
     [30, 70].forEach((l2) => {
       const yy = subTop + sh - (l2 / 100) * sh;
       ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(w, yy); ctx.stroke();
-      ctx.fillText(String(l2), 4, yy - 2);
     });
     path(rsiSeries(closes), cssVar('--green') || '#22c55e', (v) => subTop + sh - (v / 100) * sh);
   } else {
@@ -1266,11 +1252,14 @@ function viewSettings(el, isUpdate) {
       </div>
       ${verifyCard}
       <div class="card"><h3>Security — signed-in devices</h3><div id="sessions-box" class="muted">…</div><button id="btn-signout-all" class="btn small ghost" style="margin-top:10px">Sign out all other devices</button></div>
+      <div class="card"><h3>💬 Trading community</h3><p class="sub">Ask questions and share ideas with other traders.</p><div id="community-list" class="muted" style="max-height:320px;overflow-y:auto">…</div>
+        <div class="row" style="margin-top:8px;gap:6px"><input id="chat-input" placeholder="Write a message…" style="flex:1" maxlength="500" /><button id="btn-chat-send" class="btn small primary">Send</button></div>
+      </div>
+      <div class="card"><h3>🛟 Support</h3><p class="sub">Create a support request — the operator answers you here in the app and closes it when resolved.</p><div id="support-box" class="muted">…</div></div>
       <div class="card"><h3>Help &amp; support</h3><div id="faq-box"></div></div>
       <div class="card"><h3>About AGROTRADE</h3>
         <p class="sub">AGROTRADE is a mobile-first, cash-settled price-trading venue for African agricultural commodities — maize, beans, coffee, rice and soybeans. No goods are delivered; you trade price movements only, against an automated market-making house, in your local currency.</p>
-        <p class="sub risk-note">⚠️ Trading is high-risk. Prices move fast and you can lose some or <b>all</b> of the money you put in. Never trade funds you cannot afford to lose.</p>
-        <p class="muted" style="font-size:11px">Market hours: Monday 00:00 → Saturday 00:00 (East Africa Time). Support: contact the operator via the channels given at signup.</p>
+        <p class="muted" style="font-size:11px">Market hours: Monday 00:00 → Saturday 00:00 (East Africa Time). Support: open a ticket in the Support card above.</p>
       </div>
       <div class="card">
         <button id="btn-logout" class="btn ghost" style="width:100%">Log out</button>
@@ -1280,6 +1269,8 @@ function viewSettings(el, isUpdate) {
     $('#btn-logout').onclick = logout;
   }
   if (!S.user?.demo) renderKycBox();
+  loadCommunity();
+  loadSupport();
   const sessBox = $('#sessions-box');
   if (sessBox) {
     api('auth/sessions').then((r) => {
@@ -1316,6 +1307,20 @@ function viewWallet(el, isUpdate) {
         <div class="stat-grid"><div class="stat"><div class="v">${fmt(S.user?.paper?.balance || 0)} UGX</div><div class="k">paper money</div></div><div class="stat"><div class="v">${(S.user?.paper?.positions || []).length}</div><div class="k">practice positions</div></div></div>
         <p class="sub" style="margin-top:8px">Your demo trades and PnL are saved — come back any time with the same nickname.</p>
       </div>` : `
+      <div class="card">
+        <h3>My wallets</h3>
+        <p class="sub">You can hold up to 2 wallets. One wallet is connected to trading — deposits, trades and payouts use it. Money can be switched between wallets any time.</p>
+        <div id="wallets-box" class="muted">…</div>
+        <div id="wallet-phrase-box" style="margin-top:10px"></div>
+      </div>
+      <div class="card">
+        <h3>Send to another user</h3>
+        <p class="sub">Send money instantly to any AGROTRADE account — confirmed with words from your connected wallet's phrase.</p>
+        <div class="field" style="margin-top:10px"><label>Recipient username or email</label><input id="tr-to" placeholder="@username or their email" autocapitalize="none" /></div>
+        <div class="field"><label>Amount (${esc(S.user?.currency || 'UGX')})</label><input id="tr-amount" type="number" step="any" inputmode="decimal" placeholder="5000" /><div class="muted" style="font-size:11px;margin-top:4px" id="tr-note"></div></div>
+        <button id="btn-transfer" class="btn ghost">Continue — verify with phrase</button>
+        <div id="tr-confirm" class="hidden"></div>
+      </div>
       <div class="card">
         <h3>Deposit</h3>
         <p class="sub">Send USDT from Binance, OKX or any wallet to the address below (BNB Chain, X Layer or Solana), then paste the transaction hash (TxID). The operator verifies it on the blockchain and your account is credited.</p>
@@ -1359,10 +1364,16 @@ function viewWallet(el, isUpdate) {
     el.dataset.tabMatch = '1';
     $('#btn-deposit').onclick = submitDeposit;
     $('#btn-withdraw-crypto').onclick = prepareWithdrawal;
+    $('#btn-transfer').onclick = prepareTransfer;
+    $('#tr-amount').addEventListener('input', () => {
+      const note = $('#tr-note');
+      if (note) note.textContent = Number($('#tr-amount').value || 0) > 0 ? `≈ ${fmt(toUgx(Number($('#tr-amount').value)))} UGX` : '';
+    });
     $('#btn-save-phone').onclick = savePhone;
     if (!S.user?.demo) {
       loadCryptoAssets();
       loadWdCryptoAssets();
+      loadWallets();
     }
     S.depAsset = S.depAsset || null;
   }
@@ -1458,6 +1469,127 @@ function viewWallet(el, isUpdate) {
   if (depHint && depAmt) depHint.textContent = depAmt.value ? `≈ ${fmt(toUgx(Number(depAmt.value)))} UGX` : '';
   const wdHint = $('#wd-hint'), wdAmt = $('#wd-amount');
   if (wdHint && wdAmt) wdHint.textContent = wdAmt.value ? `≈ ${fmt(toUgx(Number(wdAmt.value)))} UGX` : '';
+}
+
+async function loadCommunity() {
+  const list = $('#community-list');
+  if (!list) return;
+  try {
+    const r = await api('community');
+    if (!$('#community-list')) return;
+    setHtml(list, r.messages.length ? r.messages.map((m) => `
+      <div class="row" style="font-size:12px;align-items:flex-start">
+        <span><b>@${esc(m.username)}</b> <span class="muted" style="font-size:10px">${new Date(m.t).toLocaleString()}</span><br>${esc(m.text)}</span>
+        ${S.user?.role === 'admin' ? `<button class="btn small ghost" data-delmsg="${esc(m.id)}" title="Delete message">✕</button>` : ''}
+      </div>`).join('<hr class="divider"/>') : '<p class="sub muted">No messages yet — start the conversation.</p>');
+    list.onclick = async (e) => {
+      const b = e.target.closest('[data-delmsg]');
+      if (!b) return;
+      try { await api(`community/${b.dataset.delmsg}`, 'DELETE'); loadCommunity(); } catch (err) { toast(err.message, true); }
+    };
+  } catch (_) { /* ignore */ }
+}
+
+async function sendChat() {
+  const inp = $('#chat-input');
+  const text = inp ? inp.value.trim() : '';
+  if (!text) return;
+  try {
+    await api('community', 'POST', { text });
+    if (inp) inp.value = '';
+    loadCommunity();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function loadSupport() {
+  const box = $('#support-box');
+  if (!box) return;
+  try {
+    const r = await api('support');
+    if (!$('#support-box')) return;
+    if (!r.tickets.length) {
+      setHtml(box, '<p class="sub muted">No support requests yet.</p>');
+    } else {
+      setHtml(box, r.tickets.map((t) => {
+        const last = t.messages[t.messages.length - 1] || {};
+        return `
+        <div class="row" style="font-size:13px;align-items:flex-start;cursor:pointer" data-ticket="${esc(t.id)}">
+          <span><b>${esc(t.subject)}</b>${r.isAdmin ? ` <span class="muted" style="font-size:11px">from @${esc(t.username)}</span>` : ''}<br><span class="muted" style="font-size:11px">${last.by === 'admin' ? '🛟' : '👤'} ${esc(String(last.text || '').slice(0, 60))}${String(last.text || '').length > 60 ? '…' : ''}</span></span>
+          <span class="badge ${t.status === 'open' ? 'pending' : ''}">${t.status}</span>
+        </div>`;
+      }).join('<hr class="divider"/>'));
+    }
+    box.onclick = (e) => {
+      const row = e.target.closest('[data-ticket]');
+      const nb = e.target.closest('#btn-support-new');
+      if (row) {
+        const t = r.tickets.find((x) => x.id === row.dataset.ticket);
+        if (t) renderSupportThread(t, r.isAdmin);
+      } else if (nb) {
+        renderSupportNew();
+      }
+    };
+    if (!$('#btn-support-new')) {
+      const btn = document.createElement('button');
+      btn.id = 'btn-support-new';
+      btn.className = 'btn small ghost';
+      btn.style.marginTop = '8px';
+      btn.textContent = '＋ New support request';
+      box.appendChild(btn);
+    }
+  } catch (_) { /* ignore */ }
+}
+
+function renderSupportNew() {
+  const box = $('#support-box');
+  if (!box) return;
+  setHtml(box, `
+    <div class="field"><label>Subject</label><input id="sup-subject" placeholder="e.g. My deposit was not credited" maxlength="120" /></div>
+    <div class="field"><label>Describe the problem</label><input id="sup-text" placeholder="what happened, when, amounts involved" maxlength="1000" /></div>
+    <div id="sup-error" class="error"></div>
+    <div class="row" style="gap:6px;margin-top:6px"><button id="btn-sup-send" class="btn small primary">Send request</button><button id="btn-sup-back" class="btn small ghost">Back</button></div>`);
+  $('#btn-sup-back').onclick = () => loadSupport();
+  $('#btn-sup-send').onclick = async () => {
+    const se = $('#sup-error');
+    if (se) se.textContent = '';
+    try {
+      await api('support', 'POST', { subject: $('#sup-subject').value.trim(), text: $('#sup-text').value.trim() });
+      toast('Support request sent — check Settings for the answer');
+      loadSupport();
+    } catch (e) { if (se) se.textContent = e.message; }
+  };
+}
+
+function renderSupportThread(t, isAdmin) {
+  const box = $('#support-box');
+  if (!box) return;
+  setHtml(box, `
+    <button id="btn-sup-back" class="back-choice">← All requests</button>
+    <div class="row" style="font-size:13px;margin-top:8px"><b>${esc(t.subject)}</b><span class="badge ${t.status === 'open' ? 'pending' : ''}">${t.status}</span></div>
+    <div style="margin-top:8px">${t.messages.map((m) => `
+      <div class="row" style="font-size:12px;align-items:flex-start"><span>${m.by === 'admin' ? '🛟 <b>Support</b>' : `👤 <b>@${esc(t.username)}</b>`} <span class="muted" style="font-size:10px">${new Date(m.t).toLocaleString()}</span><br>${esc(m.text)}</span></div>`).join('<hr class="divider"/>')}</div>
+    ${t.status === 'closed' ? '<p class="sub muted" style="margin-top:8px">This request is closed. Open a new one if you still need help.</p>' : `
+    <div class="field" style="margin-top:8px"><input id="sup-reply" placeholder="Write a reply…" maxlength="1000" /></div>
+    <div class="row" style="gap:6px">${isAdmin ? '<button id="btn-sup-close" class="btn small ghost">Close request</button>' : ''}<button id="btn-sup-reply" class="btn small primary">Reply</button></div>`}
+  `);
+  $('#btn-sup-back').onclick = () => loadSupport();
+  const replyBtn = $('#btn-sup-reply');
+  if (replyBtn) replyBtn.onclick = async () => {
+    try {
+      await api(`support/${t.id}`, 'POST', { text: $('#sup-reply').value.trim() });
+      t.messages.push({ by: isAdmin ? 'admin' : 'user', text: $('#sup-reply').value.trim(), t: Date.now() });
+      renderSupportThread(t, isAdmin);
+      toast('Reply sent');
+    } catch (e) { toast(e.message, true); }
+  };
+  const closeBtn = $('#btn-sup-close');
+  if (closeBtn) closeBtn.onclick = async () => {
+    try {
+      await api(`support/${t.id}/close`, 'POST', {});
+      toast('Support request closed');
+      loadSupport();
+    } catch (e) { toast(e.message, true); }
+  };
 }
 
 function renderKycBox() {
@@ -1581,7 +1713,7 @@ async function savePhone() {
 
 async function loadCryptoAssets() {
   try {
-    const r = await api('wallets');
+    const r = await api('mywallets');
     S.cryptoAssets = r.assets || [];
     S.usdUgx = r.usdUgx;
     const seg = $('#dep-asset-seg');
@@ -1625,7 +1757,7 @@ async function loadCryptoAssets() {
 
 async function loadWdCryptoAssets() {
   try {
-    const r = await api('wallets');
+    const r = await api('mywallets');
     S.cryptoAssets = r.assets || [];
     S.usdUgx = r.usdUgx;
     const seg = $('#wd-asset-seg');
@@ -1662,6 +1794,85 @@ async function submitDeposit() {
     $('#dep-usd').value = ''; $('#dep-hash').value = '';
     renderTab('wallet', true);
   } catch (e) { toast(e.message, true); }
+}
+
+async function loadWallets() {
+  const box = $('#wallets-box');
+  if (!box) return;
+  try {
+    const r = await api('mywallets');
+    if (!$('#wallets-box')) return;
+    setHtml(box, r.wallets.map((w) => `
+      <div class="row" style="font-size:13px">
+        <span>${w.active ? '🟢' : '⚪'} <b>${esc(w.name)}</b><br><span class="muted" style="font-size:11px">${w.active ? 'connected to trading' : 'parked — not connected'}</span></span>
+        <span style="text-align:right"><b>${fmt(w.balance)}</b> ${esc(S.user?.currency || 'UGX')}${w.active ? '' : `<br><button class="btn small ghost" data-connect="${esc(w.id)}" style="margin-top:4px">Connect to trading</button>`}</span>
+      </div>`).join('<hr class="divider"/>') + (r.wallets.length < r.maxWallets ? `<button id="btn-new-wallet" class="btn small ghost" style="margin-top:10px">+ Create wallet ${r.wallets.length + 1} of ${r.maxWallets}</button>` : `<div class="muted" style="font-size:11px;margin-top:8px">Maximum of ${r.maxWallets} wallets reached.</div>`));
+    box.onclick = async (e) => {
+      const b = e.target.closest('[data-connect]');
+      if (b) {
+        try {
+          const rr = await api(`mywallets/${b.dataset.connect}/connect`, 'POST', {});
+          S.user = rr.user;
+          toast(`${rr.wallet.name} is now connected to trading`);
+          refreshMe();
+          loadWallets();
+        } catch (err) { toast(err.message, true); }
+      }
+    };
+    const nb = $('#btn-new-wallet');
+    if (nb) nb.onclick = createWallet;
+  } catch (_) { /* ignore */ }
+}
+
+async function createWallet() {
+  try {
+    const r = await api('mywallets', 'POST', { name: `Wallet 2` });
+    const box = $('#wallet-phrase-box');
+    if (!box) return;
+    setHtml(box, `
+      <div class="risk-note">🔑 <b>${esc(r.wallet.name)} created.</b> These 12 words secure it — write them down now. They are shown <b>only this once</b>.</div>
+      <div class="phrase-grid" style="margin-top:8px">${r.phrase.map((w, i) => `<div class="phrase-word"><span>${i + 1}</span>${esc(w)}</div>`).join('')}</div>
+      <label class="check-row"><input type="checkbox" id="wphrase-written" /> I have written all 12 words down</label>
+      <button id="btn-wphrase-done" class="btn small primary" disabled>Done — keep my wallet</button>`);
+    $('#wphrase-written').onchange = (e) => { $('#btn-wphrase-done').disabled = !e.target.checked; };
+    $('#btn-wphrase-done').onclick = () => { setHtml(box, ''); toast('Wallet saved — connect it to trading any time'); loadWallets(); };
+  } catch (e) { toast(e.message, true); }
+}
+
+async function prepareTransfer() {
+  const to = $('#tr-to').value.trim();
+  const amount = Number($('#tr-amount').value || 0);
+  const errNote = $('#tr-note');
+  if (!to) { if (errNote) errNote.textContent = 'Enter the recipient username or email'; return; }
+  if (!(amount > 0)) { if (errNote) errNote.textContent = 'Enter an amount to send'; return; }
+  const amountUgx = Math.round(toUgx(amount));
+  try {
+    const r = await api(`mywallets/${S.user.activeWalletId}/challenge`, 'POST', {});
+    const conf = $('#tr-confirm');
+    if (!conf) return;
+    conf.classList.remove('hidden');
+    setHtml(conf, `
+      <div class="risk-note" style="margin-top:8px">🔒 Sending <b>${fmt(amountUgx)} UGX</b> to <b>${esc(to)}</b>. Enter these ${r.positions.length} words from your <b>${esc(r.walletName)}</b> phrase to confirm:</div>
+      ${r.positions.map((p, i) => `<div class="field"><label>Word #${p}</label><input id="tr-word-${i}" autocomplete="off" autocapitalize="none" placeholder="word ${p} of your phrase" /></div>`).join('')}
+      <div id="tr-error" class="error"></div>
+      <button id="btn-tr-confirm" class="btn primary" style="margin-top:0">Confirm &amp; send</button>`);
+    $('#btn-tr-confirm').onclick = async () => {
+      const words = r.positions.map((_, i) => $(`#tr-word-${i}`).value);
+      const te = $('#tr-error');
+      if (te) te.textContent = '';
+      try {
+        const rr = await api('transfer', 'POST', { to, amountUgx, challengeId: r.challengeId, words });
+        setHtml(conf, '<p class="sub green">✅ Money sent.</p>');
+        toast(`Sent ${fmt(rr.amount)} UGX to ${to}`);
+        $('#tr-to').value = '';
+        $('#tr-amount').value = '';
+        refreshMe();
+        loadWallets();
+      } catch (e) { if (te) te.textContent = e.message; }
+    };
+  } catch (e) {
+    if (errNote) errNote.textContent = e.message;
+  }
 }
 
 async function prepareWithdrawal() {
@@ -1971,41 +2182,49 @@ async function reviewWithdrawal(id, approve) {
   catch (e) { toast(e.message, true); }
 }
 
-/* ================= WELCOME SLIDES ================= */
-
-$('#w-next').onclick = () => {
-  const total = $('#w-track').children.length;
-  if (WELCOME_N < total - 1) { WELCOME_N++; renderWelcomeSlide(); }
-  else closeWelcome();
-};
-$('#w-skip').onclick = closeWelcome;
-
 /* ================= BOOT ================= */
 
-$('#btn-loc-detected').onclick = () => {
-  const code = $('#btn-loc-detected').dataset.code;
-  if (code) $('#auth-country').value = code;
-  S.locPending = null;
-  register(false);
+$('#btn-login').onclick = emailLogin;
+$('#btn-goto-register').onclick = () => showAuthStep('register');
+$('#btn-goto-phrase-login').onclick = () => showAuthStep('phrase-user');
+$('#btn-back-login').onclick = () => showAuthStep('login');
+$('#btn-back-login-2').onclick = () => showAuthStep('login');
+$('#btn-phrase-user-next').onclick = phraseLoginStart;
+$('#phrase-username').addEventListener('keydown', (e) => { if (e.key === 'Enter') phraseLoginStart(); });
+$('#auth-password').addEventListener('keydown', (e) => { if (e.key === 'Enter') emailLogin(); });
+$('#btn-forgot').onclick = () => {
+  $('#auth-error').textContent = 'Password reset is handled by support — write to us in Settings → Support once you are in, or create a new account.';
 };
-$('#btn-loc-override').onclick = () => register(true);
-
-$('#btn-login').onclick = startLogin;
 $('#btn-demo').onclick = enterDemo;
 $('#demo-pass').addEventListener('keydown', (e) => { if (e.key === 'Enter') enterDemo(); });
 $('#demo-exit').onclick = (e) => { e.preventDefault(); logout(); };
 $('#btn-register').onclick = register;
 $('#btn-verify').onclick = verifyLogin;
-$('#btn-challenge-back').onclick = () => showAuthStep('username');
-$('#btn-choice-real').onclick = () => showAuthStep('username');
+$('#btn-challenge-back').onclick = () => showAuthStep('phrase-user');
+$('#btn-choice-real').onclick = () => showAuthStep('login');
 $('#btn-choice-demo').onclick = () => showAuthStep('demo');
-$('#btn-back-choice-real').onclick = () => showAuthStep('choice');
 $('#btn-back-choice-demo').onclick = () => showAuthStep('choice');
 $('#phrase-written').onchange = (e) => { $('#btn-phrase-done').disabled = !e.target.checked; };
-$('#btn-phrase-done').onclick = () => { showAuthStep('username'); $('#auth-username').focus(); };
+$('#btn-phrase-done').onclick = async () => {
+  if (S.pendingAuth) {
+    try {
+      const r = await api('auth/login', 'POST', { email: S.pendingAuth.email, password: S.pendingAuth.password });
+      finishLogin(r);
+    } catch (e) {
+      showAuthStep('login');
+      $('#auth-email').value = S.pendingAuth.email;
+      $('#auth-error').textContent = 'Account created — log in with your email and password';
+    }
+  } else {
+    showAuthStep('login');
+  }
+};
 $('#btn-settings').onclick = () => setTab('settings');
+$('#btn-chat-send').onclick = sendChat;
+$('#chat-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendChat(); });
 document.querySelectorAll('.nav-btn').forEach((b) => b.onclick = () => setTab(b.dataset.tab));
-$('#auth-username').addEventListener('keydown', (e) => { if (e.key === 'Enter') startLogin(); });
+$('#auth-username').addEventListener('keydown', (e) => { if (e.key === 'Enter') register(); });
+$('#reg-password').addEventListener('keydown', (e) => { if (e.key === 'Enter') register(); });
 
 async function boot() {
   if ('serviceWorker' in navigator) {

@@ -1,7 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
-const { hashPassword, verifyPassword } = require('./auth');
+const { hashPassword, verifyPassword, generatePhrase, hashPhrase } = require('./auth');
 
 const STATE_PATH = process.env.AGROTRADE_STATE || require('path').join(__dirname, '..', 'data', 'state.json');
 // Optional Postgres storage (e.g. Neon). When DATABASE_URL is set, the whole
@@ -30,6 +30,7 @@ const DAILY_LOSS_LIMIT_PCT = 30;         // a user may lose at most 30% of day-s
 const MAX_POSITION_NOTIONAL_UGX = 20_000_000;
 const NEW_ACCOUNT_MAX_LEVERAGE = 2;      // accounts younger than the grace period trade at max 2x
 const MAX_LEVERAGE = 50;                 // house-wide ceiling; wipe-out move ≈ 90% / leverage
+const MAX_WALLETS = 2;                   // wallets per account; one is connected to trading
 const LEVERAGE_GRACE_HOURS = 72;
 const KYC_LIMITS_UGX = {
   0: { deposit: 50_000, withdraw: 20_000 },
@@ -288,6 +289,18 @@ class Engine {
             v.status = 'live';
           }
           if (!this.state.bots.inventoryBase) this.state.bots.inventoryBase = {};
+          // Wallet migration: every real account gets a Main wallet carrying its
+          // existing phrase; login meanwhile moves to email + password.
+          for (const u of Object.values(this.state.users)) {
+            if (u.demo || !Array.isArray(u.wallets) || !u.wallets.length) {
+              if (u.demo) continue;
+              u.wallets = [{ id: 'wl_main', name: 'Main wallet', balance: round(u.balance, 2), salt: u.salt, phraseHashes: u.phraseHashes, createdAt: u.createdAt || now() }];
+              u.activeWalletId = 'wl_main';
+            }
+            if (!u.activeWalletId || !u.wallets.some((w) => w.id === u.activeWalletId)) u.activeWalletId = u.wallets[0].id;
+          }
+          this.state.community = this.state.community || [];
+          this.state.support = this.state.support || [];
     }
   }
 
@@ -1603,6 +1616,84 @@ class Engine {
     return { user: u };
   }
 
+  // --------------------------------------------------------------------------
+  // WALLETS — every account can hold up to MAX_WALLETS wallets. Each wallet has
+  // its own 12-word phrase (shown once at creation) that confirms sending money
+  // and withdrawals. Exactly one wallet is connected to trading at a time: its
+  // balance lives in user.balance (the whole engine trades against that), while
+  // the other wallets keep their funds parked in their records here.
+  // --------------------------------------------------------------------------
+
+  touchWallet(user) {
+    if (!Array.isArray(user.wallets) || !user.wallets.length) return;
+    const w = user.wallets.find((x) => x.id === user.activeWalletId) || user.wallets[0];
+    user.activeWalletId = w.id;
+    w.balance = round(user.balance, 2);
+  }
+
+  listWallets(user) {
+    if (!Array.isArray(user.wallets)) return [];
+    return user.wallets.map((w) => ({
+      id: w.id,
+      name: w.name,
+      balance: w.id === user.activeWalletId ? round(user.balance, 2) : round(w.balance, 2),
+      active: w.id === user.activeWalletId,
+      createdAt: w.createdAt,
+    }));
+  }
+
+  createUserWallet(user, name) {
+    if (user.demo) return { error: 'Demo accounts do not use real wallets' };
+    user.wallets = user.wallets || [];
+    if (user.wallets.length >= MAX_WALLETS) return { error: `You already have the maximum of ${MAX_WALLETS} wallets` };
+    const clean = String(name || '').trim().slice(0, 24) || `Wallet ${user.wallets.length + 1}`;
+    const phrase = generatePhrase();
+    const salt = crypto.randomBytes(16).toString('hex');
+    const wallet = { id: newId('wl'), name: clean, balance: 0, salt, phraseHashes: hashPhrase(phrase, salt), createdAt: now() };
+    user.wallets.push(wallet);
+    this.audit('wallet_created', user.username, `${clean} (wallet ${user.wallets.length}/${MAX_WALLETS})`);
+    this.save();
+    return { wallet: { id: wallet.id, name: wallet.name, balance: 0, active: false }, phrase };
+  }
+
+  connectWallet(user, walletId) {
+    if (!Array.isArray(user.wallets)) return { error: 'No wallets on this account' };
+    const target = user.wallets.find((w) => w.id === walletId);
+    if (!target) return { error: 'Wallet not found' };
+    if (target.id === user.activeWalletId) return { ok: true, already: true };
+    this.touchWallet(user);
+    user.activeWalletId = target.id;
+    user.balance = round(target.balance, 2);
+    this.audit('wallet_connected', user.username, `${target.name} is now the trading wallet`);
+    this.save();
+    return { ok: true, wallet: { id: target.id, name: target.name } };
+  }
+
+  walletPhrase(user, walletId) {
+    const w = (user.wallets || []).find((x) => x.id === walletId);
+    return w || null;
+  }
+
+  // Internal user-to-user payout. Amounts are UGX internally; the sender pays
+  // from the active trading wallet, the receiver is credited on their active
+  // trading wallet. Phrase verification happens in the API layer via challenge.
+  transferToUser(fromUser, toUser, amountUgx) {
+    if (fromUser.demo || toUser.demo) return { error: 'Transfers only work between real accounts' };
+    if (!(amountUgx > 0)) return { error: 'Enter an amount to send' };
+    if (amountUgx < 500) return { error: 'Minimum transfer is 500 UGX' };
+    if (fromUser.balance < amountUgx) return { error: 'Not enough money in the connected wallet' };
+    fromUser.balance = round(fromUser.balance - amountUgx, 2);
+    toUser.balance = round(toUser.balance + amountUgx, 2);
+    this.touchWallet(fromUser);
+    this.touchWallet(toUser);
+    this.logTx(fromUser, 'transfer_out', -amountUgx, `Sent to @${toUser.username}`);
+    this.logTx(toUser, 'transfer_in', amountUgx, `Received from @${fromUser.username}`);
+    this.notifyUser(toUser, `AGROTRADE: @${fromUser.username} sent you ${amountUgx.toFixed(0)} UGX. It is in your connected wallet.`);
+    this.audit('transfer', fromUser.username, `${amountUgx.toFixed(0)} UGX -> @${toUser.username}`);
+    this.save();
+    return { ok: true, amount: round(amountUgx, 2) };
+  }
+
   autoPayStatus() {
     return { configured: require('./exchange').autoPayConfigured(), exchange: 'Binance' };
   }
@@ -2339,6 +2430,7 @@ module.exports = {
   MARKET_SEEDS,
   KYC_MAX_ATTEMPTS,
   KYC_RETRY_FEE_UGX,
+  MAX_WALLETS,
   VAULTS,
   TRADING_FEE_BPS,
   LP_FEE_BPS,

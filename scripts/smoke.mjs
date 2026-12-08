@@ -21,6 +21,12 @@ async function loginAs(username, phrase) {
   return r.token;
 }
 
+async function loginEmail(email, password) {
+  const r = await j('/auth/login', 'POST', { email, password });
+  if (r.error) throw new Error('email login failed: ' + r.error);
+  return r.token;
+}
+
 // --- config: countries and currencies ---
 const cfg = await j('/config');
 if (!cfg.countries?.some((c) => c.code === 'UG' && c.currency === 'UGX')) throw new Error('config must list Uganda/UGX');
@@ -29,44 +35,49 @@ if (!cfg.autoPrices || typeof cfg.autoPrices.enabled !== 'boolean') throw new Er
 console.log('config ok:', cfg.countries.length, 'countries,', Object.keys(cfg.timezones).length, 'timezones, autoPrices', cfg.autoPrices.enabled);
 
 // --- registration: country + location verification ---
-const reg = await j('/auth/register', 'POST', { username: 'joseph', country: 'UG', tz: 'Africa/Kampala' });
+const reg = await j('/auth/register', 'POST', { username: 'joseph', email: 'joseph@example.com', password: 'harvest1234', country: 'UG', tz: 'Africa/Kampala' });
 if (reg.error) throw new Error('register: ' + reg.error);
-if (!Array.isArray(reg.phrase) || reg.phrase.length !== 12) throw new Error('phrase must have 12 words');
+if (!Array.isArray(reg.phrase) || reg.phrase.length !== 12) throw new Error('wallet phrase must have 12 words');
+if (!reg.walletId || reg.walletId !== 'wl_main') throw new Error('registration must create the Main wallet, got ' + JSON.stringify(reg.walletId));
 if (reg.currency !== 'UGX' || reg.locStatus !== 'verified') throw new Error('UG registration should be UGX + verified, got ' + reg.currency + '/' + reg.locStatus);
 const USER_PHRASE = reg.phrase;
-console.log('registered; phrase issued once:', reg.phrase.join(' '), '... currency:', reg.currency, 'loc:', reg.locStatus, 'via', reg.locSource);
+const USER_EMAIL = 'joseph@example.com';
+const USER_PASS = 'harvest1234';
+console.log('registered; Main wallet phrase issued once:', reg.phrase.join(' '), '... currency:', reg.currency, 'loc:', reg.locStatus, 'via', reg.locSource);
 
 // location mismatch is blocked until overridden
 {
-  const mis = await j('/auth/register', 'POST', { username: 'mismatchuser', country: 'UG', tz: 'America/New_York' });
+  const mis = await j('/auth/register', 'POST', { username: 'mismatchuser', email: 'mismatch@example.com', password: 'harvest1234', country: 'UG', tz: 'America/New_York' });
   if (!mis.detectedCode || mis.detectedCode !== 'US') throw new Error('mismatch should return detected country, got ' + JSON.stringify(mis));
-  const ov = await j('/auth/register', 'POST', { username: 'mismatchuser', country: 'UG', tz: 'America/New_York', override: true });
+  const ov = await j('/auth/register', 'POST', { username: 'mismatchuser', email: 'mismatch@example.com', password: 'harvest1234', country: 'UG', tz: 'America/New_York', override: true });
   if (ov.error || ov.locStatus !== 'overridden') throw new Error('override registration failed: ' + JSON.stringify(ov));
   console.log('location mismatch blocked, then override allowed:', ov.currency, ov.locStatus);
-  const gps = await j('/auth/register', 'POST', { username: 'gpsuser', country: 'KE', lat: -1.29, lon: 36.82, tz: 'Africa/Nairobi' });
+  const gps = await j('/auth/register', 'POST', { username: 'gpsuser', email: 'gps@example.com', password: 'harvest1234', country: 'KE', lat: -1.29, lon: 36.82, tz: 'Africa/Nairobi' });
   if (gps.error || gps.currency !== 'KES' || gps.locStatus !== 'verified') throw new Error('GPS-verified KES registration failed: ' + JSON.stringify(gps));
   console.log('GPS verification ok:', gps.currency, gps.locStatus, 'via', gps.locSource);
 }
 
 // /me carries currency
 {
-  const t0 = await loginAs('joseph', USER_PHRASE);
+  const t0 = await loginEmail(USER_EMAIL, USER_PASS);
   const me = await j('/me', 'GET', null, t0);
   if (me.user.currency !== 'UGX' || me.user.country !== 'UG') throw new Error('me must carry country/currency');
+  if (!me.user.wallets || me.user.wallets.length !== 1 || !me.user.wallets[0].active) throw new Error('new account must have 1 active Main wallet');
 }
-console.log('me carries country/currency ok');
+console.log('email login + Main wallet ok');
 
-// wrong words must fail
+// duplicate email / bad credentials must fail
 {
-  const ch = await j('/auth/challenge', 'POST', { username: 'joseph' });
-  const bad = await j('/auth/login', 'POST', { username: 'joseph', challengeId: ch.challengeId, words: ch.positions.map(() => 'wrong') });
-  if (!bad.error) throw new Error('wrong words must not log in');
-  console.log('wrong words rejected:', bad.error);
+  const dup = await j('/auth/register', 'POST', { username: 'joseph2', email: USER_EMAIL, password: 'harvest1234', country: 'UG' });
+  if (!dup.error || !/already has an account/.test(dup.error)) throw new Error('duplicate email must be blocked, got ' + JSON.stringify(dup));
+  const badpw = await j('/auth/login', 'POST', { email: USER_EMAIL, password: 'wrong-password' });
+  if (!badpw.error) throw new Error('wrong password must not log in');
+  console.log('duplicate email + wrong password rejected:', badpw.error);
 }
 
-// correct sampled words log in
-let T = await loginAs('joseph', USER_PHRASE);
-console.log('phrase login ok');
+// phrase login still works for phrase accounts (admin)
+let T = await loginEmail(USER_EMAIL, USER_PASS);
+console.log('email login ok');
 const A = await loginAs('admin', ADMIN_PHRASE);
 console.log('admin phrase login ok');
 
@@ -102,9 +113,9 @@ console.log('market forced open for tests');
 
 // ---- KYC liveness: 3 failed attempts -> payment required -> fee resets attempts ----
 {
-  const reg2 = await j('/auth/register', 'POST', { username: 'kycfail', country: 'UG', tz: 'Africa/Kampala' });
+  const reg2 = await j('/auth/register', 'POST', { username: 'kycfail', email: 'kycfail@example.com', password: 'harvest1234', country: 'UG', tz: 'Africa/Kampala' });
   if (reg2.error) throw new Error('kycfail register failed: ' + reg2.error);
-  const F = await loginAs('kycfail', reg2.phrase);
+  const F = await loginEmail('kycfail@example.com', 'harvest1234');
   const dep = await j('/deposits', 'POST', { method: 'crypto', asset: 'USDT-BEP20', amountUsd: 10, txHash: 'SMOKEKYCFEEDEP01' }, F);
   if (dep.error) throw new Error('kycfail deposit failed: ' + dep.error);
   const dl = await j('/admin/deposits', 'GET', null, A);
@@ -137,6 +148,77 @@ const dlist = await j('/admin/deposits', 'GET', null, A);
 const dep = dlist.deposits.find((d) => d.status === 'pending');
 await j(`/admin/deposits/${dep.id}/review`, 'POST', { approve: true }, A);
 console.log('deposit approved, balance =', (await j('/me', 'GET', null, T)).user.balance);
+
+// ---- wallets: cap of 2, connect switches the trading balance both ways ----
+{
+  const wl = await j('/mywallets', 'GET', null, T);
+  if (wl.wallets.length !== 1 || !wl.wallets[0].active) throw new Error('account must start with 1 active Main wallet');
+  const w2 = await j('/mywallets', 'POST', { name: 'Savings' }, T);
+  if (!Array.isArray(w2.phrase) || w2.phrase.length !== 12) throw new Error('2nd wallet must issue a 12-word phrase');
+  const cap = await j('/mywallets', 'POST', { name: 'Third' }, T);
+  if (!cap.error || !/maximum of 2/i.test(cap.error)) throw new Error('wallet cap of 2 must be enforced, got ' + JSON.stringify(cap));
+  const balBefore = (await j('/me', 'GET', null, T)).user.balance;
+  const conn = await j(`/mywallets/${w2.wallet.id}/connect`, 'POST', {}, T);
+  if (conn.error) throw new Error('connect failed: ' + conn.error);
+  const me2 = (await j('/me', 'GET', null, T)).user;
+  if (me2.balance !== 0) throw new Error('connecting the empty 2nd wallet must set the trading balance to 0, got ' + me2.balance);
+  const back = await j('/mywallets/wl_main/connect', 'POST', {}, T);
+  if (back.error) throw new Error('connect back failed: ' + back.error);
+  const balAfter = (await j('/me', 'GET', null, T)).user.balance;
+  if (balAfter !== balBefore) throw new Error('switching back to Main must restore the trading balance, ' + balBefore + ' -> ' + balAfter);
+  console.log('wallets: cap 2 enforced, connect switches trading balance both ways ok');
+}
+
+// ---- transfer: phrase-confirmed user-to-user payout ----
+{
+  const reg3 = await j('/auth/register', 'POST', { username: 'receiver', email: 'receiver@example.com', password: 'harvest1234', country: 'UG', tz: 'Africa/Kampala' });
+  if (reg3.error) throw new Error('receiver register failed: ' + reg3.error);
+  const R = await loginEmail('receiver@example.com', 'harvest1234');
+  const before = (await j('/me', 'GET', null, R)).user.balance;
+  const ch = await j('/mywallets/wl_main/challenge', 'POST', {}, T);
+  if (!ch.challengeId || !ch.positions) throw new Error('transfer challenge failed: ' + JSON.stringify(ch));
+  const badWords = await j('/transfer', 'POST', { to: '@receiver', amountUgx: 50_000, challengeId: ch.challengeId, words: ch.positions.map(() => 'nope') }, T);
+  if (!badWords.error) throw new Error('transfer with wrong words must fail');
+  const ch2 = await j('/mywallets/wl_main/challenge', 'POST', {}, T);
+  const tr = await j('/transfer', 'POST', { to: 'receiver', amountUgx: 50_000, challengeId: ch2.challengeId, words: ch2.positions.map((p) => USER_PHRASE[p - 1]) }, T);
+  if (tr.error) throw new Error('transfer failed: ' + tr.error);
+  const after = (await j('/me', 'GET', null, R)).user.balance;
+  if (after - before !== 50_000) throw new Error('recipient must be credited exactly, got ' + (after - before));
+  const rme = (await j('/me', 'GET', null, R)).user;
+  if (rme.txs[0].type !== 'transfer_in') throw new Error('recipient must see a transfer_in tx, got ' + rme.txs[0].type);
+  const self = await j('/transfer', 'POST', { to: 'joseph', amountUgx: 1000, challengeId: (await j('/mywallets/wl_main/challenge', 'POST', {}, T)).challengeId, words: ['a', 'b', 'c'] }, T);
+  if (!self.error) throw new Error('sending to yourself must be blocked');
+  console.log('transfer: phrase-confirmed payout, exact credit, wrong-words + self-send guards ok');
+}
+
+// ---- community chat ----
+{
+  const post = await j('/community', 'POST', { text: 'Hello traders! Maize looking strong today.' }, T);
+  if (post.error) throw new Error('community post failed: ' + post.error);
+  const list = await j('/community', 'GET', null, T);
+  if (!list.messages.some((mm) => mm.username === 'joseph' && /strong/.test(mm.text))) throw new Error('community message must be listed');
+  const noText = await j('/community', 'POST', { text: '   ' }, T);
+  if (!noText.error) throw new Error('empty messages must be rejected');
+  console.log('community: post + list + validation ok');
+}
+
+// ---- support: user creates -> user replies -> admin replies -> admin closes ----
+{
+  const t1 = await j('/support', 'POST', { subject: 'My deposit is missing', text: 'I sent 50 USDT an hour ago.' }, T);
+  if (t1.error || !t1.ticket.id) throw new Error('support create failed: ' + JSON.stringify(t1));
+  const reply = await j(`/support/${t1.ticket.id}`, 'POST', { text: 'Any update?' }, T);
+  if (reply.error) throw new Error('user reply failed: ' + reply.error);
+  const adminReply = await j(`/support/${t1.ticket.id}`, 'POST', { text: 'We found it — crediting now.' }, A);
+  if (adminReply.error) throw new Error('admin reply failed: ' + adminReply.error);
+  if (adminReply.ticket.messages[adminReply.ticket.messages.length - 1].by !== 'admin') throw new Error('admin reply must be tagged admin');
+  const close = await j(`/support/${t1.ticket.id}/close`, 'POST', {}, A);
+  if (close.error || close.ticket.status !== 'closed') throw new Error('admin close failed: ' + JSON.stringify(close));
+  const late = await j(`/support/${t1.ticket.id}`, 'POST', { text: 'hello?' }, T);
+  if (!late.error) throw new Error('closed tickets must reject new messages');
+  const userClose = await j(`/support/${t1.ticket.id}/close`, 'POST', {}, T);
+  if (!userClose.error) throw new Error('only the operator may close a request');
+  console.log('support: create -> user reply -> admin reply -> admin close -> closed locked ok');
+}
 
 // trading vs house
 const px = m.markets.find((x) => x.id === 'MAIZE-BEANS').priceUgx;
@@ -239,9 +321,9 @@ const trade = me.user.positions.find((p) => p.tag === 'trade');
 const close = await j(`/positions/${trade.id}/close`, 'POST', null, T);
 console.log('closed trade vs house, pnl', close.result.pnl, 'equity', close.result.equity);
 
-// relogin with a fresh challenge to prove repeatability
-T = await loginAs('joseph', USER_PHRASE);
-console.log('re-login with fresh sample ok');
+// relogin to prove repeat logins work
+T = await loginEmail(USER_EMAIL, USER_PASS);
+console.log('re-login ok');
 
 // ---- reference (oracle) prices + drift band ----
 {
@@ -323,9 +405,9 @@ console.log('re-login with fresh sample ok');
 {
   const refCode = (await j('/me', 'GET', null, T)).user.refCode;
   const balBefore = (await j('/admin/watchtower', 'GET', null, A)).treasury.balanceUgx;
-  const reg2 = await j('/auth/register', 'POST', { username: 'friend', country: 'UG', tz: 'Africa/Kampala', refCode });
+  const reg2 = await j('/auth/register', 'POST', { username: 'friend', email: 'friend@example.com', password: 'harvest1234', country: 'UG', tz: 'Africa/Kampala', refCode });
   if (reg2.error) throw new Error('referred register failed: ' + reg2.error);
-  const friendToken = await loginAs('friend', reg2.phrase);
+  const friendToken = await loginEmail('friend@example.com', 'harvest1234');
   const fme = await j('/me', 'GET', null, friendToken);
   if (fme.user.balance !== 2000) throw new Error('referee bonus must be 2000, got ' + fme.user.balance);
   const jme = await j('/me', 'GET', null, T);
@@ -373,9 +455,9 @@ console.log('re-login with fresh sample ok');
   const w = await j('/wallets', 'GET', null, T);
   if (!w.assets?.some((a) => a.id === 'USDT-BEP20' && a.address)) throw new Error('wallets must expose BEP20 address');
   if (typeof w.usdUgx !== 'number') throw new Error('wallets must expose usdUgx');
-  const creg = await j('/auth/register', 'POST', { username: 'cryptouser', country: 'UG', tz: 'Africa/Kampala' });
+  const creg = await j('/auth/register', 'POST', { username: 'cryptouser', email: 'cryptouser@example.com', password: 'harvest1234', country: 'UG', tz: 'Africa/Kampala' });
   if (creg.error) throw new Error('cryptouser register failed: ' + creg.error);
-  const CT = await loginAs('cryptouser', creg.phrase);
+  const CT = await loginEmail('cryptouser@example.com', 'harvest1234');
   const balBefore = (await j('/me', 'GET', null, CT)).user.balance;
   const cd = await j('/deposits', 'POST', { method: 'crypto', asset: 'USDT-BEP20', amountUsd: 5, txHash: 'SMOKEFAKETXHASH0001' }, CT);
   if (cd.error) throw new Error('crypto deposit failed: ' + cd.error);
@@ -465,7 +547,7 @@ console.log('re-login with fresh sample ok');
 
 // ---- security: sessions list + sign out all other devices ----
 {
-  const T2 = await loginAs('joseph', USER_PHRASE);
+  const T2 = await loginEmail(USER_EMAIL, USER_PASS);
   const sess = await j('/auth/sessions', 'GET', null, T2);
   if (!sess.sessions || sess.sessions.length < 2) throw new Error('two logins must produce two sessions');
   if (!sess.sessions.some((x) => x.current)) throw new Error('current device must be marked');
