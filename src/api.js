@@ -127,9 +127,10 @@ class Api {
     return { ok: true, challenge: c, user };
   }
 
-  issueToken(user) {
+  issueToken(user, req) {
     const token = crypto.randomBytes(24).toString('hex');
     this.s().tokens[token] = user;
+    if (req) this.engine.recordSession(token, user.id, req.headers['user-agent'], this.ip(req));
     this.engine.save();
     return token;
   }
@@ -264,7 +265,7 @@ class Api {
       const r = this.verifyChallenge(body.challengeId, body.words, 'login');
       if (r.error) return this.bad(r.error, 401);
       if (!r.user || r.user.username !== username) return this.bad('Incorrect words — check your phrase and try again', 401);
-      const token = this.issueToken(r.user);
+      const token = this.issueToken(r.user, req);
       return this.ok({ token, user: publicUser(r.user) });
     }
 
@@ -275,7 +276,7 @@ class Api {
       }
       const r = this.engine.loginDemo(body.username, body.password);
       if (r.error) return this.bad(r.error);
-      const token = this.issueToken(r.user);
+      const token = this.issueToken(r.user, req);
       return this.ok({ token, user: publicUser(r.user) });
     }
 
@@ -396,8 +397,56 @@ class Api {
 
     // ----- swap -----
     if (method === 'POST' && path === '/api/swap' && me) {
-      const r = this.engine.simpleSwap(me, body.pair, body.direction, body.amountUgx);
+      const r = this.engine.simpleSwap(me, body.pair, body.direction, body.amountUgx, { maxSlippagePct: body.maxSlippagePct });
       return r.error ? this.bad(r.error) : this.ok({ user: publicUser(me), result: r });
+    }
+    if (method === 'POST' && path === '/api/swap/quote' && me) {
+      const q = this.engine.swapQuote(body.direction, body.pair, body.amountUgx);
+      return q.error ? this.bad(q.error) : this.ok(q);
+    }
+
+    // ----- price protection (floor/cap) -----
+    if (method === 'POST' && path === '/api/protect/quote' && me) {
+      const q = this.engine.protectQuote(body);
+      return q.error ? this.bad(q.error) : this.ok(q);
+    }
+    if (method === 'POST' && path === '/api/protect/buy' && me) {
+      const r = this.engine.protectBuy(me, body);
+      return r.error ? this.bad(r.error) : this.ok({ protection: r.protection, user: publicUser(me) });
+    }
+    if (method === 'GET' && path === '/api/protect' && me) {
+      return this.ok({ protections: s.protections.filter((p) => p.userId === me.id) });
+    }
+
+    // ----- smart orders (immediate + patient) -----
+    if (method === 'POST' && path === '/api/intents/preview' && me) {
+      const r = this.engine.previewIntent(body);
+      return r.error ? this.bad(r.error) : this.ok(r);
+    }
+    if (method === 'POST' && path === '/api/intents/execute' && me) {
+      const r = this.engine.executeIntent(me, body);
+      return r.error ? this.bad(r.error) : this.ok({ result: r, user: publicUser(me) });
+    }
+    if (method === 'POST' && path === '/api/intents' && me) {
+      const r = this.engine.createPatientIntent(me, body);
+      return r.error ? this.bad(r.error) : this.ok({ intent: r.intent });
+    }
+    if (method === 'GET' && path === '/api/intents' && me) {
+      return this.ok({ intents: s.intents.filter((x) => x.userId === me.id) });
+    }
+    if (method === 'POST' && seg[1] === 'intents' && seg[2] && seg[3] === 'cancel' && me) {
+      const r = this.engine.cancelIntent(me, seg[2]);
+      return r.error ? this.bad(r.error) : this.ok({ intent: r.intent });
+    }
+
+    // ----- security: sessions -----
+    if (method === 'GET' && path === '/api/auth/sessions' && me) {
+      const auth = (req.headers.authorization || '').replace('Bearer ', '');
+      return this.ok({ sessions: this.engine.listSessions(me.id, auth) });
+    }
+    if (method === 'POST' && path === '/api/auth/sessions/signout-all' && me) {
+      const auth = (req.headers.authorization || '').replace('Bearer ', '');
+      return this.ok(this.engine.signOutAllSessions(me.id, auth));
     }
 
     // ----- deposits -----
