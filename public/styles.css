@@ -328,9 +328,9 @@ input[type=number]::-webkit-outer-spin-button, input[type=number]::-webkit-inner
 .bank-label { font-size: 10px; letter-spacing: 1.4px; text-transform: uppercase; opacity: .75; }
 .eye-btn { background: none; border: none; color: #fff; opacity: .8; cursor: pointer; padding: 4px; font-family: inherit; }
 .eye-btn .ic { width: 20px; height: 20px; }
-.card-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
-.card-action { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 4px; border-radius: 10px; border: 1px solid rgba(255,255,255,.32); background: rgba(255,255,255,.12); color: #fff; font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
-.card-action .ic { width: 16px; height: 16px; }
+.card-actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+.card-action { display: flex; align-items: center; justify-content: center; gap: 4px; padding: 10px 2px; border-radius: 10px; border: 1px solid rgba(255,255,255,.32); background: rgba(255,255,255,.12); color: #fff; font-family: inherit; cursor: pointer; }
+.card-action .ic { width: 22px; height: 22px; }
 .card-action:active { background: rgba(255,255,255,.24); }
 .action-pill.full { grid-template-columns: none; flex-direction: row; justify-content: center; gap: 8px; }
 .bank-balance { font-size: 32px; font-weight: 700; letter-spacing: .3px; margin-top: 12px; }
