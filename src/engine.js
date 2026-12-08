@@ -1994,7 +1994,7 @@ class Engine {
     const lpFee = round(notional * LP_FEE_BPS / 10_000, 2);
     const equity = round(pos.margin + pnl - treasuryFee - lpFee, 2);
     w.positions.splice(idx, 1);
-    w.balance = round(w.balance + pos.margin + equity, 2);
+    w.balance = round(w.balance + equity, 2);
     this.logTx(user, 'paper_close', equity, `PRACTICE closed ${pos.side} ${pos.pair} PnL ${pnl >= 0 ? '+' : ''}${pnl.toFixed(0)} UGX`, { pnl: round(pnl, 2), pair: pos.pair, paper: true });
     this.save();
     return { ok: true, pnl: round(pnl, 2), equity };

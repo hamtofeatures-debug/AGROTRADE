@@ -1,4 +1,4 @@
-const CACHE = 'agrotrade-v13';
+const CACHE = 'agrotrade-v14';
 const ASSETS = ['/', '/styles.css', '/app.js', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (e) => {
