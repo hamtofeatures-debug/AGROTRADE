@@ -386,7 +386,7 @@ function viewMarkets(el, isUpdate) {
         ${cropIcon(m.base)}
         <div style="flex:1">
           <div class="market-name">${m.base} / ${m.quote}</div>
-          <div class="market-sub">${m.shock ? '⚡ shock move' : 'biggest 24h move'}</div>
+          <div class="market-sub">${m.shock ? '⚡' : 'biggest 24h move'}</div>
         </div>
         <div class="market-price">
           <div class="p"></div>
@@ -430,7 +430,7 @@ function updateMarketRow(row, m, withSub = true) {
   const cls = chg >= 0 ? 'up' : 'down';
   const sig = chg >= 0 ? '▲' : '▼';
   if (withSub) {
-    const sub = `vol ${fmt(m.volume24h)} UGX/24h • spread ${m.spreadBps} bps${m.shock ? ` • <span class="red">⚡ shock ${m.shock.pct > 0 ? '+' : ''}${m.shock.pct}%</span>` : ''}${S.autoPrices && S.autoPrices.enabled && !S.autoPrices.offline ? ' • <span class="green">🌍 auto</span>' : ''}`;
+    const sub = `vol ${fmt(m.volume24h)} UGX/24h • spread ${m.spreadBps} bps${m.shock ? ` • <span class="red">⚡ ${m.shock.pct > 0 ? '+' : ''}${m.shock.pct}%</span>` : ''}${S.autoPrices && S.autoPrices.enabled && !S.autoPrices.offline ? ' • <span class="green">🌍 auto</span>' : ''}`;
     setHtml(row.querySelector('.market-sub'), sub);
   }
   const p = row.querySelector('.p');
