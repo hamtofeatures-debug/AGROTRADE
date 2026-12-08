@@ -24,7 +24,7 @@ const S = {
   orderType: 'market',
   pendingChallenge: null, // { challengeId, positions, username }
   countries: [],
-  locPending: null, // { username, country, lat, lon, tz }
+  geo: null, // { latitude, longitude } from the browser, fetched in the background
   timers: [],
 };
 
@@ -98,10 +98,18 @@ function getPosition(ms = 6000) {
   });
 }
 
+function primeLocation() {
+  if (S._locBusy || S.geo) return;
+  S._locBusy = true;
+  getPosition(8000).then((pos) => { S.geo = pos; }).catch(() => {}).finally(() => { S._locBusy = false; });
+}
+
 let apiBusy = false;
 async function api(path, method = 'GET', body) {
   if (method !== 'GET' && apiBusy) throw Object.assign(new Error('Please wait — finishing the previous action'), { busy: true });
   if (method !== 'GET') apiBusy = true;
+  const ctrl = new AbortController();
+  const tmr = setTimeout(() => ctrl.abort(), 15000);
   try {
   const res = await fetch(`/api/${path}`, {
     method,
@@ -110,11 +118,22 @@ async function api(path, method = 'GET', body) {
       ...(S.token ? { Authorization: `Bearer ${S.token}` } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
+    signal: ctrl.signal,
   });
   const json = await res.json();
   if (!res.ok) throw Object.assign(new Error(json.error || 'Request failed'), { json });
   return json;
-  } finally { if (method !== 'GET') apiBusy = false; }
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error('Connection timed out — check your internet and try again');
+    throw e;
+  } finally { clearTimeout(tmr); if (method !== 'GET') apiBusy = false; }
+}
+
+function busyBtn(btn, on) {
+  if (!btn) return;
+  btn.disabled = on;
+  if (on) { btn.dataset.label = btn.textContent; btn.textContent = 'Please wait…'; }
+  else if (btn.dataset.label) btn.textContent = btn.dataset.label;
 }
 
 function toast(msg, isErr = false) {
@@ -142,7 +161,7 @@ function showAuthStep(step) {
   const pu = $('#phrase-user-error');
   if (pu) pu.textContent = '';
   if (step === 'login') $('#auth-email').focus();
-  if (step === 'register') $('#auth-username').focus();
+  if (step === 'register') { $('#auth-username').focus(); primeLocation(); }
 }
 
 async function register(override = false, silentCountry = null) {
@@ -155,22 +174,16 @@ async function register(override = false, silentCountry = null) {
     $('#auth-error').textContent = 'You must accept the Terms & Conditions and confirm you understand the risks before creating an account';
     return;
   }
-  if (!S.locPending || S.locPending.username !== username || S.locPending.country !== $('#auth-country').value) {
-    S.locPending = { username, country: $('#auth-country').value, lat: null, lon: null };
-    try {
-      const pos = await getPosition();
-      S.locPending.lat = pos.latitude;
-      S.locPending.lon = pos.longitude;
-    } catch (_) { /* fall back to timezone check */ }
-  }
+  primeLocation();
+  busyBtn($('#btn-register'), true);
   try {
     const r = await api('auth/register', 'POST', {
       username,
       email,
       password,
-      country: S.locPending.country,
-      lat: S.locPending.lat,
-      lon: S.locPending.lon,
+      country: $('#auth-country').value,
+      lat: S.geo ? S.geo.latitude : null,
+      lon: S.geo ? S.geo.longitude : null,
       tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
       refCode: $('#auth-ref') ? $('#auth-ref').value.trim().toUpperCase() : '',
       override,
@@ -191,7 +204,7 @@ async function register(override = false, silentCountry = null) {
     } else {
       $('#auth-error').textContent = e.message;
     }
-  }
+  } finally { busyBtn($('#btn-register'), false); }
 }
 
 async function emailLogin() {
@@ -199,12 +212,13 @@ async function emailLogin() {
   const password = $('#auth-password').value;
   $('#auth-error').textContent = '';
   if (!email || !password) { $('#auth-error').textContent = 'Enter your email and password'; return; }
+  busyBtn($('#btn-login'), true);
   try {
     const r = await api('auth/login', 'POST', { email, password });
     finishLogin(r);
   } catch (e) {
     $('#auth-error').textContent = e.message;
-  }
+  } finally { busyBtn($('#btn-login'), false); }
 }
 
 function finishLogin(r) {
@@ -260,6 +274,7 @@ async function enterDemo() {
   const user = $('#demo-user').value.trim().toLowerCase();
   const pass = $('#demo-pass').value;
   $('#demo-error').textContent = '';
+  busyBtn($('#btn-demo'), true);
   try {
     const r = await api('auth/demo', 'POST', { username: user, password: pass });
     S.token = r.token;
@@ -272,7 +287,7 @@ async function enterDemo() {
     enterApp();
   } catch (e) {
     $('#demo-error').textContent = e.message;
-  }
+  } finally { busyBtn($('#btn-demo'), false); }
 }
 
 async function refreshMe() {
