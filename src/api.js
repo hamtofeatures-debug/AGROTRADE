@@ -290,8 +290,9 @@ class Api {
       if (!this.rateLimit(`login:${this.ip(req)}`, 20, 3600_000)) {
         return { status: 429, json: { error: 'Too many attempts — try again later' } };
       }
-      const email = String(body.email || '').trim().toLowerCase();
-      const user = Object.values(s.users).find((u) => u.email === email && !u.demo);
+      const handle = String(body.email || '').trim().toLowerCase();
+      const byEmail = handle.includes('@');
+      const user = Object.values(s.users).find((u) => !u.demo && (byEmail ? u.email === handle : u.username === handle));
       if (!user || !user.passwordHash || !verifyPassword(String(body.password || ''), user.passwordSalt, user.passwordHash)) {
         return this.bad('Wrong email or password', 401);
       }

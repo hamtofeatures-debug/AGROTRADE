@@ -145,12 +145,11 @@ function showAuthStep(step) {
   if (step === 'register') $('#auth-username').focus();
 }
 
-async function register(override = false) {
+async function register(override = false, silentCountry = null) {
   const username = $('#auth-username').value.trim();
   const email = $('#reg-email').value.trim();
   const password = $('#reg-password').value;
   $('#auth-error').textContent = '';
-  $('#loc-mismatch').classList.add('hidden');
   if (!email || !password) { $('#auth-error').textContent = 'Enter your email and a password (min 8 characters)'; return; }
   if (!$('#terms-accepted').checked) {
     $('#auth-error').textContent = 'You must accept the Terms & Conditions and confirm you understand the risks before creating an account';
@@ -185,13 +184,10 @@ async function register(override = false) {
     $('#btn-phrase-done').textContent = 'Continue to my account';
     showAuthStep('phrase');
     $('#reg-password').value = '';
-    toast(`Account in ${r.currency} (${r.country}) — location ${r.locStatus === 'verified' ? 'verified via ' + r.locSource : r.locStatus}`);
+    toast(`Account ready — wallet in ${r.currency}`);
   } catch (e) {
-    if (e.json?.detectedCode) {
-      $('#loc-mismatch-msg').textContent = `📍 ${e.message}`;
-      $('#btn-loc-detected').textContent = `Use detected: ${e.json.detectedName}`;
-      $('#btn-loc-detected').dataset.code = e.json.detectedCode;
-      $('#loc-mismatch').classList.remove('hidden');
+    if (e.json?.detectedCode && !silentCountry) {
+      await register(true, e.json.detectedCode);
     } else {
       $('#auth-error').textContent = e.message;
     }
@@ -343,37 +339,6 @@ function enterApp() {
   refreshMe();
   refreshMarkets();
   setTab('markets');
-  showWelcome();
-}
-
-let WELCOME_N = 0;
-function showWelcome() {
-  const box = $('#welcome');
-  if (!box) return;
-  WELCOME_N = 0;
-  renderWelcomeSlide();
-  box.classList.remove('hidden');
-}
-
-function renderWelcomeSlide() {
-  const track = $('#w-track'), dots = $('#w-dots'), next = $('#w-next');
-  const total = track.children.length;
-  track.style.transform = `translateX(-${WELCOME_N * 100}%)`;
-  dots.innerHTML = Array.from({ length: total }, (_, i) => `<span class="${i === WELCOME_N ? 'on' : ''}"></span>`).join('');
-  next.textContent = WELCOME_N === total - 1 ? 'I understand — start trading' : 'Next';
-  [...track.children].forEach((s, i) => {
-    if (i === WELCOME_N) {
-      [...s.children].forEach((el) => {
-        el.style.animation = 'none';
-        void el.offsetWidth;
-        el.style.animation = '';
-      });
-    }
-  });
-}
-
-function closeWelcome() {
-  $('#welcome').classList.add('hidden');
 }
 
 function setTab(tab) {
@@ -398,7 +363,6 @@ function viewMarkets(el, isUpdate) {
       ? '<div class="card"><h3>Commodity reference prices</h3><div id="commodity-list" class="muted"></div></div>'
       : '';
     el.innerHTML = `
-      <div class="card risk-note">⚠️ <b>Risk warning:</b> trading commodity prices is high-risk. You can lose some or <b>all</b> of your funds.</div>
       <div class="card" id="movers-card"><h3>🔥 Top movers (24h)</h3><div id="movers-list" class="muted"></div></div>
       <div class="card" id="markets-card"><h3>Markets</h3>
         <input id="mk-search" autocomplete="off" placeholder="Search markets…" style="width:100%;margin-bottom:8px" />
@@ -563,7 +527,6 @@ function viewTrade(el, isUpdate) {
         <div class="field"><label>Stop-loss price (UGX, optional)</label><input id="t-sl" type="number" step="any" placeholder="auto for market orders" /></div>
         <div class="field"><label>Take-profit price (UGX, optional)</label><input id="t-tp" type="number" step="any" /></div>
         <button id="btn-submit-order" class="btn primary">Place order</button>
-        <div class="risk-note">⚠️ Trading is risky — you can lose your entire margin. At high leverage even a small move against you wipes the position (50x ≈ 1.8% move, 20x ≈ 4.5%, 10x ≈ 9%). By placing orders you accept the Terms &amp; Conditions.</div>
       </div>
       <div class="card"><h3 id="pos-list-title">Open positions</h3><div id="pos-list"></div></div>
       <div class="card"><h3>Pending orders</h3><div id="order-list"></div></div>`;
@@ -776,13 +739,9 @@ function drawMainChart() {
   const closes = cs.map((c) => c.c);
 
   ctx.strokeStyle = cssVar('--line');
-  ctx.fillStyle = cssVar('--muted');
-  ctx.font = '10px monospace';
   for (let i = 0; i <= 4; i++) {
-    const p = lo + (range * i) / 4;
-    const yy = y(p);
+    const yy = y(lo + (range * i) / 4);
     ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(w, yy); ctx.stroke();
-    ctx.fillText(fmt(p), 4, yy - 3);
   }
 
   cs.forEach((c, i) => {
@@ -821,11 +780,9 @@ function drawMainChart() {
   ctx.strokeStyle = cssVar('--line');
   ctx.strokeRect(0, subTop, w, sh);
   if (ind === 'RSI') {
-    ctx.fillStyle = cssVar('--muted');
     [30, 70].forEach((l2) => {
       const yy = subTop + sh - (l2 / 100) * sh;
       ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(w, yy); ctx.stroke();
-      ctx.fillText(String(l2), 4, yy - 2);
     });
     path(rsiSeries(closes), cssVar('--green') || '#22c55e', (v) => subTop + sh - (v / 100) * sh);
   } else {
@@ -1302,8 +1259,7 @@ function viewSettings(el, isUpdate) {
       <div class="card"><h3>Help &amp; support</h3><div id="faq-box"></div></div>
       <div class="card"><h3>About AGROTRADE</h3>
         <p class="sub">AGROTRADE is a mobile-first, cash-settled price-trading venue for African agricultural commodities — maize, beans, coffee, rice and soybeans. No goods are delivered; you trade price movements only, against an automated market-making house, in your local currency.</p>
-        <p class="sub risk-note">⚠️ Trading is high-risk. Prices move fast and you can lose some or <b>all</b> of the money you put in. Never trade funds you cannot afford to lose.</p>
-        <p class="muted" style="font-size:11px">Market hours: Monday 00:00 → Saturday 00:00 (East Africa Time). Support: contact the operator via the channels given at signup.</p>
+        <p class="muted" style="font-size:11px">Market hours: Monday 00:00 → Saturday 00:00 (East Africa Time). Support: open a ticket in the Support card above.</p>
       </div>
       <div class="card">
         <button id="btn-logout" class="btn ghost" style="width:100%">Log out</button>
@@ -2226,24 +2182,7 @@ async function reviewWithdrawal(id, approve) {
   catch (e) { toast(e.message, true); }
 }
 
-/* ================= WELCOME SLIDES ================= */
-
-$('#w-next').onclick = () => {
-  const total = $('#w-track').children.length;
-  if (WELCOME_N < total - 1) { WELCOME_N++; renderWelcomeSlide(); }
-  else closeWelcome();
-};
-$('#w-skip').onclick = closeWelcome;
-
 /* ================= BOOT ================= */
-
-$('#btn-loc-detected').onclick = () => {
-  const code = $('#btn-loc-detected').dataset.code;
-  if (code) $('#auth-country').value = code;
-  S.locPending = null;
-  register(false);
-};
-$('#btn-loc-override').onclick = () => register(true);
 
 $('#btn-login').onclick = emailLogin;
 $('#btn-goto-register').onclick = () => showAuthStep('register');
@@ -2253,6 +2192,9 @@ $('#btn-back-login-2').onclick = () => showAuthStep('login');
 $('#btn-phrase-user-next').onclick = phraseLoginStart;
 $('#phrase-username').addEventListener('keydown', (e) => { if (e.key === 'Enter') phraseLoginStart(); });
 $('#auth-password').addEventListener('keydown', (e) => { if (e.key === 'Enter') emailLogin(); });
+$('#btn-forgot').onclick = () => {
+  $('#auth-error').textContent = 'Password reset is handled by support — write to us in Settings → Support once you are in, or create a new account.';
+};
 $('#btn-demo').onclick = enterDemo;
 $('#demo-pass').addEventListener('keydown', (e) => { if (e.key === 'Enter') enterDemo(); });
 $('#demo-exit').onclick = (e) => { e.preventDefault(); logout(); };
