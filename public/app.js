@@ -1456,27 +1456,20 @@ function viewWallet(el, isUpdate) {
           <button id="btn-eye" class="eye-btn" title="Show or hide balance"><svg class="ic" aria-hidden="true"><use href="#i-eye"/></svg></button>
         </div>
         <div class="bank-sub" id="wallet-chip-state">loading wallet\u2026</div>
-        <div class="card-actions">
-          <button class="card-action" data-wv="deposit" title="Deposit"><svg class="ic" aria-hidden="true"><use href="#i-deposit"/></svg></button>
-          <button class="card-action" data-wv="send" title="Send"><svg class="ic" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
-          <button class="card-action" data-wv="receive" title="Receive"><svg class="ic" aria-hidden="true"><use href="#i-qr"/></svg></button>
-          <button class="card-action" data-wv="withdraw" title="Withdraw"><svg class="ic" aria-hidden="true"><use href="#i-withdraw"/></svg></button>
-        </div>
         <div id="wallet-hero"></div>
       </div>
-      <div class="card">
-        <h3><svg class="ic" style="width:15px;height:15px;vertical-align:-3px" aria-hidden="true"><use href="#i-qr"/></svg> Deposit addresses</h3>
-        <p class="sub">Send USDT to any of these addresses from Binance, OKX or your wallet, then submit the TxID in Deposit. The watcher credits you automatically.</p>
-        <div id="dep-addr-list" class="muted">\u2026</div>
+      <div class="row" style="gap:8px;margin-top:10px">
+        <button class="btn primary" data-wv="deposit" style="flex:1">Add funds</button>
+        <button class="btn ghost" data-wv="send" style="flex:1">Send funds</button>
       </div>
-      <div class="card">
+      <div class="card" style="margin-top:10px">
         <h3>Assets</h3>
         <div id="assets-box" class="muted">\u2026</div>
       </div>
       <div class="card"><h3>My performance</h3><div id="perf-box" class="muted">\u2026</div></div>
       <div class="card"><h3>Portfolio allocation</h3><div id="alloc-box" class="muted">\u2026</div></div>
       <div class="card"><h3>History</h3><div id="tx-list"></div></div>`;
-      el.querySelectorAll('[data-wv]').forEach((b) => { b.onclick = () => { if (b.dataset.wv === 'deposit') S.depMode = null; S.walletView = b.dataset.wv; renderTab('wallet'); }; });
+      el.querySelectorAll('[data-wv]').forEach((b) => { b.onclick = () => { if (b.dataset.wv === 'deposit') S.depMode = null; if (b.dataset.wv === 'send') S.sendMode = null; S.walletView = b.dataset.wv; renderTab('wallet'); }; });
       const eye = $('#btn-eye');
       if (eye) eye.onclick = () => {
         S.hideBalance = !S.hideBalance;
@@ -1493,12 +1486,10 @@ function viewWallet(el, isUpdate) {
           <p class="sub">Choose how you want to deposit.</p>
           <div class="tile-grid" style="margin-top:10px">
             <button class="tile" data-dep="internal">
-              <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-user"/></svg>
               <b>In-app deposit</b>
               <span class="muted">Receive from another AGROTRADE user \u2014 share your wallet address or QR</span>
             </button>
             <button class="tile" data-dep="external">
-              <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-globe"/></svg>
               <b>From an external exchange</b>
               <span class="muted">Send USDT from Binance, OKX or any wallet to the AGROTRADE deposit addresses</span>
             </button>
@@ -1539,6 +1530,22 @@ function viewWallet(el, isUpdate) {
           <div id="wd-confirm" class="hidden"></div>
           <div id="my-withdrawals" style="margin-top:10px"></div>
         </div>`;
+      } else if (view === 'send' && S.sendMode !== 'app') {
+        body = `
+        <div class="card">
+          <h3>Send funds</h3>
+          <p class="sub">Choose where the money should go.</p>
+          <div class="tile-grid" style="margin-top:10px">
+            <button class="tile" data-send="app">
+              <b>In-app send</b>
+              <span class="muted">Send money to another AGROTRADE user by username, email or AGT address</span>
+            </button>
+            <button class="tile" data-send="withdraw">
+              <b>Withdrawal</b>
+              <span class="muted">Cash out \u2014 paid in USDT on-chain to your own wallet address</span>
+            </button>
+          </div>
+        </div>`;
       } else if (view === 'send') {
         body = `
         <div class="card">
@@ -1576,6 +1583,13 @@ function viewWallet(el, isUpdate) {
           renderTab('wallet');
         };
       });
+      el.querySelectorAll('[data-send]').forEach((b) => {
+        b.onclick = () => {
+          if (b.dataset.send === 'withdraw') { S.walletView = 'withdraw'; }
+          else { S.sendMode = 'app'; }
+          renderTab('wallet');
+        };
+      });
       const aq = $('#agt-qr');
       const agtAddr = ((S.user?.wallets || [])[0] || {}).address;
       if (aq && agtAddr) {
@@ -1594,14 +1608,12 @@ function viewWallet(el, isUpdate) {
   if (!demo) {
     const bb = $('#wallet-big-balance');
     if (bb && S.user) bb.textContent = S.hideBalance ? '\u2022\u2022\u2022\u2022\u2022\u2022' : money(S.user.balance || 0);
-    renderDepositAddresses();
     const ab = $('#assets-box');
     if (ab) {
       const cash = S.user?.balance || 0;
       const rows = [`<div class="asset-row"><span class="asset-ic cash">\u20a6</span><span class="asset-name"><b>Cash</b><br><span class="muted" style="font-size:11px">UGX \u2022 trading balance</span></span><span class="asset-amt"><b>${fmt(cash)}</b> ${esc(S.user?.currency || 'UGX')}</span></div>`];
-      (S.cryptoAssets || []).forEach((a) => rows.push(`<div class="asset-row"><span class="asset-ic">\u20bf</span><span class="asset-name"><b>USDT ${esc(a.network.split(' ')[0] || a.id.replace('USDT-', ''))}</b><br><span class="muted" style="font-size:11px">${esc(a.network)}</span></span><button class="btn small ghost" data-buyasset="${esc(a.id)}" title="Deposit" style="padding:6px 10px"><svg class="ic" style="width:16px;height:16px;margin:0" aria-hidden="true"><use href="#i-deposit"/></svg></button></div>`));
+      (S.cryptoAssets || []).forEach((a) => rows.push(`<div class="asset-row"><span class="asset-ic">\u20bf</span><span class="asset-name"><b>USDT ${esc(a.network.split(' ')[0] || a.id.replace('USDT-', ''))}</b><br><span class="muted" style="font-size:11px">${esc(a.network)}</span></span></div>`));
       setHtml(ab, rows.join('') || '<div class="empty">Loading assets\u2026</div>');
-      ab.querySelectorAll('[data-buyasset]').forEach((b) => { b.onclick = () => { S.depAsset = b.dataset.buyasset; S.walletView = 'deposit'; renderTab('wallet'); }; });
     }
     const w0 = (S.user?.wallets || [])[0];
     if (w0) {
@@ -1614,7 +1626,7 @@ function viewWallet(el, isUpdate) {
     if (hero) {
       const zero = !(S.user?.balance > 0);
       setHtml(hero, zero
-        ? `<div class="wallet-hero-cta"><svg class="ic" style="width:34px;height:34px;color:#a7f3d0" aria-hidden="true"><use href="#i-coins"/></svg><b>Fund your wallet</b><span class="muted">Add crypto to start trading \u2014 it lands as ${esc(S.user?.currency || 'UGX')} cash.</span><button id="btn-add-funds" class="btn dark">Add funds</button></div>`
+        ? `<div class="wallet-hero-cta"><b>Fund your wallet</b><span class="muted">Add crypto to start trading \u2014 it lands as ${esc(S.user?.currency || 'UGX')} cash.</span><button id="btn-add-funds" class="btn dark">Add funds</button></div>`
         : '');
       const af = $('#btn-add-funds');
       if (af) af.onclick = () => { S.walletView = 'deposit'; renderTab('wallet'); };
@@ -1982,32 +1994,11 @@ async function loadNotifications() {
   } catch (_) { /* notifications endpoint not available */ }
 }
 
-function renderDepositAddresses() {
-  const box = $('#dep-addr-list');
-  if (!box) return;
-  const list = S.cryptoAssets || [];
-  if (!list.length) {
-    setHtml(box, '<div class="empty">Loading deposit addresses\u2026</div>');
-    return;
-  }
-  setHtml(box, list.map((a) => `
-    <div class="row" style="align-items:flex-start;margin-bottom:8px">
-      <span style="flex:1"><b style="font-size:12px">${esc(a.id.replace('USDT-', 'USDT '))} \u2022 ${esc(a.network)}</b><br><code class="muted" style="font-size:10.5px;word-break:break-all">${esc(a.address)}</code></span>
-      <button class="btn small ghost" data-copydep="${esc(a.address)}">Copy</button>
-    </div>`).join(''));
-  box.querySelectorAll('[data-copydep]').forEach((b) => {
-    b.onclick = async () => {
-      try { await navigator.clipboard.writeText(b.dataset.copydep); toast('Address copied'); } catch (_) { toast('Copy failed \u2014 select the address manually', true); }
-    };
-  });
-}
-
 async function loadCryptoAssets() {
   try {
     const r = await api('wallets');
     S.cryptoAssets = r.assets || [];
     S.usdUgx = r.usdUgx;
-    renderDepositAddresses();
     const seg = $('#dep-asset-seg');
     if (!seg) return;
     if (!S.cryptoAssets.length) {
