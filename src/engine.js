@@ -979,6 +979,7 @@ class Engine {
       strikePct: q.strikePct,
       strikeUgx: q.strikeUgx,
       depthPct: q.depthPct,
+      months: q.months,
       maxPayoutUgx: q.maxPayoutUgx,
       premiumUgx: q.premiumUgx,
       status: 'active',

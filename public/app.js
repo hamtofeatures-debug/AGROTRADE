@@ -923,7 +923,9 @@ async function doSwap(direction) {
 
 function viewEarn(el, isUpdate) {
   const view = S.earnView === 'protect' || S.earnView === 'liquidity' ? S.earnView : null;
-  if (!isUpdate || !el.dataset.tabMatch) {
+  if (!isUpdate || !el.dataset.tabMatch || el.dataset.earnView !== String(view)) {
+    el.dataset.tabMatch = '1';
+    el.dataset.earnView = String(view);
     if (!view) {
       el.innerHTML = `
       <div class="tile-grid">
@@ -938,25 +940,25 @@ function viewEarn(el, isUpdate) {
           <span class="muted">Insure a floor or cap on any market</span>
         </button>
       </div>`;
-      el.dataset.tabMatch = '1';
       el.querySelectorAll('[data-ev]').forEach((b) => {
         b.onclick = () => { S.earnView = b.dataset.ev; renderTab('earn'); };
       });
       return;
     }
     el.innerHTML = `<button id="btn-earn-back" class="btn small ghost">← Back</button><div id="earn-sub" style="margin-top:10px"></div>`;
-    el.dataset.tabMatch = '1';
     $('#btn-earn-back').onclick = () => { S.earnView = null; renderTab('earn'); };
   }
   const sub = $('#earn-sub');
   if (!sub) return;
-  if (view === 'protect') renderProtectView(sub);
-  else renderLiquidityView(sub);
+  if (view === 'protect') renderProtectView(sub, isUpdate);
+  else renderLiquidityView(sub, isUpdate);
 }
 
-function renderLiquidityView(body) {
-  S.lpMonths = [3, 6, 12, 24].includes(S.lpMonths) ? S.lpMonths : 6;
-  body.innerHTML = `
+function renderLiquidityView(body, isUpdate) {
+  if (!isUpdate || !body.dataset.built) {
+    body.dataset.built = '1';
+    S.lpMonths = [3, 6, 12, 24].includes(S.lpMonths) ? S.lpMonths : 6;
+    body.innerHTML = `
       <div class="card"><h3>Liquidity pools</h3>
         <p class="sub">Add liquidity to a market and earn a share of its trading fees, pro-rata. Your stake is locked for the term you choose.</p>
         <div class="field"><label>Staking term (fixed)</label>
@@ -968,16 +970,20 @@ function renderLiquidityView(body) {
         <p class="sub">Ready-made strategies. Join with one action. Early access — strategy engines still being tuned.</p>
         <div id="vaults"></div>
       </div>`;
-  $('#lp-term').querySelectorAll('[data-lm]').forEach((b) => {
-    b.classList.toggle('active', Number(b.dataset.lm) === S.lpMonths);
-    b.onclick = () => {
-      S.lpMonths = Number(b.dataset.lm);
-      $('#lp-term').querySelectorAll('[data-lm]').forEach((x) => x.classList.toggle('active', x === b));
-    };
-  });
+    $('#lp-term').querySelectorAll('[data-lm]').forEach((b) => {
+      b.classList.toggle('active', Number(b.dataset.lm) === S.lpMonths);
+      b.onclick = () => {
+        S.lpMonths = Number(b.dataset.lm);
+        $('#lp-term').querySelectorAll('[data-lm]').forEach((x) => x.classList.toggle('active', x === b));
+      };
+    });
+  }
   api('pools').then((r) => {
     const el2 = $('#pools');
     if (!el2) return;
+    if (el2.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+    const saved = {};
+    el2.querySelectorAll('input[id^="lp-amt-"]').forEach((inp) => { saved[inp.id] = inp.value; });
     el2.innerHTML = r.pools.map((p) => {
       const locked = p.myLockedUntil && Date.now() < p.myLockedUntil;
       return `
@@ -991,6 +997,7 @@ function renderLiquidityView(body) {
         </div>
       </div>`;
     }).join('');
+    el2.querySelectorAll('input[id^="lp-amt-"]').forEach((inp) => { if (saved[inp.id] !== undefined) inp.value = saved[inp.id]; });
     el2.querySelectorAll('[data-lp-add]').forEach((b) => {
       b.onclick = async () => {
         const amt = toUgx(Number($(`#lp-amt-${b.dataset.lpAdd}`).value));
@@ -1036,7 +1043,12 @@ function renderLiquidityView(body) {
   }).catch(() => {});
 }
 
-function renderProtectView(body) {
+function renderProtectView(body, isUpdate) {
+  if (isUpdate && body.dataset.built) {
+    refreshProtectList();
+    return;
+  }
+  body.dataset.built = '1';
   const demo = !!S.user?.demo;
   body.innerHTML = `
       <div class="card">
@@ -1145,13 +1157,17 @@ function renderProtectView(body) {
     } catch (e) { toast(e.message, true); }
   }
 
+  refreshProtectList();
+}
+
+function refreshProtectList() {
   api('protect').then((r) => {
     const list = $('#prot-list');
     if (!list) return;
     if (!r.protections.length) { list.innerHTML = '<div class="empty">No protections yet</div>'; return; }
     list.innerHTML = r.protections.map((p) => `
       <div class="row">
-        <span><b>${p.kind === 'floor' ? '🛡 Floor' : '🔒 Cap'} ${esc(p.marketId)}</b><br><span class="muted" style="font-size:12px">strike ${fmt(p.strikeUgx)} UGX • up to ${fmt(p.maxPayoutUgx)} UGX • ends ${new Date(p.expiryAt).toLocaleDateString()}</span></span>
+        <span><b>${p.kind === 'floor' ? '🛡 Floor' : '🔒 Cap'} ${esc(p.marketId)}</b><br><span class="muted" style="font-size:12px">strike ${fmt(p.strikeUgx)} UGX • up to ${fmt(p.maxPayoutUgx)} UGX • ${p.months || Math.round((p.expiryAt - p.openedAt) / 86_400_000 / 30)} months • ends ${new Date(p.expiryAt).toLocaleDateString()}</span></span>
         <span class="badge ${p.status}">${p.status}${p.status === 'settled' && p.payoutUgx > 0 ? ` +${fmt(p.payoutUgx)}` : ''}</span>
       </div>`).join('<hr class="divider"/>');
   }).catch(() => {});
