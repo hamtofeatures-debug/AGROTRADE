@@ -146,7 +146,10 @@ your win rate looks respectable.
 - Max position size is 20,000,000 UGX; new accounts are capped at **2x leverage** for
   their first 72 hours.
 - Unverified accounts can deposit 50,000 UGX and withdraw 20,000 UGX per day. Verify
-  your National ID in the Wallet tab to raise this to 5,000,000 UGX/day.
+  your **National ID or Passport** in Settings to raise this to 5,000,000 UGX/day:
+  the verification bots run a **live face check** (they compare your selfie with your
+  document and reject anything not captured live). You get **3 free attempts** — after
+  that a 5,000 UGX re-verification fee applies.
 - House prices can never stray more than **±15% from the reference price** (shown on
   every market row) — you always know what "fair" is.
 - Reference prices are **anchored to real world markets automatically**: the app pulls

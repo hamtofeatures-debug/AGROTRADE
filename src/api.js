@@ -346,14 +346,34 @@ class Api {
     // ----- KYC: submit ID for higher limits, admin approves -----
     if (method === 'POST' && path === '/api/kyc' && me) {
       const r = this.engine.submitKyc(me, body);
+      return r.error ? this.bad(r.error) : this.ok({ user: publicUser(me), liveness: r.liveness || null });
+    }
+    if (method === 'POST' && path === '/api/kyc/liveness' && me) {
+      const r = this.engine.livenessCheck(me, body);
+      return this.ok({ liveness: r, user: publicUser(me) });
+    }
+    if (method === 'POST' && path === '/api/kyc/pay-retry' && me) {
+      const r = this.engine.payKycRetry(me);
       return r.error ? this.bad(r.error) : this.ok({ user: publicUser(me) });
     }
     if (method === 'GET' && path === '/api/kyc' && me) {
-      return this.ok({ kyc: me.kyc || null, kycLevel: me.kycLevel || 0, limitsUgx: KYC_LIMITS_UGX[me.kycLevel || 0] });
+      const ch = me.kycChallenge;
+      const active = ch && !ch.used && Date.now() < ch.expiresAt ? { action: ch.action, expiresAt: ch.expiresAt } : null;
+      return this.ok({
+        kyc: me.kyc || null,
+        kycLevel: me.kycLevel || 0,
+        limitsUgx: KYC_LIMITS_UGX[me.kycLevel || 0],
+        attempts: me.kycAttempts || 0,
+        maxAttempts: KYC_MAX_ATTEMPTS,
+        requirePayment: !!(me.kycBlockedUntilPayment || (me.kycAttempts || 0) >= KYC_MAX_ATTEMPTS),
+        retryFeeUgx: KYC_RETRY_FEE_UGX,
+        challenge: active,
+      });
     }
 
-    // ----- practice (paper) trading -----
+    // ----- practice (paper) trading — demo accounts only -----
     if (method === 'POST' && path === '/api/paper/order' && me) {
+      if (!me.demo) return this.bad('Practice mode is only available on demo accounts');
       const r = this.engine.paperOrder(me, body.pair, body.side === 'short' ? 'short' : 'long', body.notionalUgx, body.leverage, {
         stopLoss: body.stopLoss || null,
         takeProfit: body.takeProfit || null,
@@ -361,6 +381,7 @@ class Api {
       return r.error ? this.bad(r.error) : this.ok({ user: publicUser(me), position: r.position });
     }
     if (method === 'POST' && seg[1] === 'paper' && seg[3] === 'close' && me) {
+      if (!me.demo) return this.bad('Practice mode is only available on demo accounts');
       const r = this.engine.paperClose(me, seg[2]);
       return r.error ? this.bad(r.error) : this.ok({ user: publicUser(me), result: r });
     }
