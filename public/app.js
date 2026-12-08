@@ -377,14 +377,14 @@ function viewMarkets(el, isUpdate) {
       ? '<div class="card"><h3>Commodity reference prices</h3><div id="commodity-list" class="muted"></div></div>'
       : '';
     el.innerHTML = `
-      <div class="card" id="movers-card"><h3>🔥 Top movers (24h)</h3><div id="movers-list" class="muted"></div></div>
+      <div class="card" id="movers-card"><h3><svg class="ic" aria-hidden="true"><use href="#i-trend-up"/></svg> Top movers (24h)</h3><div id="movers-list" class="muted"></div></div>
       <div class="card" id="markets-card"><h3>Markets</h3>
         <input id="mk-search" autocomplete="off" placeholder="Search markets…" style="width:100%;margin-bottom:8px" />
         <div class="seg" id="mk-filter"><button data-mf="all" class="active">All</button><button data-mf="up">Gainers</button><button data-mf="dn">Losers</button></div>
         <div id="market-list"></div>
       </div>
       ${refCard}
-      <div class="card"><h3>🏆 Leaderboard — top traders</h3><div id="leader-list" class="muted"></div></div>
+      <div class="card"><h3><svg class="ic" aria-hidden="true"><use href="#i-trophy"/></svg> Leaderboard — top traders</h3><div id="leader-list" class="muted"></div></div>
       <div class="card"><h3>My price alerts</h3><div id="alerts-list"></div></div>`;
     el.dataset.tabMatch = '1';
   }
@@ -484,7 +484,7 @@ function updateMarketRow(row, m, withSub = true) {
   if (!row) return;
   const chg = m.change24h;
   const cls = chg >= 0 ? 'up' : 'down';
-  const sig = chg >= 0 ? '▲' : '▼';
+  const sig = `<svg class="ic" style="width:12px;height:12px;vertical-align:-2px" aria-hidden="true"><use href="#i-trend-${chg >= 0 ? 'up' : 'down'}"/></svg>`;
   if (withSub) {
     const sub = `vol ${fmt(m.volume24h)} UGX/24h • spread ${m.spreadBps} bps${m.shock ? ` • <span class="red">⚡ ${m.shock.pct > 0 ? '+' : ''}${m.shock.pct}%</span>` : ''}${S.autoPrices && S.autoPrices.enabled && !S.autoPrices.offline ? ' • <span class="green">🌍 auto</span>' : ''}`;
     setHtml(row.querySelector('.market-sub'), sub);
@@ -494,7 +494,7 @@ function updateMarketRow(row, m, withSub = true) {
   const c = row.querySelector('.chg');
   if (c) {
     const txt = `${sig} ${Math.abs(chg).toFixed(2)}%`;
-    if (c.textContent !== txt) c.textContent = txt;
+    if (c.dataset.txt !== txt) { c.dataset.txt = txt; c.innerHTML = txt; }
     if (!c.classList.contains(cls)) {
       c.classList.remove('up', 'down');
       c.classList.add(cls);
@@ -510,7 +510,7 @@ function viewTrade(el, isUpdate) {
       <div class="card">
         <div class="row">
           <select id="pair-select"></select>
-          <button id="btn-alert" class="btn small ghost">🔔 Alert</button>
+          <button id="btn-alert" class="btn small ghost"><svg class="ic" style="width:14px;height:14px;vertical-align:-3px" aria-hidden="true"><use href="#i-bell"/></svg> Alert</button>
         </div>
         <div class="row" style="margin-top:8px">
           <div><span id="trade-price" class="bold" style="font-size:20px">–</span> <span class="muted">UGX</span></div>
@@ -518,7 +518,7 @@ function viewTrade(el, isUpdate) {
         </div>
         <div id="trade-meta" class="muted" style="font-size:11px;margin-top:2px"></div>
         <div class="seg" id="tf-seg" style="margin-top:10px">
-          <button data-tf="15M">15M</button><button data-tf="1H">1H</button><button data-tf="4H">4H</button><button data-tf="1D">1D</button><button data-tf="1W">1W</button><button data-tf="1M">1M</button><button data-ind="1" id="btn-ind">📈 ${'' }RSI/MACD</button>
+          <button data-tf="15M">15M</button><button data-tf="1H">1H</button><button data-tf="4H">4H</button><button data-tf="1D">1D</button><button data-tf="1W">1W</button><button data-tf="1M">1M</button><button data-ind="1" id="btn-ind"><svg class="ic" style="width:14px;height:14px;vertical-align:-3px" aria-hidden="true"><use href="#i-chart"/></svg> RSI/MACD</button>
         </div>
         <canvas id="main-chart" class="chart" width="900" height="360"></canvas>
         <div class="muted" style="font-size:11px;margin-top:4px" id="chart-caption">1-minute candles • SMA(10) orange • SMA(30) blue</div>
@@ -569,12 +569,12 @@ function viewTrade(el, isUpdate) {
     const indBtn = $('#btn-ind');
     if (indBtn) {
       indBtn.classList.toggle('active', !!S.chartInd);
-      indBtn.textContent = S.chartInd || '📈 RSI/MACD';
+      indBtn.textContent = S.chartInd || 'RSI/MACD';
       indBtn.onclick = () => {
         S.chartInd = S.chartInd === '' ? 'RSI' : S.chartInd === 'RSI' ? 'MACD' : '';
         localStorage.setItem('agro_ind', S.chartInd);
         indBtn.classList.toggle('active', !!S.chartInd);
-        indBtn.textContent = S.chartInd || '📈 RSI/MACD';
+        indBtn.textContent = S.chartInd || 'RSI/MACD';
         drawMainChart();
       };
     }
@@ -670,7 +670,7 @@ function updateTradeHeader() {
   const priceEl = $('#trade-price'), chgEl = $('#trade-chg');
   if (!priceEl) return;
   priceEl.textContent = fmt(m.priceUgx);
-  chgEl.textContent = `${m.change24h >= 0 ? '▲' : '▼'} ${Math.abs(m.change24h).toFixed(2)}% / 24h`;
+  chgEl.innerHTML = `<svg class="ic" style="width:12px;height:12px;vertical-align:-2px" aria-hidden="true"><use href="#i-trend-${m.change24h >= 0 ? 'up' : 'down'}"/></svg> ${Math.abs(m.change24h).toFixed(2)}% / 24h`;
   chgEl.className = `chg ${m.change24h >= 0 ? 'up' : 'down'}`;
   const meta = $('#trade-meta');
   if (meta) setHtml(meta, `Spread ${m.spreadBps} bps • house inv ${fmt(m.houseInventoryUgx)} UGX`);
@@ -987,7 +987,7 @@ function viewEarn(el, isUpdate) {
       el.innerHTML = `
       <div class="tile-grid">
         <button class="tile" data-ev="liquidity">
-          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-coins"/></svg>
+          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-drop"/></svg>
           <b>Liquidity</b>
           <span class="muted">Stake in pools &amp; vaults — earn trading fees</span>
         </button>
@@ -1046,7 +1046,7 @@ function renderLiquidityView(body, isUpdate) {
       return `
       <div class="pos-row">
         <div class="row"><b>${p.pair}</b><span class="muted" style="font-size:12px">pool ${fmt(p.totalUgx)} UGX • fees accrued ${fmt(p.accruedUgx)}</span></div>
-        <div class="row muted" style="font-size:12px"><span>my stake ${fmt(p.mySharesUgx)} UGX (value ≈ ${fmt(p.myValueUgx)})${locked ? ` • <span class="red">🔒 locked until ${new Date(p.myLockedUntil).toLocaleDateString()}</span>` : ''}</span></div>
+        <div class="row muted" style="font-size:12px"><span>my stake ${fmt(p.mySharesUgx)} UGX (value ≈ ${fmt(p.myValueUgx)})${locked ? ` • <span class="red"><svg class="ic" style="width:12px;height:12px;vertical-align:-2px" aria-hidden="true"><use href="#i-lock"/></svg> locked until ${new Date(p.myLockedUntil).toLocaleDateString()}</span>` : ''}</span></div>
         <div class="row" style="margin-top:8px">
           <input id="lp-amt-${p.pair}" type="number" inputmode="numeric" placeholder="Amount ${cur()}" style="flex:2" />
           <button class="btn small primary" data-lp-add="${p.pair}">Add ${S.lpMonths}mo</button>
@@ -1114,7 +1114,7 @@ function renderProtectView(body, isUpdate) {
         ${demo ? '<p class="risk-note">🧪 Demo account — protection needs real funds. Log out and create a real account.</p>' : ''}
         <div class="field" style="margin-top:10px"><label>Market</label><select id="prot-pair"></select></div>
         <div class="field"><label>Type</label>
-          <div class="seg" id="prot-kind"><button data-pk="floor" class="active">🛡 Floor</button><button data-pk="cap">🔒 Cap</button></div>
+          <div class="seg" id="prot-kind"><button data-pk="floor" class="active"><svg class="ic" style="width:14px;height:14px;vertical-align:-3px" aria-hidden="true"><use href="#i-shield"/></svg> Floor</button><button data-pk="cap"><svg class="ic" style="width:14px;height:14px;vertical-align:-3px" aria-hidden="true"><use href="#i-lock"/></svg> Cap</button></div>
         </div>
         <div class="field"><label>Amount (UGX)</label><input id="prot-amt" type="number" inputmode="numeric" placeholder="500000" /></div>
         <div class="field"><label>Strike (% of today's price)</label><input id="prot-strike" type="number" inputmode="numeric" value="90" /></div>
@@ -1224,7 +1224,7 @@ function refreshProtectList() {
     if (!r.protections.length) { setHtml(list, '<div class="empty">No protections yet</div>'); return; }
     setHtml(list, r.protections.map((p) => `
       <div class="row">
-        <span><b>${p.kind === 'floor' ? '🛡 Floor' : '🔒 Cap'} ${esc(p.marketId)}</b><br><span class="muted" style="font-size:12px">strike ${fmt(p.strikeUgx)} UGX • up to ${fmt(p.maxPayoutUgx)} UGX • ${p.months || Math.round((p.expiryAt - p.openedAt) / 86_400_000 / 30)} months • ends ${new Date(p.expiryAt).toLocaleDateString()}</span></span>
+        <span><b>${p.kind === 'floor' ? '<svg class="ic" style="width:14px;height:14px;vertical-align:-3px" aria-hidden="true"><use href="#i-shield"/></svg> Floor' : '<svg class="ic" style="width:14px;height:14px;vertical-align:-3px" aria-hidden="true"><use href="#i-lock"/></svg> Cap'} ${esc(p.marketId)}</b><br><span class="muted" style="font-size:12px">strike ${fmt(p.strikeUgx)} UGX • up to ${fmt(p.maxPayoutUgx)} UGX • ${p.months || Math.round((p.expiryAt - p.openedAt) / 86_400_000 / 30)} months • ends ${new Date(p.expiryAt).toLocaleDateString()}</span></span>
         <span class="badge ${p.status}">${p.status}${p.status === 'settled' && p.payoutUgx > 0 ? ` +${fmt(p.payoutUgx)}` : ''}</span>
       </div>`).join('<hr class="divider"/>'));
   }).catch(() => {});
@@ -1268,22 +1268,22 @@ function viewSettings(el, isUpdate) {
       </div>
       <div class="tile-grid" style="margin-top:10px">
         <button class="tile" data-sv="kyc">
-          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-shield"/></svg>
+          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-id"/></svg>
           <b>Verification</b>
           <span class="muted">Verify your ID for higher limits</span>
         </button>
         <button class="tile" data-sv="community">
-          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-chart"/></svg>
+          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-chat"/></svg>
           <b>Trading community</b>
           <span class="muted">Chat and ask questions</span>
         </button>
         <button class="tile" data-sv="support">
-          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-bolt"/></svg>
+          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-info"/></svg>
           <b>Support &amp; help</b>
           <span class="muted">Tickets, answers and FAQ</span>
         </button>
         <button class="tile" data-sv="security">
-          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-coins"/></svg>
+          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-lock"/></svg>
           <b>Security</b>
           <span class="muted">Signed-in devices</span>
         </button>
@@ -1392,10 +1392,10 @@ function viewWallet(el, isUpdate) {
         <div id="wallet-hero"></div>
       </div>
       <div class="wallet-actions">
-        <button class="action-pill" data-wv="deposit"><svg class="ic" aria-hidden="true"><use href="#i-coins"/></svg><span>Buy</span></button>
-        <button class="action-pill" data-wv="send"><svg class="ic" aria-hidden="true"><use href="#i-bolt"/></svg><span>Send</span></button>
-        <button class="action-pill" data-wv="receive"><svg class="ic" aria-hidden="true"><use href="#i-wallet"/></svg><span>Receive</span></button>
-        <button class="action-pill" data-wv="withdraw"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg><span>Withdraw</span></button>
+        <button class="action-pill" data-wv="deposit"><svg class="ic" aria-hidden="true"><use href="#i-deposit"/></svg><span>Buy</span></button>
+        <button class="action-pill" data-wv="send"><svg class="ic" aria-hidden="true"><use href="#i-arrow-up"/></svg><span>Send</span></button>
+        <button class="action-pill" data-wv="receive"><svg class="ic" aria-hidden="true"><use href="#i-qr"/></svg><span>Receive</span></button>
+        <button class="action-pill" data-wv="withdraw"><svg class="ic" aria-hidden="true"><use href="#i-withdraw"/></svg><span>Withdraw</span></button>
       </div>
       <div class="card">
         <h3>Assets</h3>
@@ -1751,11 +1751,11 @@ function renderKycBox() {
     const limits = info.kycLevel ? '5,000,000 UGX/day deposits • 5,000,000 UGX/day withdrawals' : '50,000 UGX/day deposits • 20,000 UGX/day withdrawals';
     const k = info.kyc || {};
     if (info.kycLevel >= 1 && k.status === 'approved') {
-      setHtml(box, `<p class="sub green">✅ Verified — ${esc(limits)}${k.botNotes ? `<br><span class="muted" style="font-size:11px">🤖 ${esc(k.botNotes.join(' • '))}</span>` : ''}</p>`);
+      setHtml(box, `<p class="sub green"><svg class="ic" style="width:14px;height:14px;vertical-align:-3px" aria-hidden="true"><use href="#i-check"/></svg> Verified — ${esc(limits)}${k.botNotes ? `<br><span class="muted" style="font-size:11px">🤖 ${esc(k.botNotes.join(' • '))}</span>` : ''}</p>`);
       return;
     }
     if (info.requirePayment) {
-      setHtml(box, `<p class="sub red">❌ Liveness failed ${info.maxAttempts} times — the verification bots rejected your attempts.</p>
+      setHtml(box, `<p class="sub red"><svg class="ic" style="width:14px;height:14px;vertical-align:-3px" aria-hidden="true"><use href="#i-x"/></svg> Liveness failed ${info.maxAttempts} times — the verification bots rejected your attempts.</p>
         <p class="sub">Pay the <b>${fmt(info.retryFeeUgx)} UGX</b> re-verification fee from your balance if you want to verify again.</p>
         <button id="btn-kyc-pay" class="btn small primary">Pay ${fmt(info.retryFeeUgx)} UGX &amp; retry verification</button>`);
       $('#btn-kyc-pay').onclick = payKycRetry;
@@ -1778,7 +1778,7 @@ function renderKycBox() {
         <div class="seg" id="kyc-doc-seg"><button data-doc="national_id" class="${(S.kycDoc || 'national_id') === 'national_id' ? 'active' : ''}">🪪 National ID</button><button data-doc="passport" class="${S.kycDoc === 'passport' ? 'active' : ''}">🛂 Passport</button></div>
       </div>`;
     const failNote = k.status === 'rejected' && k.liveness === 'failed'
-      ? `<p class="sub red">❌ Liveness failed: ${esc(k.livenessReason || 'rejected by the bots')}. ${Math.max(0, info.maxAttempts - info.attempts)} free attempts left.</p>`
+      ? `<p class="sub red"><svg class="ic" style="width:14px;height:14px;vertical-align:-3px" aria-hidden="true"><use href="#i-x"/></svg> Liveness failed: ${esc(k.livenessReason || 'rejected by the bots')}. ${Math.max(0, info.maxAttempts - info.attempts)} free attempts left.</p>`
       : `<p class="sub">Current limits: ${esc(limits)}. Verify to raise them — the bots run a live face check against your document.</p>`;
     setHtml(box, `${failNote}
       ${docSeg}
@@ -2101,7 +2101,7 @@ async function confirmWithdrawal() {
 function viewAdmin(el, isUpdate) {
   if (!isUpdate || !el.dataset.tabMatch) {
     el.innerHTML = `
-      <div class="card"><h3>🛡 Watchtower</h3><div id="wt-stats" class="stat-grid"></div><div id="wt-markets" style="margin-top:12px"></div></div>
+      <div class="card"><h3><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg> Watchtower</h3><div id="wt-stats" class="stat-grid"></div><div id="wt-markets" style="margin-top:12px"></div></div>
       <div class="card"><h3>Market control</h3>
         <div class="row"><span>Market status</span><button id="btn-pause" class="btn small ghost">…</button></div>
         <div class="row" style="margin-top:8px"><span>Market-making bots</span><button id="btn-bots" class="btn small ghost">…</button></div>
