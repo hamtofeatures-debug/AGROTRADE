@@ -319,3 +319,27 @@ input[type=number]::-webkit-outer-spin-button, input[type=number]::-webkit-inner
 .empty { color: var(--muted); text-align: center; padding: 18px 8px; font-size: 13px; }
 .chip { display: inline-block; background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); border-radius: 20px; padding: 4px 12px; font-size: 12px; margin: 0 6px 6px 0; cursor: pointer; }
 .chip.active { border-color: var(--green-dim); color: var(--green); }
+
+/* ================= WALLET (bank-style) ================= */
+.bank-card { position: relative; overflow: hidden; border-radius: 18px; padding: 16px 16px 14px; color: #fff; background: linear-gradient(135deg, #0b3d2e 0%, #14532d 45%, #166534 100%); box-shadow: 0 10px 24px rgba(0,0,0,.22); }
+.bank-card::after { content: ''; position: absolute; right: -40px; top: -60px; width: 180px; height: 180px; border-radius: 50%; background: rgba(255,255,255,.07); }
+.bank-card::before { content: ''; position: absolute; right: 30px; bottom: -80px; width: 140px; height: 140px; border-radius: 50%; background: rgba(255,255,255,.05); }
+.bank-balance { font-size: 32px; font-weight: 700; letter-spacing: .3px; margin-top: 12px; }
+.bank-sub { font-size: 12px; opacity: .8; margin-top: 4px; }
+.bank-card-brand { font-size: 11px; letter-spacing: 1.2px; opacity: .85; font-weight: 600; }
+.wallet-chip { display: inline-flex; align-items: center; gap: 6px; background: rgba(255,255,255,.14); color: #fff; border: 1px solid rgba(255,255,255,.25); border-radius: 999px; padding: 5px 12px; font-size: 13px; font-weight: 600; cursor: pointer; font-family: inherit; }
+.wallet-chip:active { background: rgba(255,255,255,.22); }
+.wallet-hero-cta { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.18); font-size: 13px; }
+.wallet-hero-cta .btn { margin-top: 6px; }
+.btn.dark { background: #0f172a; color: #fff; border: none; }
+.btn.dark:disabled { opacity: .6; }
+.wallet-actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 10px 0 4px; }
+.action-pill { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 4px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 600; }
+.action-pill .ic { width: 20px; height: 20px; color: var(--green); }
+.action-pill:active { transform: scale(.97); }
+.asset-row { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.asset-row:last-child { border-bottom: none; }
+.asset-ic { width: 34px; height: 34px; flex: none; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--panel-2); border: 1px solid var(--line); font-size: 15px; font-weight: 700; color: var(--green); }
+.asset-ic.cash { color: #d4af37; }
+.asset-name { flex: 1; line-height: 1.25; }
+.asset-amt { text-align: right; }
