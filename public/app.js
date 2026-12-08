@@ -1267,6 +1267,11 @@ function viewSettings(el, isUpdate) {
       </div>`;
     el.dataset.tabMatch = '1';
     $('#btn-logout').onclick = logout;
+    const chatBtn = $('#btn-chat-send');
+    if (chatBtn) {
+      chatBtn.onclick = sendChat;
+      $('#chat-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendChat(); });
+    }
   }
   const nowMs = Date.now();
   if (!S.user?.demo && nowMs - (S._kycAt || 0) > 15000) { S._kycAt = nowMs; renderKycBox(); }
@@ -2221,8 +2226,6 @@ $('#btn-phrase-done').onclick = async () => {
   }
 };
 $('#btn-settings').onclick = () => setTab('settings');
-$('#btn-chat-send').onclick = sendChat;
-$('#chat-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendChat(); });
 document.querySelectorAll('.nav-btn').forEach((b) => b.onclick = () => setTab(b.dataset.tab));
 $('#auth-username').addEventListener('keydown', (e) => { if (e.key === 'Enter') register(); });
 $('#reg-password').addEventListener('keydown', (e) => { if (e.key === 'Enter') register(); });
