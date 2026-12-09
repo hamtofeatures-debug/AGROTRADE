@@ -34,8 +34,8 @@ const S = {
 function saveMarketSnapshot(r) {
   try {
     const ms = {};
-    for (const [id, m] of Object.entries(r.markets || {})) {
-      ms[id] = Object.assign({}, m, {
+    for (const m of (r.markets || [])) {
+      ms[m.id] = Object.assign({}, m, {
         candles: (m.candles || []).slice(-120),
         hourCandles: (m.hourCandles || []).slice(-168),
         dayCandles: (m.dayCandles || []).slice(-35),
@@ -61,7 +61,7 @@ function setOfflineBanner(on) {
 }
 function applyMarketSnapshot(snap, offline) {
   if (!snap || !snap.markets) return false;
-  S.markets = snap.markets;
+  S.markets = Array.isArray(snap.markets) ? snap.markets : Object.values(snap.markets);
   S.commodities = snap.commodities || [];
   S.paused = !!snap.paused;
   S.marketHours = snap.marketHours || {};
@@ -229,7 +229,6 @@ function finishLogin(r) {
   S.pendingChallenge = null;
   S.pendingAuth = null;
   localStorage.setItem('agro_token', r.token);
-  $('#cur-code').textContent = cur();
   enterApp();
 }
 
@@ -285,7 +284,6 @@ async function enterDemo() {
     localStorage.setItem('agro_token', r.token);
     $('#demo-user').value = '';
     $('#demo-pass').value = '';
-    $('#cur-code').textContent = cur();
     enterApp();
   } catch (e) {
     $('#demo-error').textContent = e.message;
@@ -299,9 +297,7 @@ async function refreshMe() {
     S.myAlerts = r.alerts;
     S.risk = r.risk;
     S.perf = r.performance;
-    $('#cur-code').textContent = cur();
-    $('#demo-banner').classList.toggle('hidden', !S.user.demo);
-    $('#balance').textContent = moneyNum(S.user.demo ? (S.user.paper?.balance || 0) : S.user.balance);
+    $('#practice-strip').classList.toggle('hidden', !S.user.demo);
     S.unreadNotif = r.unreadNotifications || 0;
     updateNotifBadge();
     renderViewIfDynamic();
@@ -338,7 +334,7 @@ async function refreshMarkets() {
 }
 
 function renderViewIfDynamic() {
-  if (['markets', 'trade', 'swap', 'earn', 'wallet', 'admin'].includes(S.tab)) renderTab(S.tab, true);
+  if (['trade', 'earn', 'wallet', 'account', 'settings', 'admin'].includes(S.tab)) renderTab(S.tab, true);
 }
 
 /* ================= TABS ================= */
@@ -346,77 +342,259 @@ function renderViewIfDynamic() {
 function enterApp() {
   $('#auth-screen').classList.add('hidden');
   $('#main-screen').classList.remove('hidden');
-  $('.admin-only').classList.toggle('hidden', S.user.role !== 'admin');
   const demo = !!S.user.demo;
-  $('#demo-banner').classList.toggle('hidden', !demo);
+  $('#practice-strip').classList.toggle('hidden', !demo);
   if (demo) S.practice = true;
-  clearTimers();
-  S.timers.push(setInterval(refreshMe, 2500));
-  S.timers.push(setInterval(refreshMarkets, 2500));
+  startLiveData();
   applyMarketSnapshot(loadMarketSnapshot(), navigator.onLine === false);
   refreshMe();
   refreshMarkets();
-  setTab('markets');
+  if (!location.hash || location.hash === '#') history.replaceState(null, '', '#/markets');
+  renderTab(currentRoute().tab, false);
+}
+
+/* ================= ROUTER ================= */
+
+const TAB_ROOTS = ['markets', 'trade', 'wallet', 'earn', 'account', 'admin', 'settings'];
+const TITLES = {
+  markets: 'Markets', trade: 'Trade', swap: 'Swap', wallet: 'Wallet', earn: 'Earn',
+  account: 'Account', admin: 'Watchtower', settings: 'Account',
+  leaderboard: 'Top traders', alerts: 'My price alerts',
+  deposit: 'Add funds', receive: 'Receive money', withdraw: 'Withdraw', send: 'Send funds',
+  liquidity: 'Liquidity pools', protect: 'Price protection',
+  kyc: 'Verification', community: 'Trading community', support: 'Support & help',
+  security: 'Security', about: 'About', notifications: 'Notifications', referral: 'Referral & rewards',
+};
+
+function currentRoute() {
+  const h = location.hash || '#/markets';
+  const seg = h.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+  const tab = TAB_ROOTS.includes(seg[0]) ? seg[0] : 'markets';
+  return { tab, sub: seg.slice(1) };
+}
+
+function go(route) {
+  if (location.hash === route) renderTab(currentRoute().tab, false);
+  else location.hash = route;
 }
 
 function setTab(tab) {
-  S.tab = tab;
-  document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-  renderTab(tab);
+  go(tab === 'settings' ? '#/account' : `#/${tab}`);
 }
 
+function syncStateFromRoute(r) {
+  if (r.tab === 'wallet' && !S.user?.demo) {
+    const s0 = r.sub[0] || '';
+    S.walletView = ['deposit', 'withdraw', 'send', 'receive'].includes(s0) ? s0 : 'root';
+    if (s0 === 'deposit') S.depMode = r.sub[1] === 'external' ? 'crypto' : null;
+    if (s0 === 'send') S.sendMode = r.sub[1] === 'app' ? 'app' : null;
+  }
+  if (r.tab === 'account' || r.tab === 'settings') S.settingsView = r.sub[0] || null;
+  if (r.tab === 'earn') S.earnView = ['liquidity', 'protect'].includes(r.sub[0]) ? r.sub[0] : null;
+  if (r.tab === 'trade' && r.sub[0] && r.sub[0] !== 'swap' && S.markets.some((m) => m.id === r.sub[0])) {
+    S.selectedPair = r.sub[0];
+    localStorage.setItem('agro_pair', S.selectedPair);
+  }
+}
+
+function routeTitle(r) {
+  const m = S.markets.find((x) => x.id === S.selectedPair);
+  if (r.tab === 'trade') return r.sub[0] === 'swap' ? 'Swap' : (m ? `${m.base} / ${m.quote}` : 'Trade');
+  if (r.tab === 'markets' && r.sub[0]) return TITLES[r.sub[0]] || 'Markets';
+  if (r.tab === 'wallet' && r.sub[0] && !S.user?.demo) return TITLES[r.sub[0]] || 'Wallet';
+  if ((r.tab === 'account' || r.tab === 'settings') && r.sub[0]) return TITLES[r.sub[0]] || 'Account';
+  if (r.tab === 'earn' && r.sub[0]) return TITLES[r.sub[0]] || 'Earn';
+  return TITLES[r.tab] || 'AGROTRADE';
+}
+
+function updateChrome(r) {
+  S.tab = r.tab === 'settings' ? 'account' : r.tab;
+  const title = routeTitle(r);
+  const ttl = $('#ttl');
+  if (ttl && ttl.textContent !== title) ttl.textContent = title;
+  document.title = `${title} \u2014 AGROTRADE`;
+  const isRoot = r.sub.length === 0 && r.tab !== 'admin';
+  $('#nav-back').classList.toggle('hidden', isRoot);
+  document.querySelectorAll('.tab').forEach((b) => {
+    if (b.dataset.tab === S.tab) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
+}
+
+window.addEventListener('hashchange', () => {
+  if ($('#main-screen').classList.contains('hidden')) return;
+  renderTab(currentRoute().tab, false);
+});
+
 function renderTab(tab, isUpdate = false) {
+  const r = currentRoute();
+  if (tab && tab !== r.tab && tab !== 'settings') return setTab(tab);
+  syncStateFromRoute(r);
+  updateChrome(r);
   const el = $('#view');
   const scroll = el.scrollTop;
-  const views = { markets: viewMarkets, trade: viewTrade, swap: viewSwap, earn: viewEarn, wallet: viewWallet, settings: viewSettings, admin: viewAdmin };
-  (views[tab] || viewMarkets)(el, isUpdate);
+  let view;
+  if (r.tab === 'markets' && r.sub[0] === 'leaderboard') view = viewLeaderboard;
+  else if (r.tab === 'markets' && r.sub[0] === 'alerts') view = viewAlerts;
+  else if (r.tab === 'trade' && r.sub[0] === 'swap') view = viewSwap;
+  else if (r.tab === 'trade') view = viewTrade;
+  else if (r.tab === 'wallet') view = viewWallet;
+  else if (r.tab === 'earn') view = viewEarn;
+  else if (r.tab === 'admin') view = viewAdmin;
+  else if (r.tab === 'account' || r.tab === 'settings') view = viewSettings;
+  else view = viewMarkets;
+  view(el, isUpdate);
   el.scrollTop = isUpdate ? scroll : 0;
 }
 
 /* ================= MARKETS ================= */
 
+function spark(m, w = 88, h = 26) {
+  const pts = (m.sparkline || []).filter((v) => Number.isFinite(v));
+  if (pts.length < 2) return '';
+  const lo = Math.min(...pts), hi = Math.max(...pts);
+  const range = hi - lo || 1;
+  const step = w / (pts.length - 1);
+  const d = pts.map((v, i2) => `${(i2 * step).toFixed(1)},${(h - 2 - ((v - lo) / range) * (h - 4)).toFixed(1)}`).join(' ');
+  const up = pts[pts.length - 1] >= pts[0];
+  return `<svg class="spark${up ? '' : ' dn'}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><polyline points="${d}" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>`;
+}
+
+function flash(el, dir) {
+  if (!el || !dir) return;
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  el.classList.remove('fu', 'fd');
+  void el.offsetWidth;
+  el.classList.add(dir);
+}
+
+function pillHtml(m) {
+  const up = (m.change24h || 0) >= 0;
+  return `<span class="pill ${up ? 'up' : 'dn'}" data-chg>${ic(up ? 'trend-up' : 'trend-down', 11)} ${up ? '+' : ''}${(m.change24h || 0).toFixed(2)}%</span>`;
+}
+
+function updateMrow(row, m) {
+  if (!row) return;
+  const priceEl = row.querySelector('.pr b');
+  if (priceEl && priceEl.textContent !== fmt(m.priceUgx)) {
+    priceEl.textContent = fmt(m.priceUgx);
+    if (m._flash) { flash(priceEl, m._flash); m._flash = null; }
+  }
+  const pill = row.querySelector('[data-chg]');
+  if (pill) {
+    const up = (m.change24h || 0) >= 0;
+    const txt = `${up ? '+' : ''}${(m.change24h || 0).toFixed(2)}%`;
+    if (pill.dataset.txt !== txt) {
+      pill.dataset.txt = txt;
+      setHtml(pill, `${ic(up ? 'trend-up' : 'trend-down', 11)} ${txt}`);
+    }
+    pill.classList.toggle('up', up);
+    pill.classList.toggle('dn', !up);
+  }
+  const sp = row.querySelector('.spk');
+  if (sp) setHtml(sp, spark(m));
+}
+
+function updateMoversDom() {
+  const mv = $('#movers-strip');
+  if (!mv) return;
+  const top = [...S.markets].sort((a, b) => Math.abs(b.change24h || 0) - Math.abs(a.change24h || 0)).slice(0, 4);
+  const sig = top.map((m) => m.id).join(',');
+  if (mv.dataset.rows !== sig) {
+    mv.dataset.rows = sig;
+    mv.innerHTML = top.map((m) => `
+      <div class="mover" data-pair="${m.id}">
+        <div class="mv-name">${m.base} / ${m.quote}</div>
+        <div class="mv-price"></div>
+        <div class="mv-spark"></div>
+        <span class="pill up" data-chg></span>
+      </div>`).join('');
+    mv.querySelectorAll('[data-pair]').forEach((row) => {
+      row.onclick = () => { S.selectedPair = row.dataset.pair; localStorage.setItem('agro_pair', S.selectedPair); go('#/trade/' + row.dataset.pair); };
+    });
+  }
+  top.forEach((m) => {
+    const row = mv.querySelector(`[data-pair="${m.id}"]`);
+    if (!row) return;
+    const p = row.querySelector('.mv-price');
+    if (p && p.textContent !== fmt(m.priceUgx)) {
+      p.textContent = fmt(m.priceUgx);
+      if (m._flash) { flash(p, m._flash); m._flash = null; }
+    }
+    const pill = row.querySelector('[data-chg]');
+    if (pill) {
+      const up = (m.change24h || 0) >= 0;
+      const txt = `${up ? '+' : ''}${(m.change24h || 0).toFixed(2)}%`;
+      if (pill.dataset.txt !== txt) { pill.dataset.txt = txt; setHtml(pill, `${ic(up ? 'trend-up' : 'trend-down', 11)} ${txt}`); }
+      pill.classList.toggle('up', up);
+      pill.classList.toggle('dn', !up);
+    }
+    const sp = row.querySelector('.mv-spark');
+    if (sp) setHtml(sp, spark(m, 120, 30));
+  });
+}
+
+function updateMarketsDom() {
+  const list = $('#market-list');
+  if (!list) return;
+  const q = (S.mkQ || '').toLowerCase();
+  const f = S.mkF || 'all';
+  const shown = S.markets.filter((m) => (f === 'all' || (f === 'up' ? m.change24h >= 0 : m.change24h < 0)) && m.id.toLowerCase().includes(q));
+  for (const m of shown) updateMrow(list.querySelector(`[data-pair="${m.id}"]`), m);
+  updateMoversDom();
+}
+
 function viewMarkets(el, isUpdate) {
-  if (!isUpdate || !el.dataset.tabMatch) {
+  if (!isUpdate || !el.dataset.tabMatch || el.dataset.mview !== 'root') {
+    el.dataset.tabMatch = '1';
+    el.dataset.mview = 'root';
     const refCard = S.user?.role === 'admin'
       ? '<div class="card"><h3>Commodity reference prices</h3><div id="commodity-list" class="muted"></div></div>'
       : '';
     el.innerHTML = `
-      <div class="card" id="movers-card"><h3><svg class="ic" aria-hidden="true"><use href="#i-trend-up"/></svg> Top movers (24h)</h3><div id="movers-list" class="muted"></div></div>
-      <div class="card" id="markets-card"><h3>Markets</h3>
-        <input id="mk-search" autocomplete="off" placeholder="Search markets…" style="width:100%;margin-bottom:8px" />
-        <div class="seg" id="mk-filter"><button data-mf="all" class="active">All</button><button data-mf="up">Gainers</button><button data-mf="dn">Losers</button></div>
-        <div id="market-list"></div>
+      <input class="search" id="mk-search" autocomplete="off" placeholder="Search markets\u2026" />
+      <div class="chips" id="mk-filter">
+        <button class="chip2 on" data-mf="all">All</button>
+        <button class="chip2" data-mf="up">Gainers</button>
+        <button class="chip2" data-mf="dn">Losers</button>
       </div>
-      ${refCard}
-      <div class="card"><h3><svg class="ic" aria-hidden="true"><use href="#i-trophy"/></svg> Leaderboard — top traders</h3><div id="leader-list" class="muted"></div></div>
-      <div class="card"><h3>My price alerts</h3><div id="alerts-list"></div></div>`;
+      <div class="h2">Top movers \u2014 24h</div>
+      <div class="movers" id="movers-strip">${S.markets.length ? '' : '<div class="sk" style="width:150px;border-radius:16px"></div><div class="sk" style="width:150px;border-radius:16px"></div><div class="sk" style="width:150px;border-radius:16px"></div>'}</div>
+      <div class="h2">Watchlist</div>
+      <div class="sec" id="market-list">${S.markets.length ? '' : '<div class="sk"></div><div class="sk"></div><div class="sk"></div><div class="sk"></div><div class="sk"></div>'}</div>
+      <div class="chips" style="margin-top:2px">
+        <button class="chip2" data-mk-nav="#/markets/leaderboard">${ic('trophy', 14)} Top traders</button>
+        <button class="chip2" data-mk-nav="#/markets/alerts">${ic('bell', 14)} My price alerts</button>
+      </div>
+      ${refCard}`;
+    el.querySelectorAll('[data-mk-nav]').forEach((b) => { b.onclick = () => go(b.dataset.mkNav); });
     el.dataset.tabMatch = '1';
   }
   const list = $('#market-list');
-  if (list) {
+  if (list && S.markets.length) {
     const q = (S.mkQ || '').toLowerCase();
     const f = S.mkF || 'all';
     const shown = S.markets.filter((m) => (f === 'all' || (f === 'up' ? m.change24h >= 0 : m.change24h < 0)) && m.id.toLowerCase().includes(q));
     const sig = shown.map((m) => m.id).join(',');
     if (list.dataset.rows !== sig) {
       list.dataset.rows = sig;
-      list.innerHTML = shown.map((m) => `
-      <div class="market-row" data-pair="${m.id}">
+      list.innerHTML = shown.length ? shown.map((m) => `
+      <button class="mrow" data-pair="${m.id}">
         ${cropIcon(m.base)}
-        <div style="flex:1">
-          <div class="market-name">${m.base} / ${m.quote}</div>
-          <div class="market-sub"></div>
+        <div class="g">
+          <b>${m.base} / ${m.quote}</b>
+          <span class="spk"></span>
         </div>
-        <div class="market-price">
-          <div class="p"></div>
-          <div class="chg"></div>
+        <div class="pr">
+          <b></b>
+          ${pillHtml(m)}
         </div>
-      </div>`).join('');
-      list.querySelectorAll('.market-row').forEach((row) => {
-        row.onclick = () => { S.selectedPair = row.dataset.pair; localStorage.setItem('agro_pair', S.selectedPair); setTab('trade'); };
+      </button>`).join('') : '<div class="empty">No market matches your search</div>';
+      list.querySelectorAll('.mrow[data-pair]').forEach((row) => {
+        row.onclick = () => { S.selectedPair = row.dataset.pair; localStorage.setItem('agro_pair', S.selectedPair); go('#/trade/' + row.dataset.pair); };
       });
     }
-    shown.forEach((m) => updateMarketRow(list.querySelector(`[data-pair="${m.id}"]`), m));
+    shown.forEach((m) => updateMrow(list.querySelector(`[data-pair="${m.id}"]`), m));
   }
   const mkSearch = $('#mk-search');
   if (mkSearch && !mkSearch.dataset.wired) {
@@ -429,79 +607,62 @@ function viewMarkets(el, isUpdate) {
     mkFilter.querySelectorAll('[data-mf]').forEach((b) => {
       b.onclick = () => {
         S.mkF = b.dataset.mf;
-        mkFilter.querySelectorAll('[data-mf]').forEach((x) => x.classList.toggle('active', x === b));
+        mkFilter.querySelectorAll('[data-mf]').forEach((x) => x.classList.toggle('on', x === b));
         renderTab('markets', true);
       };
     });
   }
-  const movers = $('#movers-list');
-  if (movers) {
-    const top = [...S.markets].sort((a, b) => Math.abs(b.change24h) - Math.abs(a.change24h)).slice(0, 3);
-    const sig = top.map((m) => m.id).join(',');
-    if (movers.dataset.rows !== sig) {
-      movers.dataset.rows = sig;
-      movers.innerHTML = top.map((m) => `
-      <div class="market-row" data-mover="${m.id}">
-        ${cropIcon(m.base)}
-        <div style="flex:1">
-          <div class="market-name">${m.base} / ${m.quote}</div>
-          <div class="market-sub">${m.shock ? ic('bolt') : 'biggest 24h move'}</div>
-        </div>
-        <div class="market-price">
-          <div class="p"></div>
-          <div class="chg"></div>
-        </div>
-      </div>`).join('');
-      movers.querySelectorAll('[data-mover]').forEach((row) => {
-        row.onclick = () => { S.selectedPair = row.dataset.mover; localStorage.setItem('agro_pair', S.selectedPair); setTab('trade'); };
-      });
-    }
-    top.forEach((m) => updateMarketRow(movers.querySelector(`[data-mover="${m.id}"]`), m));
-  }
+  updateMoversDom();
   const cl = $('#commodity-list');
   if (cl) setHtml(cl, S.commodities.map((c) => `<span class="chip">${c.name}: <b class="green">${fmt(c.ugx)}</b> UGX/unit</span>`).join(''));
+}
+
+function viewLeaderboard(el, isUpdate) {
+  if (!isUpdate || !el.dataset.tabMatch || el.dataset.mview !== 'lb') {
+    el.dataset.tabMatch = '1';
+    el.dataset.mview = 'lb';
+    el.innerHTML = '<div class="sec" id="leader-list"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div><p class="muted" style="font-size:12px;text-align:center">Ranked by total profit across closed trades.</p>';
+  }
   const lb = $('#leader-list');
   if (lb && Date.now() - (S._lbAt || 0) > 10000) {
     S._lbAt = Date.now();
     api('leaderboard').then((r) => {
+      if (!$('#leader-list')) return;
       setHtml(lb, r.leaders.length
-        ? r.leaders.map((l, i) => `<div class="row" style="font-size:13px"><span><span class="rank${i === 0 ? ' rank-gold' : ''}">${i + 1}</span> ${esc(l.username)}</span><span class="${l.pnlTotalUgx >= 0 ? 'green' : 'red'}">${l.pnlTotalUgx >= 0 ? '+' : ''}${fmt(l.pnlTotalUgx)} UGX <span class="muted">(${l.winRatePct}% win)</span></span></div>`).join('<hr class="divider"/>')
-        : '<div class="empty">No closed trades yet — be the first on the board</div>');
+        ? r.leaders.map((l, i) => `<div class="arow"><div class="g"><b><span class="rank${i === 0 ? ' rank-gold' : ''}">${i + 1}</span> ${esc(l.username)}</b></div><span class="${l.pnlTotalUgx >= 0 ? 'green' : 'red'}">${l.pnlTotalUgx >= 0 ? '+' : ''}${fmt(l.pnlTotalUgx)} UGX <small class="muted">${l.winRatePct}% win</small></span></div>`).join('')
+        : '<div class="empty">No closed trades yet \u2014 be the first on the board</div>');
     }).catch(() => {});
+  }
+}
+
+function viewAlerts(el, isUpdate) {
+  if (!isUpdate || !el.dataset.tabMatch || el.dataset.mview !== 'al') {
+    el.dataset.tabMatch = '1';
+    el.dataset.mview = 'al';
+    el.innerHTML = `
+      <div class="sec" id="alerts-sec">
+        <div class="arow" style="cursor:default"><div class="g"><b>My price alerts</b><small>We notify you here when a price crosses your level.</small></div></div>
+        <div id="alerts-list"></div>
+      </div>
+      <p class="muted" style="font-size:12px;text-align:center">To add an alert, open a market on the Markets tab and tap the ${ic('bell', 12)} button.</p>`;
   }
   const al = $('#alerts-list');
   if (al) {
     const mine = (S.myAlerts || []);
-    if (!mine.length) setHtml(al, `<div class="empty">No alerts yet. Open a market and tap ${ic('bell')} to set one.</div>`);
-    else setHtml(al, mine.map((a) => `
-      <div class="row">
-        <span>${esc(a.pair)} ${a.direction === 'above' ? '≥' : '≤'} <b>${fmt(a.priceUgx)}</b> <span class="badge ${a.status}">${a.status}</span></span>
-        <button class="btn small ghost" data-del-alert="${a.id}">${ic('x')}</button>
+    if (!mine.length) setHtml(al, '<div class="empty">No alerts yet</div>');
+    else {
+      setHtml(al, mine.map((a) => `
+      <div class="arow">
+        <div class="g"><b>${esc(a.pair)} ${a.direction === 'above' ? '\u2265' : '\u2264'} ${fmt(a.priceUgx)} UGX</b><small>${a.status}</small></div>
+        <span class="badge ${a.status}">${a.status}</span>
+        <button class="btn sm ghost" data-del-alert="${a.id}">${ic('x', 12)}</button>
       </div>`).join(''));
-    al.querySelectorAll('[data-del-alert]').forEach((b) => {
-      b.onclick = async () => { try { await api(`alerts/${b.dataset.delAlert}`, 'DELETE'); refreshMe(); } catch (e) { toast(e.message, true); } };
-    });
-  }
-}
-
-function updateMarketRow(row, m, withSub = true) {
-  if (!row) return;
-  const chg = m.change24h;
-  const cls = chg >= 0 ? 'up' : 'down';
-  const sig = `<svg class="ic" style="width:12px;height:12px;vertical-align:-2px" aria-hidden="true"><use href="#i-trend-${chg >= 0 ? 'up' : 'down'}"/></svg>`;
-  if (withSub) {
-    const sub = `vol ${fmt(m.volume24h)} UGX/24h • spread ${m.spreadBps} bps${m.shock ? ` • <span class="red">${ic('bolt')} ${m.shock.pct > 0 ? '+' : ''}${m.shock.pct}%</span>` : ''}${S.autoPrices && S.autoPrices.enabled && !S.autoPrices.offline ? ` • <span class="green">${ic('globe')} auto</span>` : ''}`;
-    setHtml(row.querySelector('.market-sub'), sub);
-  }
-  const p = row.querySelector('.p');
-  if (p && p.textContent !== fmt(m.priceUgx)) p.textContent = fmt(m.priceUgx);
-  const c = row.querySelector('.chg');
-  if (c) {
-    const txt = `${sig} ${Math.abs(chg).toFixed(2)}%`;
-    if (c.dataset.txt !== txt) { c.dataset.txt = txt; c.innerHTML = txt; }
-    if (!c.classList.contains(cls)) {
-      c.classList.remove('up', 'down');
-      c.classList.add(cls);
+      al.querySelectorAll('[data-del-alert]').forEach((b) => {
+        b.onclick = async () => {
+          try { await api(`alerts/${b.dataset.delAlert}`, 'DELETE'); refreshMe(); renderTab('markets', true); }
+          catch (e) { toast(e.message, true); }
+        };
+      });
     }
   }
 }
@@ -509,58 +670,38 @@ function updateMarketRow(row, m, withSub = true) {
 /* ================= TRADE ================= */
 
 function viewTrade(el, isUpdate) {
-  if (!isUpdate || !el.dataset.tabMatch) {
+  if (!isUpdate || !el.dataset.tabMatch || el.dataset.tview !== 'trade') {
+    el.dataset.tabMatch = '1';
+    el.dataset.tview = 'trade';
     el.innerHTML = `
       <div class="card">
         <div class="row">
           <select id="pair-select"></select>
-          <button id="btn-alert" class="btn small ghost"><svg class="ic" style="width:14px;height:14px;vertical-align:-3px" aria-hidden="true"><use href="#i-bell"/></svg> Alert</button>
-        </div>
-        <div class="row" style="margin-top:8px">
-          <div><span id="trade-price" class="bold" style="font-size:20px">–</span> <span class="muted">UGX</span></div>
-          <div id="trade-chg" class="chg"></div>
-        </div>
-        <div id="trade-meta" class="muted" style="font-size:11px;margin-top:2px"></div>
-        <div class="seg" id="tf-seg" style="margin-top:10px">
-          <button data-tf="15M">15M</button><button data-tf="1H">1H</button><button data-tf="4H">4H</button><button data-tf="1D">1D</button><button data-tf="1W">1W</button><button data-tf="1M">1M</button><button data-ind="1" id="btn-ind"><svg class="ic" style="width:14px;height:14px;vertical-align:-3px" aria-hidden="true"><use href="#i-chart"/></svg> RSI/MACD</button>
-        </div>
-        <canvas id="main-chart" class="chart" width="900" height="360"></canvas>
-        <div class="muted" style="font-size:11px;margin-top:4px" id="chart-caption">1-minute candles • SMA(10) orange • SMA(30) blue</div>
-      </div>
-      <div class="card">
-        <div class="side-toggle">
-          <button id="side-long" class="active buy">BUY / Long</button>
-          <button id="side-short">SELL / Short</button>
-        </div>
-        <div class="seg" id="order-type-seg">
-          <button data-ot="market" class="active">Market</button>
-          <button data-ot="limit">Limit</button>
-        </div>
-        <div class="field"><label id="t-amt-label">Amount (UGX)</label><input id="t-amount" type="number" inputmode="numeric" placeholder="50000" /><div class="muted" style="font-size:11px;margin-top:4px" id="t-amt-hint"></div></div>
-        <div class="field"><label>Leverage</label>
-          <div class="seg" id="lev-seg">
-            <button data-lev="1" class="active">1x</button><button data-lev="2">2x</button><button data-lev="5">5x</button><button data-lev="10">10x</button><button data-lev="20">20x</button><button data-lev="50">50x</button>
+          <div style="display:flex;gap:6px">
+            <button id="btn-trade-alert" class="btn sm ghost" aria-label="Set a price alert">${ic('bell', 15)}</button>
+            <button id="btn-go-swap" class="btn sm ghost">${ic('swap', 15)} Swap</button>
           </div>
         </div>
-        <div id="limit-fields" class="hidden field"><label>Limit price (UGX)</label><input id="t-limit" type="number" step="any" placeholder="1250" /></div>
-        <div class="field"><label>Stop-loss price (UGX, optional)</label><input id="t-sl" type="number" step="any" placeholder="auto for market orders" /></div>
-        <div class="field"><label>Take-profit price (UGX, optional)</label><input id="t-tp" type="number" step="any" /></div>
-        <button id="btn-submit-order" class="btn primary">Place order</button>
+        <div class="row" style="margin-top:10px;align-items:baseline">
+          <div><span id="trade-price" class="bold" style="font-size:28px">\u2013</span> <span class="muted">UGX</span></div>
+          <div id="trade-chg"></div>
+        </div>
+        <div id="trade-meta" class="muted" style="font-size:12px;margin-top:2px"></div>
+        <div class="seg" id="tf-seg" style="margin-top:10px">
+          <button data-tf="15M">15M</button><button data-tf="1H">1H</button><button data-tf="4H">4H</button><button data-tf="1D">1D</button><button data-tf="1W">1W</button><button data-tf="1M">1M</button><button data-ind="1" id="btn-ind">RSI/MACD</button>
+        </div>
+        <canvas id="main-chart" class="chart" width="900" height="360"></canvas>
+        <div class="muted" style="font-size:11px;margin-top:4px" id="chart-caption"></div>
       </div>
       <div class="card"><h3 id="pos-list-title">Open positions</h3><div id="pos-list"></div></div>
-      <div class="card"><h3>Pending orders</h3><div id="order-list"></div></div>`;
-    el.dataset.tabMatch = '1';
-
-    $('#pair-select').onchange = () => { S.selectedPair = $('#pair-select').value; localStorage.setItem('agro_pair', S.selectedPair); updateTradeHeader(); };
-    $('#side-long').onclick = () => setSide('long');
-    $('#side-short').onclick = () => setSide('short');
-    $('#order-type-seg').querySelectorAll('button').forEach((b) => {
-      b.onclick = () => {
-        S.orderType = b.dataset.ot;
-        $('#order-type-seg').querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
-        $('#limit-fields').classList.toggle('hidden', S.orderType !== 'limit');
-      };
-    });
+      <div class="card"><h3>Pending orders</h3><div id="order-list"></div></div>
+      <div class="cta">
+        <button id="cta-buy" class="btn">Buy</button>
+        <button id="cta-sell" class="btn sell">Sell</button>
+      </div>`;
+    $('#pair-select').onchange = () => { S.selectedPair = $('#pair-select').value; localStorage.setItem('agro_pair', S.selectedPair); go('#/trade/' + S.selectedPair); };
+    $('#btn-go-swap').onclick = () => go('#/trade/swap');
+    $('#btn-trade-alert').onclick = createAlertForPair;
     $('#tf-seg').querySelectorAll('button[data-tf]').forEach((b) => {
       b.classList.toggle('active', b.dataset.tf === S.chartTf);
       b.onclick = () => {
@@ -573,21 +714,15 @@ function viewTrade(el, isUpdate) {
     const indBtn = $('#btn-ind');
     if (indBtn) {
       indBtn.classList.toggle('active', !!S.chartInd);
-      indBtn.textContent = S.chartInd || 'RSI/MACD';
       indBtn.onclick = () => {
         S.chartInd = S.chartInd === '' ? 'RSI' : S.chartInd === 'RSI' ? 'MACD' : '';
         localStorage.setItem('agro_ind', S.chartInd);
         indBtn.classList.toggle('active', !!S.chartInd);
-        indBtn.textContent = S.chartInd || 'RSI/MACD';
         drawMainChart();
       };
     }
-    $('#lev-seg').querySelectorAll('button').forEach((b) => {
-      b.onclick = () => $('#lev-seg').querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
-    });
-    $('#btn-submit-order').onclick = submitOrder;
-    $('#btn-alert').onclick = createAlertForPair;
-    setSide(S.tradeSide);
+    $('#cta-buy').onclick = () => openOrderSheet('long');
+    $('#cta-sell').onclick = () => openOrderSheet('short');
   }
 
   const sel = $('#pair-select');
@@ -600,8 +735,6 @@ function viewTrade(el, isUpdate) {
   drawMainChart();
 
   if (S.user?.demo) S.practice = true;
-  const btn = $('#btn-submit-order');
-  if (btn) btn.textContent = S.practice ? 'Place PRACTICE order' : 'Place order';
 
   const posList = $('#pos-list');
   if (posList) {
@@ -622,8 +755,8 @@ function viewTrade(el, isUpdate) {
           <span class="${pnl >= 0 ? 'green' : 'red'} bold">${pnl >= 0 ? '+' : ''}${fmt(pnl)} (${pct.toFixed(1)}%)</span>
         </div>
         <div class="row muted" style="font-size:12px">
-          <span>qty ${fmt(p.qtyBase, 2)} • entry ${fmt(p.entryUgx, 2)} UGX • ${p.leverage}x</span>
-          <span>SL ${p.stopLoss ?? '–'} / TP ${p.takeProfit ?? '–'}</span>
+          <span>qty ${fmt(p.qtyBase, 2)} \u2022 entry ${fmt(p.entryUgx, 2)} UGX \u2022 ${p.leverage}x</span>
+          <span>SL ${p.stopLoss ?? '\u2013'} / TP ${p.takeProfit ?? '\u2013'}</span>
         </div>
         ${p.tag !== 'swap' ? `<button class="btn small primary" data-close="${p.id}" data-paper="${p.tag === 'paper' ? 1 : 0}" style="margin-top:8px">Close position</button>` : ''}
       </div>`;
@@ -648,7 +781,7 @@ function viewTrade(el, isUpdate) {
     if (!orders.length) setHtml(ordList, '<div class="empty">No pending orders</div>');
     else setHtml(ordList, orders.map((o) => `
       <div class="pos-row row">
-        <span><b>${o.side === 'long' ? 'BUY' : 'SELL'}</b> limit @ ${fmt(o.triggerPriceUgx)} UGX • ${fmt(o.notionalUgx)} UGX ${o.leverage}x</span>
+        <span><b>${o.side === 'long' ? 'BUY' : 'SELL'}</b> limit @ ${fmt(o.triggerPriceUgx)} UGX \u2022 ${fmt(o.notionalUgx)} UGX ${o.leverage}x</span>
         <button class="btn small ghost" data-cancel="${o.id}">${ic('x')}</button>
       </div>`).join(''));
     ordList.querySelectorAll('[data-cancel]').forEach((b) => {
@@ -657,30 +790,17 @@ function viewTrade(el, isUpdate) {
   }
 }
 
-function setSide(side) {
-  S.tradeSide = side;
-  $('#side-long').classList.toggle('active', side === 'long');
-  $('#side-long').classList.toggle('buy', side === 'long');
-  $('#side-short').classList.toggle('active', side === 'short');
-  $('#side-short').classList.toggle('sell', side === 'short');
-  const btn = $('#btn-submit-order');
-  btn.textContent = `${side === 'long' ? 'BUY' : 'SELL'} ${S.orderType === 'limit' ? 'limit' : 'market'}`;
-  btn.className = `btn ${side === 'long' ? 'primary' : 'sell'}`;
-}
-
 function updateTradeHeader() {
   const m = S.markets.find((x) => x.id === S.selectedPair);
   if (!m) return;
   const priceEl = $('#trade-price'), chgEl = $('#trade-chg');
   if (!priceEl) return;
   priceEl.textContent = fmt(m.priceUgx);
-  chgEl.innerHTML = `<svg class="ic" style="width:12px;height:12px;vertical-align:-2px" aria-hidden="true"><use href="#i-trend-${m.change24h >= 0 ? 'up' : 'down'}"/></svg> ${Math.abs(m.change24h).toFixed(2)}% / 24h`;
-  chgEl.className = `chg ${m.change24h >= 0 ? 'up' : 'down'}`;
+  const up = m.change24h >= 0;
+  setHtml(chgEl, `<span class="pill ${up ? 'up' : 'dn'}">${ic(up ? 'trend-up' : 'trend-down', 11)} ${up ? '+' : ''}${Math.abs(m.change24h).toFixed(2)}%</span> <span class="muted">24h</span>`);
   const meta = $('#trade-meta');
-  if (meta) setHtml(meta, `Spread ${m.spreadBps} bps • house inv ${fmt(m.houseInventoryUgx)} UGX`);
-  const label = $('#t-amt-label'), hint = $('#t-amt-hint'), amt = $('#t-amount');
-  if (label) label.textContent = `Amount (${cur()})`;
-  if (hint && amt) hint.textContent = amt.value ? `≈ ${fmt(toUgx(Number(amt.value)))} UGX` : '';
+  if (meta) setHtml(meta, `Spread ${m.spreadBps} bps${m.shock ? ` \u2022 <span class="red">${ic('bolt')} ${m.shock.pct > 0 ? '+' : ''}${m.shock.pct}%</span>` : ''}${S.autoPrices && S.autoPrices.enabled && !S.autoPrices.offline ? ` \u2022 <span class="green">${ic('globe')} auto</span>` : ''}`);
+  if (m._flash) { flash(priceEl, m._flash); m._flash = null; }
 }
 
 const TF_DEFS = {
@@ -821,42 +941,139 @@ function drawMainChart() {
   }
 }
 
-async function submitOrder() {
-  const amount = toUgx(Number($('#t-amount').value));
-  const lev = Number($('#lev-seg .active')?.dataset.lev || 1);
-  if (!amount || amount <= 0) return toast('Enter an amount', true);
-  if (S.practice) {
-    if (S.orderType === 'limit') return toast('Practice mode supports market orders only', true);
-    try {
-      const r = await api('paper/order', 'POST', {
-        pair: S.selectedPair, side: S.tradeSide, notionalUgx: amount, leverage: lev,
-        stopLoss: Number($('#t-sl').value) || null, takeProfit: Number($('#t-tp').value) || null,
-      });
-      toast(`PRACTICE filled: ${S.tradeSide === 'long' ? 'LONG' : 'SHORT'} ${fmt(r.position.qtyBase, 2)} @ ${fmt(r.position.entryUgx, 2)} UGX`);
-      $('#t-amount').value = '';
-      refreshMe();
-    } catch (e) { toast(e.message, true); }
-    return;
-  }
+/* ================= ORDER SHEET ================= */
+
+function openSheet(html) {
+  const sheet = $('#sheet');
+  if (!sheet) return;
+  setHtml(sheet, `<div class="grab"></div>${html}`);
+  document.body.classList.add('sh');
+}
+
+function closeSheet() {
+  document.body.classList.remove('sh');
+}
+
+function orderLev() {
+  return Number(document.querySelector('#os-lev .chip2.on')?.dataset.lev || 1);
+}
+
+function updateOrderSheetSummary() {
+  const m = S.markets.find((x) => x.id === S.selectedPair);
+  if (!m) return;
+  const amtLocal = Number($('#os-amount')?.value || 0);
+  const amt = toUgx(amtLocal);
+  const lev = orderLev();
+  const side = S.tradeSide;
+  const spread = (m.spreadBps || 0) / 10000;
+  const entry = side === 'long' ? m.priceUgx * (1 + spread / 2) : m.priceUgx * (1 - spread / 2);
+  const margin = amt / lev;
+  const worst = margin * 0.9;
+  const sum = $('#os-sum');
+  if (sum) setHtml(sum, `
+    <div><span>Price now</span><b>${fmt(m.priceUgx)} UGX</b></div>
+    <div><span>Est. price you'll get</span><b>${fmt(entry, 2)} UGX</b></div>
+    <div><span>Margin required (${lev}x)</span><b>${moneyNum(margin)}</b></div>
+    <div><span>Most you can lose</span><b class="red">${moneyNum(worst)}</b></div>
+    <div><span>Worst case</span><span>liquidation at 90% of margin</span></div>`);
+  const hint = $('#os-amt-hint');
+  if (hint) hint.textContent = amtLocal ? `\u2248 ${fmt(toUgx(amtLocal))} UGX` : '';
+  const btn = $('#os-submit');
+  if (btn) btn.textContent = amtLocal > 0
+    ? `${side === 'long' ? 'Buy' : 'Sell'} ${fmt(amtLocal)} ${cur()} of ${m.base} / ${m.quote}`
+    : `Enter an amount to ${side === 'long' ? 'buy' : 'sell'} ${m.base} / ${m.quote}`;
+}
+
+function openOrderSheet(side) {
+  const m = S.markets.find((x) => x.id === S.selectedPair);
+  if (!m) return toast('Market is still loading \u2014 try again in a moment', true);
+  S.tradeSide = side;
+  S.orderType = S.orderType === 'limit' ? 'limit' : 'market';
+  const lev = S.sheetLev || 1;
+  openSheet(`
+    <h2>${side === 'long' ? 'Buy' : 'Sell'} ${m.base} / ${m.quote}</h2>
+    <div class="chips" id="os-ot">
+      <button class="chip2 ${S.orderType === 'market' ? 'on' : ''}" data-ot="market">Market</button>
+      <button class="chip2 ${S.orderType === 'limit' ? 'on' : ''}" data-ot="limit">Limit</button>
+    </div>
+    <div class="field"><label>Amount (${esc(cur())})</label><input class="in" id="os-amount" type="number" inputmode="numeric" placeholder="200000" /><div class="muted" style="font-size:12px;margin-top:4px;min-height:15px" id="os-amt-hint"></div></div>
+    <div class="field"><label>Leverage \u2014 higher leverage means faster liquidation</label><div class="chips" id="os-lev">${[1, 2, 5, 10, 20, 50].map((l) => `<button class="chip2 ${l === lev ? 'on' : ''}" data-lev="${l}">${l}x</button>`).join('')}</div></div>
+    <div class="field ${S.orderType === 'limit' ? '' : 'hidden'}" id="os-limit-field"><label>Limit price (UGX)</label><input class="in" id="os-limit" type="number" step="any" inputmode="decimal" placeholder="${fmt(m.priceUgx)}" /></div>
+    <div class="field"><label>Take profit (UGX, optional)</label><input id="os-tp" type="number" step="any" inputmode="decimal" placeholder="optional" /></div>
+    <div class="field"><label>Stop loss (UGX, optional)</label><input id="os-sl" type="number" step="any" inputmode="decimal" placeholder="optional" /></div>
+    <div class="sum" id="os-sum"></div>
+    <button id="os-submit" class="btn ${side === 'long' ? '' : 'sell'}"></button>
+    <button id="os-cancel" class="btn ghost" style="margin-top:8px">Cancel</button>
+  `);
+  const sheet = $('#sheet');
+  sheet.querySelectorAll('#os-ot .chip2').forEach((b) => {
+    b.onclick = () => {
+      S.orderType = b.dataset.ot;
+      sheet.querySelectorAll('#os-ot .chip2').forEach((x) => x.classList.toggle('on', x === b));
+      $('#os-limit-field').classList.toggle('hidden', S.orderType !== 'limit');
+    };
+  });
+  sheet.querySelectorAll('#os-lev .chip2').forEach((b) => {
+    b.onclick = () => {
+      S.sheetLev = Number(b.dataset.lev);
+      sheet.querySelectorAll('#os-lev .chip2').forEach((x) => x.classList.toggle('on', x === b));
+      updateOrderSheetSummary();
+    };
+  });
+  $('#os-amount').addEventListener('input', updateOrderSheetSummary);
+  $('#os-submit').onclick = submitSheetOrder;
+  $('#os-cancel').onclick = closeSheet;
+  updateOrderSheetSummary();
+}
+
+function sheetReceipt(ok, line) {
+  const m = S.markets.find((x) => x.id === S.selectedPair);
+  openSheet(`
+    ${ok ? '<div class="ok"><svg aria-hidden="true"><use href="#i-check"/></svg></div>' : ''}
+    <h2 style="text-align:center">${ok ? 'Confirmed' : 'Failed'}</h2>
+    <p class="muted" style="text-align:center;font-size:13px">${esc(line)}</p>
+    <div class="sum">
+      <div><span>Market</span><b>${m ? `${m.base} / ${m.quote}` : '\u2014'}</b></div>
+      <div><span>Status</span><b class="green">Confirmed</b></div>
+    </div>
+    <button id="os-done" class="btn">Done</button>
+  `);
+  const d = $('#os-done');
+  if (d) d.onclick = () => { closeSheet(); renderTab(currentRoute().tab, true); };
+}
+
+async function submitSheetOrder() {
+  const m = S.markets.find((x) => x.id === S.selectedPair);
+  if (!m) return;
+  const amtLocal = Number($('#os-amount')?.value || 0);
+  const amt = toUgx(amtLocal);
+  const lev = orderLev();
+  const side = S.tradeSide;
+  const sl = Number($('#os-sl')?.value) || null;
+  const tp = Number($('#os-tp')?.value) || null;
+  if (!amt || amt <= 0) { toast('Enter an amount first', true); return; }
+  const btn = $('#os-submit');
+  btn.disabled = true;
+  btn.textContent = 'Pending\u2026';
   try {
-    if (S.orderType === 'limit') {
-      const trigger = Number($('#t-limit').value);
-      if (!trigger) return toast('Enter a limit price', true);
-      const sl = Number($('#t-sl').value) || undefined;
-      const tp = Number($('#t-tp').value) || undefined;
-      await api('orders', 'POST', { pair: S.selectedPair, side: S.tradeSide, type: 'limit', triggerPrice: trigger, notionalUgx: amount, leverage: lev, stopLoss: sl, takeProfit: tp });
-      toast('Limit order placed');
+    if (S.practice) {
+      if (S.orderType === 'limit') throw new Error('Practice accounts place market orders only');
+      const r = await api('paper/order', 'POST', { pair: S.selectedPair, side, notionalUgx: amt, leverage: lev, stopLoss: sl, takeProfit: tp });
+      sheetReceipt(true, `${side === 'long' ? 'Bought' : 'Sold'} ${fmt(r.position.qtyBase, 2)} ${m.base} at ${fmt(r.position.entryUgx, 2)} UGX \u2014 practice money`);
+    } else if (S.orderType === 'limit') {
+      const trigger = Number($('#os-limit')?.value);
+      if (!trigger) { btn.disabled = false; updateOrderSheetSummary(); return toast('Enter a limit price', true); }
+      await api('orders', 'POST', { pair: S.selectedPair, side, type: 'limit', triggerPrice: trigger, notionalUgx: amt, leverage: lev, stopLoss: sl || undefined, takeProfit: tp || undefined });
+      sheetReceipt(true, `Limit order placed \u2014 ${side === 'long' ? 'buys' : 'sells'} when the price reaches ${fmt(trigger)} UGX`);
     } else {
-      const r = await api('positions', 'POST', {
-        pair: S.selectedPair, side: S.tradeSide, notionalUgx: amount, leverage: lev,
-        stopLoss: Number($('#t-sl').value) || null, takeProfit: Number($('#t-tp').value) || null,
-      });
+      const r = await api('positions', 'POST', { pair: S.selectedPair, side, notionalUgx: amt, leverage: lev, stopLoss: sl, takeProfit: tp });
       const p = r.position;
-      toast(`Filled vs house: ${S.tradeSide === 'long' ? 'LONG' : 'SHORT'} ${fmt(p.qtyBase, 2)} ${p.pair.split('-')[0]} @ ${fmt(p.entryUgx, 2)} UGX`);
+      sheetReceipt(true, `${side === 'long' ? 'Bought' : 'Sold'} ${fmt(p.qtyBase, 2)} ${m.base} at ${fmt(p.entryUgx, 2)} UGX`);
     }
-    $('#t-amount').value = '';
     refreshMe();
   } catch (e) {
+    btn.disabled = false;
+    updateOrderSheetSummary();
     toast(e.message, true);
   }
 }
@@ -1002,12 +1219,12 @@ function viewEarn(el, isUpdate) {
         </button>
       </div>`;
       el.querySelectorAll('[data-ev]').forEach((b) => {
-        b.onclick = () => { S.earnView = b.dataset.ev; renderTab('earn'); };
+        b.onclick = () => go('#/earn/' + b.dataset.ev);
       });
       return;
     }
     el.innerHTML = `<button id="btn-earn-back" class="btn small ghost">← Back</button><div id="earn-sub" style="margin-top:10px"></div>`;
-    $('#btn-earn-back').onclick = () => { S.earnView = null; renderTab('earn'); };
+    $('#btn-earn-back').onclick = () => go('#/earn');
   }
   const sub = $('#earn-sub');
   if (!sub) return;
@@ -1263,58 +1480,37 @@ function viewSettings(el, isUpdate) {
     el.dataset.sview = view;
     const demo = !!S.user?.demo;
     if (view === 'root') {
+      const u = S.user || {};
+      const kycDone = kycStepsDone();
+      const kycText = kycDone >= 3 ? 'Verified \u2014 higher limits active' : kycDone > 0 ? `${kycDone} of 3 steps done` : 'Not started \u2014 verify for higher limits';
       el.innerHTML = `
-      <div class="card">
-        <h3>Account</h3>
-        <div class="row"><span class="muted">Username</span><b>@${esc(S.user?.username || '')}</b></div>
-        <div class="row"><span class="muted">Country</span><span>${esc(S.user?.country || '')} \u2022 ${esc(S.user?.currency || '')}</span></div>
-        <div class="row"><span class="muted">Account type</span><span>${demo ? `${ic('flask')} Demo` : `${ic('coins')} Real`}</span></div>
+      <div class="hero" style="display:flex;align-items:center;gap:14px">
+        <span class="asset-ic" style="width:48px;height:48px">${ic('user', 22)}</span>
+        <div style="flex:1;min-width:0">
+          <b style="font-size:17px">@${esc(u.username || '')}</b>
+          <div class="muted" style="font-size:12px">${esc(u.country || '')} \u2022 ${esc(u.currency || '')} \u2022 ${demo ? 'Practice account' : 'Real account'}</div>
+        </div>
       </div>
-      <div class="tile-grid" style="margin-top:10px">
-        <button class="tile" data-sv="kyc">
-          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-id"/></svg>
-          <b>Verification</b>
-          <span class="muted">Verify your ID for higher limits</span>
-        </button>
-        <button class="tile" data-sv="notifications">
-          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-bell"/></svg>
-          <b>Notifications</b>
-          <span class="muted">In-app alerts and SMS</span>
-        </button>
-        <button class="tile" data-sv="referral">
-          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-gift"/></svg>
-          <b>Referral &amp; rewards</b>
-          <span class="muted">Invite friends, earn XP points</span>
-        </button>
-        <button class="tile" data-sv="community">
-          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-chat"/></svg>
-          <b>Trading community</b>
-          <span class="muted">Chat and ask questions</span>
-        </button>
-        <button class="tile" data-sv="support">
-          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-info"/></svg>
-          <b>Support &amp; help</b>
-          <span class="muted">Tickets, answers and FAQ</span>
-        </button>
-        <button class="tile" data-sv="security">
-          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-lock"/></svg>
-          <b>Security</b>
-          <span class="muted">Signed-in devices</span>
-        </button>
-        <button class="tile" data-sv="about">
-          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-globe"/></svg>
-          <b>About</b>
-          <span class="muted">What AGROTRADE is</span>
-        </button>
+      <div class="sec">
+        <button class="arow" data-sv="kyc">${ic('id', 20)}<div class="g"><b>Verification</b><small>${kycText}</small><div class="kyc-track"><span class="${kycDone > 0 ? 'done' : ''}"></span><span class="${kycDone > 1 ? 'done' : ''}"></span><span class="${kycDone > 2 ? 'done' : ''}"></span></div></div></button>
+        <button class="arow" data-sv="security">${ic('lock', 20)}<div class="g"><b>Security &amp; sessions</b><small>Signed-in devices</small></div></button>
+        <button class="arow" data-sv="notifications">${ic('bell', 20)}<div class="g"><b>Notifications</b><small>In-app alerts and SMS</small></div></button>
+        <button class="arow" data-sv="community">${ic('chat', 20)}<div class="g"><b>Trading community</b><small>Chat and ask questions</small></div></button>
+        <button class="arow" data-sv="support">${ic('info', 20)}<div class="g"><b>Support &amp; help</b><small>Tickets, answers and FAQ</small></div></button>
+        <button class="arow" data-sv="referral">${ic('gift', 20)}<div class="g"><b>Referral &amp; rewards</b><small>Invite friends, earn XP points</small></div></button>
+        ${S.user?.role === 'admin' ? `<button class="arow" data-adm="1">${ic('shield', 20)}<div class="g"><b>Watchtower</b><small>Admin tools \u2014 deposits, withdrawals, market</small></div></button>` : ''}
+        <button class="arow" data-sv="about">${ic('globe', 20)}<div class="g"><b>About</b><small>What AGROTRADE is</small></div></button>
       </div>
-      <div class="card" style="margin-top:10px">
-        <button id="btn-logout" class="btn ghost" style="width:100%">Log out</button>
-        <p class="muted" style="font-size:11px;margin-top:8px;text-align:center">AGROTRADE \u2022 cash-settled commodity price trading</p>
-      </div>`;
+      <div class="sec" style="margin-top:12px">
+        <button class="arow danger" id="btn-logout">${ic('x', 20)}<div class="g"><b>Log out</b></div></button>
+      </div>
+      <p class="muted" style="font-size:12px;text-align:center;margin:12px 0">AGROTRADE \u2022 cash-settled commodity price trading</p>`;
       $('#btn-logout').onclick = logout;
       el.querySelectorAll('[data-sv]').forEach((b) => {
-        b.onclick = () => { S.settingsView = b.dataset.sv; renderTab('settings'); };
+        b.onclick = () => go(`#/account/${b.dataset.sv}`);
       });
+      const admBtn = el.querySelector('[data-adm]');
+      if (admBtn) admBtn.onclick = () => go('#/admin');
       return;
     }
     let body = '';
@@ -1366,7 +1562,7 @@ function viewSettings(el, isUpdate) {
       </div>`;
     }
     el.innerHTML = `<button id="btn-settings-back" class="btn small ghost">\u2190 Back</button>${body}`;
-    $('#btn-settings-back').onclick = () => { S.settingsView = null; renderTab('settings'); };
+    $('#btn-settings-back').onclick = () => go('#/account');
     S._kycAt = 0; S._commAt = 0; S._supAt = 0; S._notifAt = 0; S._refAt = 0;
     const shareRef = $('#btn-share-ref');
     if (shareRef) {
@@ -1415,7 +1611,7 @@ function viewSettings(el, isUpdate) {
   if (btnSo && !btnSo.dataset.wired) {
     btnSo.dataset.wired = '1';
     btnSo.onclick = async () => {
-      try { const r = await api('auth/sessions/signout-all', 'POST', {}); toast(`Signed out ${r.removed} other device(s)`); S.settingsView = 'security'; renderTab('settings'); }
+      try { const r = await api('auth/sessions/signout-all', 'POST', {}); toast(`Signed out ${r.removed} other device(s)`); go('#/account/security'); }
       catch (e) { toast(e.message, true); }
     };
   }
@@ -1459,9 +1655,11 @@ function viewWallet(el, isUpdate) {
         </div>
         <div class="bank-sub" id="wallet-chip-state">loading wallet\u2026</div>
       </div>
-      <div class="row" style="gap:8px;margin-top:10px">
-        <button class="btn primary" data-wv="deposit" style="flex:1">Add funds</button>
-        <button class="btn ghost" data-wv="send" style="flex:1">Send funds</button>
+      <div class="acts">
+        <button class="act" data-wv="deposit"><svg aria-hidden="true"><use href="#i-deposit"/></svg>Deposit</button>
+        <button class="act" data-wv="send"><svg aria-hidden="true"><use href="#i-share"/></svg>Send</button>
+        <button class="act" data-wv="withdraw"><svg aria-hidden="true"><use href="#i-withdraw"/></svg>Withdraw</button>
+        <button class="act" data-wv="swap"><svg aria-hidden="true"><use href="#i-swap"/></svg>Swap</button>
       </div>
       <div class="card" style="margin-top:10px">
         <h3>Assets</h3>
@@ -1470,7 +1668,15 @@ function viewWallet(el, isUpdate) {
       <div class="card"><h3>My performance</h3><div id="perf-box" class="muted">\u2026</div></div>
       <div class="card"><h3>Portfolio allocation</h3><div id="alloc-box" class="muted">\u2026</div></div>
       <div class="card"><h3>History</h3><div id="tx-list"></div></div>`;
-      el.querySelectorAll('[data-wv]').forEach((b) => { b.onclick = () => { if (b.dataset.wv === 'deposit') S.depMode = null; if (b.dataset.wv === 'send') S.sendMode = null; S.walletView = b.dataset.wv; renderTab('wallet'); }; });
+      el.querySelectorAll('[data-wv]').forEach((b) => {
+        b.onclick = () => {
+          const v = b.dataset.wv;
+          if (v === 'swap') return go('#/trade/swap');
+          if (v === 'deposit') S.depMode = null;
+          if (v === 'send') S.sendMode = null;
+          go('#/wallet/' + v);
+        };
+      });
       const eye = $('#btn-eye');
       if (eye) eye.onclick = () => {
         S.hideBalance = !S.hideBalance;
@@ -1558,7 +1764,7 @@ function viewWallet(el, isUpdate) {
         </div>`;
       }
       el.innerHTML = `<button id="btn-wallet-back" class="btn small ghost">\u2190 Wallet</button>${body}`;
-      $('#btn-wallet-back').onclick = () => { S.walletView = 'root'; renderTab('wallet'); };
+      $('#btn-wallet-back').onclick = () => go('#/wallet');
       const db = $('#btn-deposit');
       if (db) db.onclick = submitDeposit;
       const wb = $('#btn-withdraw-crypto');
@@ -1656,24 +1862,35 @@ function viewWallet(el, isUpdate) {
   }
   const tx = $('#tx-list');
   if (tx) {
-    const txs = (S.user?.txs || []).slice(0, 30);
-    if (!txs.length) setHtml(tx, '<div class="empty">No transactions yet</div>');
+    const txs = (S.user?.txs || []).slice(0, 60);
+    if (!txs.length) setHtml(tx, '<div class="empty">No activity yet</div>');
     else {
       const TX_ICONS = { shock_close: 'bolt', trade_open: 'swap', trade_close: 'swap', deposit: 'deposit', withdraw_pending: 'withdraw', lp_add: 'drop', lp_remove: 'drop', vault_join: 'vault', vault_leave: 'vault', protect_buy: 'shield', protect_payout: 'shield' };
-      setHtml(tx, txs.map((t) => {
-        const isPaper = (t.meta && t.meta.paper) || t.type === 'paper_close' || t.type === 'paper_auto';
-        const icon = isPaper ? ic('flask') : (TX_ICONS[t.type] ? ic(TX_ICONS[t.type]) : '');
-        if (isPaper) return `
-      <div class="row" style="font-size:13px;opacity:.75">
-        <span>${icon} ${esc(t.note || t.type)}<br><span class="muted" style="font-size:11px">${new Date(t.t).toLocaleString()} \u2022 practice money, not real funds</span></span>
-        <span class="muted">${ic('flask')} paper</span>
+      const groups = new Map();
+      for (const t of txs) {
+        const key = new Date(t.t).toDateString();
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(t);
+      }
+      let rows = '';
+      for (const [key, list] of groups) {
+        rows += `<div class="day-h">${dayLabel(new Date(key))}</div>`;
+        rows += list.map((t) => {
+          const idx = txs.indexOf(t);
+          const isPaper = (t.meta && t.meta.paper) || t.type === 'paper_close' || t.type === 'paper_auto';
+          const icon = isPaper ? ic('flask') : (TX_ICONS[t.type] ? ic(TX_ICONS[t.type]) : ic('clock'));
+          return `
+      <div class="txrow" data-txi="${idx}">
+        ${icon}
+        <div class="g">${esc(t.note || t.type)}<small>${new Date(t.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${isPaper ? ' \u2022 practice money' : ''}</small></div>
+        <span class="amt ${t.amount >= 0 ? 'green' : 'red'}">${t.amount >= 0 ? '+' : ''}${money(t.amount)}</span>
       </div>`;
-        return `
-      <div class="row" style="font-size:13px">
-        <span>${icon} ${esc(t.note || t.type)}<br><span class="muted" style="font-size:11px">${new Date(t.t).toLocaleString()}</span></span>
-        <span class="${t.amount >= 0 ? 'green' : 'red'}">${t.amount >= 0 ? '+' : ''}${money(t.amount)}</span>
-      </div>`;
-      }).join('<hr class="divider" />'));
+        }).join('');
+      }
+      setHtml(tx, `<div class="sec" style="margin-bottom:0">${rows}</div>`);
+      tx.querySelectorAll('[data-txi]').forEach((row) => {
+        row.onclick = () => txReceipt(txs[Number(row.dataset.txi)]);
+      });
     }
   }
   const deps = $('#my-deposits');
@@ -2424,6 +2641,149 @@ async function reviewWithdrawal(id, approve) {
   catch (e) { toast(e.message, true); }
 }
 
+/* ================= LIVE DATA (SSE) ================= */
+
+let sse = null;
+let sseRetry = 0;
+let lastTickAt = 0;
+
+function startLiveData() {
+  if (!S.timers) S.timers = [];
+  S.timers.push(setInterval(refreshMe, 10000));
+  S.timers.push(setInterval(checkStale, 5000));
+  if (typeof EventSource === 'undefined') {
+    S.timers.push(setInterval(refreshMarkets, 2500));
+    return;
+  }
+  sseOpen();
+  document.addEventListener('visibilitychange', onVisChange);
+  window.addEventListener('pagehide', sseClose);
+}
+
+function sseOpen() {
+  if (sse || document.hidden) return;
+  clearTimeout(sseRetry);
+  try {
+    sse = new EventSource('/api/stream');
+    sse.onmessage = (ev) => {
+      if (!ev.data || ev.data === 'ping') return;
+      try { applyStreamTick(JSON.parse(ev.data)); } catch (_) { /* ignore malformed frame */ }
+    };
+    sse.onerror = () => {
+      sseClose();
+      sseRetry = setTimeout(sseOpen, 3000);
+    };
+  } catch (_) {
+    S.timers.push(setInterval(refreshMarkets, 2500));
+  }
+}
+
+function sseClose() {
+  if (sse) {
+    try { sse.close(); } catch (_) { /* already closed */ }
+    sse = null;
+  }
+}
+
+function onVisChange() {
+  if (document.hidden) {
+    sseClose();
+  } else {
+    sseOpen();
+    refreshMe();
+    refreshMarkets();
+  }
+}
+
+function checkStale() {
+  const b = $('#stale-banner');
+  if (!b) return;
+  const stale = !document.hidden && S.markets.length > 0 && lastTickAt && Date.now() - lastTickAt > 12000;
+  b.classList.toggle('hidden', !stale);
+}
+
+function applyStreamTick(d) {
+  lastTickAt = Date.now();
+  const sb = $('#stale-banner');
+  if (sb) sb.classList.add('hidden');
+  if (typeof d.paused === 'boolean') S.paused = d.paused;
+  if (d.marketHours) S.marketHours = d.marketHours;
+  const pb = $('#paused-banner');
+  if (pb) pb.classList.toggle('hidden', !S.paused);
+  const cb = $('#closed-banner');
+  if (cb) {
+    const mh = S.marketHours || {};
+    const closed = S.paused || mh.open === false;
+    cb.classList.toggle('hidden', !closed);
+  }
+  if (!Array.isArray(d.markets)) return;
+  for (const t of d.markets) {
+    const m = S.markets.find((x) => x.id === t.id);
+    if (!m) continue;
+    if (t.priceUgx != null && t.priceUgx !== m.priceUgx) {
+      const prev = m.priceUgx;
+      m.priceUgx = t.priceUgx;
+      m._flash = prev == null ? null : t.priceUgx > prev ? 'fu' : t.priceUgx < prev ? 'fd' : null;
+    }
+    if (t.change24h != null) m.change24h = t.change24h;
+    if (t.spreadBps != null) m.spreadBps = t.spreadBps;
+    if (t.volume24h != null) m.volume24h = t.volume24h;
+    if (t.shock !== undefined) m.shock = t.shock;
+    if (Array.isArray(t.spark) && t.spark.length) m.sparkline = t.spark;
+  }
+  const route = currentRoute();
+  if (route.tab === 'markets') updateMarketsDom();
+  else if (route.tab === 'trade') {
+    updateTradeHeader();
+    if (route.sub[0] !== 'swap') drawMainChart();
+  }
+  if (Date.now() - (S._snapAt || 0) > 30000) {
+    S._snapAt = Date.now();
+    saveMarketSnapshot({ markets: S.markets, commodities: S.commodities, paused: S.paused, marketHours: S.marketHours });
+  }
+}
+
+/* ================= SHARED HELPERS ================= */
+
+function dayLabel(d) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const day = new Date(d);
+  day.setHours(0, 0, 0, 0);
+  const diff = Math.round((today - day) / 86400000);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  return day.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+}
+
+function txReceipt(t) {
+  if (!t) return;
+  const TX_ICONS = { shock_close: 'bolt', trade_open: 'swap', trade_close: 'swap', deposit: 'deposit', withdraw_pending: 'withdraw', lp_add: 'drop', lp_remove: 'drop', vault_join: 'vault', vault_leave: 'vault', protect_buy: 'shield', protect_payout: 'shield' };
+  const isPaper = (t.meta && t.meta.paper) || t.type === 'paper_close' || t.type === 'paper_auto';
+  const icon = isPaper ? 'flask' : (TX_ICONS[t.type] || 'clock');
+  openSheet(`
+    <div class="ok"><svg aria-hidden="true"><use href="#i-${icon}"/></svg></div>
+    <h2 style="text-align:center">${esc(t.note || t.type)}</h2>
+    <div class="sum">
+      <div><span>Amount</span><b class="${t.amount >= 0 ? 'green' : 'red'}">${t.amount >= 0 ? '+' : ''}${money(t.amount)}</b></div>
+      <div><span>Date</span><b>${new Date(t.t).toLocaleString()}</b></div>
+      <div><span>Status</span><b class="green">Completed</b></div>
+      ${isPaper ? '<div><span>Type</span><b>Practice money</b></div>' : ''}
+    </div>
+    <button id="txr-done" class="btn ghost">Close</button>
+  `);
+  const d = $('#txr-done');
+  if (d) d.onclick = closeSheet;
+}
+
+function kycStepsDone() {
+  const st = S.user?.kycStatus || 'none';
+  if (st === 'approved') return 3;
+  if (st === 'pending') return 2;
+  if (st === 'rejected') return 1;
+  return 0;
+}
+
 /* ================= BOOT ================= */
 
 $('#btn-login').onclick = emailLogin;
@@ -2461,24 +2821,26 @@ $('#btn-phrase-done').onclick = async () => {
     showAuthStep('login');
   }
 };
-$('#btn-notif').onclick = () => { S.settingsView = 'notifications'; setTab('settings'); };
+$('#btn-notif').onclick = () => go('#/account/notifications');
 $('#view').addEventListener('click', (e) => {
   const dep = e.target.closest('[data-dep]');
   if (dep) {
-    S.depMode = dep.dataset.dep;
-    if (dep.dataset.dep === 'internal') S.walletView = 'receive';
-    renderTab('wallet');
+    if (dep.dataset.dep === 'internal') return go('#/wallet/receive');
+    S.depMode = 'crypto';
+    go('#/wallet/deposit/external');
     return;
   }
   const snd = e.target.closest('[data-send]');
   if (snd) {
-    if (snd.dataset.send === 'withdraw') S.walletView = 'withdraw';
-    else S.sendMode = 'app';
-    renderTab('wallet');
+    if (snd.dataset.send === 'withdraw') return go('#/wallet/withdraw');
+    S.sendMode = 'app';
+    go('#/wallet/send/app');
   }
 });
-$('#btn-settings').onclick = () => setTab('settings');
-document.querySelectorAll('.nav-btn').forEach((b) => b.onclick = () => setTab(b.dataset.tab));
+document.querySelectorAll('.tab').forEach((b) => { b.onclick = () => go(b.dataset.route); });
+$('#nav-back').onclick = () => { if (currentRoute().tab === 'admin') go('#/account'); else history.back(); };
+$('#veil').onclick = closeSheet;
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
 $('#auth-username').addEventListener('keydown', (e) => { if (e.key === 'Enter') register(); });
 $('#reg-password').addEventListener('keydown', (e) => { if (e.key === 'Enter') register(); });
 
