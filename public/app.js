@@ -131,6 +131,20 @@ async function api(path, method = 'GET', body) {
   } finally { clearTimeout(tmr); if (method !== 'GET') apiBusy = false; }
 }
 
+async function adminApi(path, method = 'GET', body = {}) {
+  try {
+    return await api(path, method, { ...body, totp: S.adminTotp || undefined });
+  } catch (e) {
+    if (/authenticator/i.test(e.message)) {
+      const code = prompt('Enter your admin authenticator code (2FA):');
+      if (code == null) throw e;
+      S.adminTotp = code.trim();
+      return api(path, method, { ...body, totp: S.adminTotp });
+    }
+    throw e;
+  }
+}
+
 function busyBtn(btn, on) {
   if (!btn) return;
   btn.disabled = on;
@@ -216,10 +230,15 @@ async function emailLogin() {
   if (!email || !password) { $('#auth-error').textContent = 'Enter your email and password'; return; }
   busyBtn($('#btn-login'), true);
   try {
-    const r = await api('auth/login', 'POST', { email, password });
+    const tf = $('#auth-totp');
+    const r = await api('auth/login', 'POST', { email, password, totp: tf && tf.value ? tf.value.trim() : undefined });
     finishLogin(r);
   } catch (e) {
     $('#auth-error').textContent = e.message;
+    if (/authenticator/i.test(e.message)) {
+      const f = $('#totp-field');
+      if (f) f.classList.remove('hidden');
+    }
   } finally { busyBtn($('#btn-login'), false); }
 }
 
@@ -258,10 +277,12 @@ async function verifyLogin() {
   const words = c.positions.map((_, i) => $(`#chal-word-${i}`).value);
   $('#challenge-error').textContent = '';
   try {
-    const r = await api('auth/login', 'POST', { username: c.username, challengeId: c.challengeId, words });
+    const tf = $('#auth-totp');
+    const r = await api('auth/login', 'POST', { username: c.username, challengeId: c.challengeId, words, totp: tf && tf.value ? tf.value.trim() : undefined });
     finishLogin(r);
   } catch (e) {
     $('#challenge-error').textContent = e.message;
+    if (/authenticator/i.test(e.message)) { const f = $('#totp-field'); if (f) f.classList.remove('hidden'); }
   }
 }
 
@@ -2447,6 +2468,11 @@ function viewAdmin(el, isUpdate) {
         </div>
         <div class="row" style="margin-top:8px"><span>Trading hours — Mon 00:00 → Sat 00:00 EAT</span><button id="btn-hours" class="btn small ghost">…</button></div>
       </div>
+      <div class="card"><h3>Money switches</h3><p class="sub">Stop money movement in one tap without touching the market. The daily payout cap is set by environment variable.</p>
+        <div class="row" style="margin-top:8px"><span>Deposits</span><button id="btn-dep-switch" class="btn small ghost">…</button></div>
+        <div class="row" style="margin-top:8px"><span>Withdrawals</span><button id="btn-wd-switch" class="btn small ghost">…</button></div>
+        <div id="payout-cap" class="muted" style="font-size:12px;margin-top:8px"></div>
+      </div>
       <div class="card"><h3>Reference prices — oracle (UGX)</h3><p class="sub">The house may drift max ±15% around these operator-set reference prices.</p><div id="seed-list"></div><button id="btn-seed" class="btn primary">Apply reference prices</button></div>
       <div class="card"><h3>${ic('globe')} World price feed</h3><p class="sub">Reference prices update automatically from real world futures (corn, coffee, soybeans, rice) converted to UGX. A local calibration factor keeps Ugandan farmgate levels, and the demand/supply engine still moves prices inside ±15% of the reference.</p><div id="feed-status" class="muted" style="font-size:13px"></div>
         <div class="row" style="margin-top:8px"><span>Automatic updates</span><button id="btn-feed-toggle" class="btn small ghost">…</button></div>
@@ -2493,6 +2519,12 @@ function viewAdmin(el, isUpdate) {
         refreshMarkets();
       } catch (e) { toast(e.message, true); }
     };
+    $('#btn-dep-switch').onclick = async () => {
+      try { const r = await api('admin/money-flags', 'POST', { depositsPaused: !(S.moneyFlags && S.moneyFlags.depositsPaused) }); S.moneyFlags = r.moneyFlags; toast(r.moneyFlags.depositsPaused ? 'Deposits paused' : 'Deposits open'); viewAdmin(el, true); } catch (e) { toast(e.message, true); }
+    };
+    $('#btn-wd-switch').onclick = async () => {
+      try { const r = await api('admin/money-flags', 'POST', { withdrawalsPaused: !(S.moneyFlags && S.moneyFlags.withdrawalsPaused) }); S.moneyFlags = r.moneyFlags; toast(r.moneyFlags.withdrawalsPaused ? 'Withdrawals paused' : 'Withdrawals open'); viewAdmin(el, true); } catch (e) { toast(e.message, true); }
+    };
     $('#btn-feed-toggle').onclick = async () => {
       try {
         const r = await api('admin/autoprices', 'POST', { enabled: !(S.feedState && S.feedState.enabled) });
@@ -2509,7 +2541,8 @@ function viewAdmin(el, isUpdate) {
     };
   }
 
-  api('admin/watchtower').then((w) => {
+api('admin/watchtower').then((r) => { S.moneyFlags = r.moneyFlags || S.moneyFlags; const ds = $('#btn-dep-switch'); const ws = $('#btn-wd-switch'); if (ds) ds.textContent = r.moneyFlags && r.moneyFlags.depositsPaused ? 'Paused — tap to open' : 'Open — tap to pause'; if (ws) ws.textContent = r.moneyFlags && r.moneyFlags.withdrawalsPaused ? 'Paused — tap to open' : 'Open — tap to pause'; const pc = $('#payout-cap'); if (pc) pc.textContent = `Payout cap: ${fmt(r.payoutCapUgx)} UGX/day — paid today: ${fmt(r.paidTodayUgx)} UGX${r.totpRequired ? ' • admin 2FA on' : ''}`; }).catch(() => {});
+    api('admin/watchtower').then((w) => {
     S.adminBots = w.bots; S.adminTreasury = w.treasury; S.autopay = w.autopay;
     const ap = $('#autopay-status');
     if (ap) setHtml(ap, w.autopay?.configured
@@ -2619,7 +2652,7 @@ function viewAdmin(el, isUpdate) {
     $('#btn-save-wallets').onclick = async () => {
       const wallets = {};
       box.querySelectorAll('[data-wallet]').forEach((i) => { if (i.value.trim()) wallets[i.dataset.wallet] = i.value.trim(); });
-      try { await api('admin/wallets', 'POST', { wallets }); toast('Crypto addresses saved'); } catch (e) { toast(e.message, true); }
+      try { await adminApi('admin/wallets', 'POST', { wallets }); toast('Crypto addresses saved'); } catch (e) { toast(e.message, true); }
     };
   }).catch(() => {});
 
@@ -2664,12 +2697,12 @@ function viewAdmin(el, isUpdate) {
 }
 
 async function reviewDeposit(id, approve) {
-  try { await api(`admin/deposits/${id}/review`, 'POST', { approve }); toast(approve ? 'Deposit approved & credited' : 'Deposit rejected'); renderTab('admin', true); }
+  try { const r = await adminApi(`admin/deposits/${id}/review`, 'POST', { approve }); toast(r.awaitingSecondAdmin ? 'Recorded — a second admin must confirm this large deposit' : approve ? 'Deposit approved & credited' : 'Deposit rejected'); renderTab('admin', true); }
   catch (e) { toast(e.message, true); }
 }
 
 async function autoPayWithdrawal(id) {
-  try { const r = await api(`admin/withdrawals/${id}/autopay`, 'POST', {}); toast('Submitted to Binance' + (r.withdrawal.txId ? ' — tx recorded, verify then approve' : ' — confirm it arrived, then approve')); renderTab('admin', true); }
+  try { const r = await adminApi(`admin/withdrawals/${id}/autopay`, 'POST', {}); toast(r.awaitingSecondAdmin ? 'Recorded — a second admin must confirm this payout' : 'Submitted to Binance' + (r.withdrawal.txId ? ' — tx recorded, verify then approve' : ' — confirm it arrived, then approve')); renderTab('admin', true); }
   catch (e) { toast(e.message, true); }
 }
 
@@ -2679,7 +2712,7 @@ async function reviewWithdrawal(id, approve) {
     txId = prompt('Payout TxID (paste after sending on-chain — optional, can leave blank):');
     if (txId === null) return;
   }
-  try { await api(`admin/withdrawals/${id}/review`, 'POST', { approve, txId }); toast(approve ? 'Withdrawal paid from treasury' : 'Withdrawal rejected & refunded'); renderTab('admin', true); }
+  try { const r = await adminApi(`admin/withdrawals/${id}/review`, 'POST', { approve, txId }); toast(r.awaitingSecondAdmin ? 'Recorded — a second admin must confirm' : approve ? 'Withdrawal paid from treasury' : 'Withdrawal rejected & refunded'); renderTab('admin', true); }
   catch (e) { toast(e.message, true); }
 }
 
