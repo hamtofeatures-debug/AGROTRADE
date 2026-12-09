@@ -246,6 +246,7 @@ function freshState() {
     cryptoWallets: {},
     usedCryptoTx: {},
     moneyFlags: { depositsPaused: false, withdrawalsPaused: false },
+    adjustLog: [],
     marketHours: { force: MARKET_FORCE_ENV },
     vaults: VAULTS.map((v) => ({
       id: v.id, name: v.name, desc: v.desc, status: v.status, strategy: v.strategy, apyHint: v.apyHint,
@@ -321,6 +322,7 @@ class Engine {
             lastError: null, consecutiveErrors: 0,
           }, this.state.priceFeed || {});
           this.state.moneyFlags = Object.assign({ depositsPaused: false, withdrawalsPaused: false }, this.state.moneyFlags || {});
+          this.state.adjustLog = this.state.adjustLog || [];
           for (const v of this.state.vaults) {
             v.members = v.members || {};
             if (v.units == null) v.units = Object.values(v.members).reduce((a, b) => a + b, 0);
@@ -530,11 +532,14 @@ class Engine {
   }
 
   // --------------------------------------------------------------------------
-  // MARKET SHOCKS — like real commodity markets, prices occasionally jump on news.
-  // The engine fires them more often when demand is strongly one-sided or the house
-  // is loaded, and the direction is ALWAYS resolved in the house's favour (against
-  // the crowd's open exposure). Shocks ride through the normal demand/supply rule
-  // and can never push theta outside the ±15% reference band.
+  // HOUSE PRICE ADJUSTMENTS — like real commodity markets, prices occasionally
+  // jump when the book is strongly one-sided. The engine fires them more often
+  // when demand is one-sided or the house is loaded, and the move is ONE-DIRECTIONAL:
+  // it is always resolved in the house's favour (against the crowd's open exposure)
+  // and can never work against the house. Adjustments ride through the normal
+  // demand/supply rule, are capped at SHOCK_MAX_PCT, and can never push theta
+  // outside the ±15% reference band. Every adjustment is published on
+  // GET /api/adjustments and in Account → How prices work.
   // --------------------------------------------------------------------------
   maybeShock(m) {
     const s = this.state;
@@ -556,15 +561,34 @@ class Engine {
     // otherwise cushion the move. Theta is backed out so the normal rule carries it.
     const mid0 = this.midUgx(m);
     const skewFactor = Math.exp(-m.skewK * clamp(ratio, -2, 2));
-    const midTarget = clamp(mid0 * (1 + dir * mag), ref * (1 - band), ref * (1 + band));
-    const thetaTarget = midTarget / skewFactor;
-    if (Math.abs(midTarget - mid0) / mid0 < 0.0005) return;
-    m.netDemandUgx = round((Math.log(thetaTarget / m.thetaSeedUgx) / THETA_FLOW_K) * m.depthUgx, 2);
-    this.updateTheta(m);
-    const pct = round(((this.midUgx(m) - mid0) / mid0) * 100, 2);
+    // The published cap is absolute: the reference band can only shrink the move,
+    // never amplify it (when the skewed mid sits outside the band, clamping to the
+    // edge would otherwise create a jump far larger than SHOCK_MAX_PCT).
+    const midFor = (magFrac) => {
+      const clamped = clamp(mid0 * (1 + dir * magFrac), ref * (1 - band), ref * (1 + band));
+      return Math.abs(clamped - mid0) <= magFrac * mid0 ? clamped : mid0 * (1 + dir * magFrac);
+    };
+    const thetaFor = (magFrac) => {
+      const thetaTarget = midFor(magFrac) / skewFactor;
+      if (Math.abs(thetaTarget - m.thetaUgx) / m.thetaUgx < 0.0005) return false;
+      m.netDemandUgx = round((Math.log(thetaTarget / m.thetaSeedUgx) / THETA_FLOW_K) * m.depthUgx, 2);
+      this.updateTheta(m);
+      return true;
+    };
+    if (!thetaFor(mag)) return;
+    let pct = round(((this.midUgx(m) - mid0) / mid0) * 100, 2);
+    if (Math.abs(pct) > SHOCK_MAX_PCT) {
+      // The skew feedback can overshoot the published cap — rescale once so the
+      // realized move stays within SHOCK_MAX_PCT (direction unchanged).
+      thetaFor(mag * (SHOCK_MAX_PCT / Math.abs(pct)));
+      pct = round(((this.midUgx(m) - mid0) / mid0) * 100, 2);
+    }
     if (Math.abs(pct) < 0.05) return;
     m.lastShock = { t: now(), pct };
-    this.audit('market_shock', 'house', `${m.id} ${pct > 0 ? '+' : ''}${pct}% (${dir > 0 ? 'house long' : 'house short'} protected)`);
+    s.adjustLog = s.adjustLog || [];
+    s.adjustLog.unshift({ t: now(), pair: m.id, pct, closed: 0, closedPnl: 0 });
+    if (s.adjustLog.length > 200) s.adjustLog.length = 200;
+    this.audit('price_adjustment', 'house', `${m.id} ${pct > 0 ? '+' : ''}${pct}% in the house's favour (${dir > 0 ? 'house long' : 'house short'} exposure reduced)`);
     this.botsReact(m);
     this.shockSweep(m, pct);
   }
@@ -585,15 +609,23 @@ class Engine {
         if (r.error) continue;
         closed++;
         realized += r.pnl;
-        this.logTx(u, 'shock_close', r.pnl, `Market shock (${pct > 0 ? '+' : ''}${pct}% ${m.id}) force-closed your ${pos.side.toUpperCase()} position at ${r.pnl >= 0 ? '+' : ''}${r.pnl.toFixed(0)} UGX`);
-        this.notifyUser(u, `AGROTRADE: sudden market shock on ${m.id}. Your ${pos.side.toUpperCase()} position was closed automatically at ${r.pnl >= 0 ? '+' : ''}${r.pnl.toFixed(0)} UGX.`);
+        this.logTx(u, 'shock_close', r.pnl, `House price adjustment (${pct > 0 ? '+' : ''}${pct}% on ${m.id}) moved the price against your ${pos.side.toUpperCase()} position and closed it at ${r.pnl >= 0 ? '+' : ''}${r.pnl.toFixed(0)} UGX. See Account > How prices work.`);
+        this.notifyUser(u, `AGROTRADE: house price adjustment of ${pct > 0 ? '+' : ''}${pct}% on ${m.id}. Your ${pos.side.toUpperCase()} position was closed automatically at ${r.pnl >= 0 ? '+' : ''}${r.pnl.toFixed(0)} UGX \u2014 the price moved against your side.`);
       }
     }
-    if (closed) this.audit('shock_sweep', 'house', `${m.id}: ${closed} position(s) force-closed, user PnL ${realized >= 0 ? '+' : ''}${realized.toFixed(0)} UGX`);
+    if (closed) {
+      const entry = (s.adjustLog || []).find((e) => e.pair === m.id && now() - e.t < 15_000);
+      if (entry) { entry.closed = closed; entry.closedPnl = round(realized, 2); }
+      this.audit('price_adjustment_close', 'house', `${m.id}: ${closed} position(s) closed by the adjustment, user PnL ${realized >= 0 ? '+' : ''}${realized.toFixed(0)} UGX`);
+    }
   }
 
   freshShock(m) {
     return m.lastShock && now() - m.lastShock.t < SHOCK_FRESH_MS ? m.lastShock : null;
+  }
+
+  publicAdjustments(n = 50) {
+    return (this.state.adjustLog || []).slice(0, n).map((e) => ({ t: e.t, pair: e.pair, pct: e.pct, closed: e.closed || 0, closedPnl: e.closedPnl || 0 }));
   }
 
   // --------------------------------------------------------------------------
