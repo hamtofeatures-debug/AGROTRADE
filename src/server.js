@@ -130,6 +130,56 @@ function serveStatic(req, res, pathname) {
   });
 }
 
+// Live market stream (Server-Sent Events). Public, read-only market data:
+// prices are public, and authenticated data keeps flowing through the normal
+// fetch API (EventSource cannot send an Authorization header).
+function marketTickPayload() {
+  const s = engine.state;
+  return {
+    ts: Date.now(),
+    paused: !!s.paused,
+    marketHours: engine.marketHoursState(),
+    markets: Object.values(s.markets).map((m) => {
+      const price = engine.midUgx(m);
+      const change24h = m.dayOpenUgx ? ((price - m.dayOpenUgx) / m.dayOpenUgx) * 100 : 0;
+      const shock = engine.freshShock(m);
+      return {
+        id: m.id,
+        priceUgx: Math.round(price * 100) / 100,
+        change24h: Math.round(change24h * 100) / 100,
+        spreadBps: m.effectiveSpreadBps,
+        volume24h: Math.round(m.volumeUgx24h),
+        shock: shock ? { pct: shock.pct } : null,
+        spark: (m.tickHistory || []).slice(-40).map((p) => p.p),
+      };
+    }),
+  };
+}
+
+function handleStream(req, res) {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-store',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  res.write('retry: 3000\n\n');
+  const sendTick = () => {
+    try {
+      res.write(`data: ${JSON.stringify(marketTickPayload())}\n\n`);
+    } catch (_) { /* client gone */ }
+  };
+  sendTick();
+  const tick = setInterval(sendTick, 2000);
+  const beat = setInterval(() => {
+    try { res.write(': ping\n\n'); } catch (_) { /* client gone */ }
+  }, 15000);
+  req.on('close', () => {
+    clearInterval(tick);
+    clearInterval(beat);
+  });
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   req.url = url;
@@ -137,6 +187,10 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname === '/health') {
     return send(res, 200, { ok: true, storage: engine.storage, paused: !!engine.state.paused, ts: Date.now() });
+  }
+
+  if (url.pathname === '/api/stream') {
+    return handleStream(req, res);
   }
 
   if (url.pathname.startsWith('/api/')) {
