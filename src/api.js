@@ -116,18 +116,20 @@ class Api {
 
   // Per-account lockout with exponential backoff, independent of the per-IP
   // limits: 5 failures locks the handle for 1 min, then 2, 4, … up to 15 min.
-  lockKey(handle) {
-    return `acct:${String(handle || '').toLowerCase().trim()}`;
+  // Keyed by handle AND IP so an attacker cannot lock a victim out of their
+  // account by spamming failures from their own connection.
+  lockKey(handle, ip) {
+    return `acct:${String(handle || '').toLowerCase().trim()}:${String(ip || 'unknown')}`;
   }
 
-  lockedUntil(handle) {
-    const l = this.locks.get(this.lockKey(handle));
+  lockedUntil(handle, ip) {
+    const l = this.locks.get(this.lockKey(handle, ip));
     if (!l) return 0;
     return l.lockedUntil > Date.now() ? l.lockedUntil : 0;
   }
 
-  recordAuthFailure(handle) {
-    const key = this.lockKey(handle);
+  recordAuthFailure(handle, ip) {
+    const key = this.lockKey(handle, ip);
     const l = this.locks.get(key) || { fails: 0, lockedUntil: 0 };
     l.fails++;
     if (l.fails >= LOCKOUT_THRESHOLD) {
@@ -136,8 +138,8 @@ class Api {
     this.locks.set(key, l);
   }
 
-  recordAuthSuccess(handle) {
-    this.locks.delete(this.lockKey(handle));
+  recordAuthSuccess(handle, ip) {
+    this.locks.delete(this.lockKey(handle, ip));
   }
 
   rateLimit(key, max, windowMs) {
@@ -370,7 +372,7 @@ class Api {
         return { status: 429, json: { error: 'Too many attempts — try again later' } };
       }
       const username = String(body.username || '').trim().toLowerCase();
-      const lockMs = this.lockedUntil(username) - Date.now();
+      const lockMs = this.lockedUntil(username, this.ip(req)) - Date.now();
       if (lockMs > 0) {
         return this.bad(`Too many failed logins for this account — try again in ${Math.ceil(lockMs / 60_000)} minute(s)`, 429);
       }
@@ -391,16 +393,16 @@ class Api {
       }
       const handle = String(body.email || '').trim().toLowerCase();
       const byEmail = handle.includes('@');
-      const lockMs = this.lockedUntil(handle) - Date.now();
+      const lockMs = this.lockedUntil(handle, this.ip(req)) - Date.now();
       if (lockMs > 0) {
         return this.bad(`Too many failed logins for this account — try again in ${Math.ceil(lockMs / 60_000)} minute(s)`, 429);
       }
       const user = Object.values(s.users).find((u) => !u.demo && (byEmail ? u.email === handle : u.username === handle));
       if (!user || !user.passwordHash || !(await verifyPassword(String(body.password || ''), user.passwordSalt, user.passwordHash))) {
-        this.recordAuthFailure(handle);
+        this.recordAuthFailure(handle, this.ip(req));
         return this.bad('Wrong email or password', 401);
       }
-      this.recordAuthSuccess(handle);
+      this.recordAuthSuccess(handle, this.ip(req));
       const token = this.issueToken(user, req);
       return this.ok({ token, user: publicUser(user) });
     }
@@ -410,14 +412,14 @@ class Api {
       const username = String(body.username || '').trim().toLowerCase();
       const r = await this.verifyChallenge(body.challengeId, body.words, 'login');
       if (r.error) {
-        this.recordAuthFailure(username);
+        this.recordAuthFailure(username, this.ip(req));
         return this.bad(r.error, 401);
       }
       if (!r.user || r.user.username !== username) {
-        this.recordAuthFailure(username);
+        this.recordAuthFailure(username, this.ip(req));
         return this.bad('Incorrect words — check your phrase and try again', 401);
       }
-      this.recordAuthSuccess(username);
+      this.recordAuthSuccess(username, this.ip(req));
       const token = this.issueToken(r.user, req);
       return this.ok({ token, user: publicUser(r.user) });
     }
@@ -429,7 +431,7 @@ class Api {
       }
       const r = await this.engine.loginDemo(body.username, body.password);
       if (r.error) {
-        this.recordAuthFailure(`demo_${String(body.username || '').trim().toLowerCase()}`);
+        this.recordAuthFailure(`demo_${String(body.username || '').trim().toLowerCase()}`, this.ip(req));
         return this.bad(r.error);
       }
       const token = this.issueToken(r.user, req);

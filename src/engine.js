@@ -565,7 +565,7 @@ class Engine {
         if (r.error) continue;
         closed++;
         realized += r.pnl;
-        this.logTx(u, 'shock_close', r.pnl, `⚡ Market shock (${pct > 0 ? '+' : ''}${pct}% ${m.id}) force-closed your ${pos.side.toUpperCase()} position at ${r.pnl >= 0 ? '+' : ''}${r.pnl.toFixed(0)} UGX`);
+        this.logTx(u, 'shock_close', r.pnl, `Market shock (${pct > 0 ? '+' : ''}${pct}% ${m.id}) force-closed your ${pos.side.toUpperCase()} position at ${r.pnl >= 0 ? '+' : ''}${r.pnl.toFixed(0)} UGX`);
         this.notifyUser(u, `AGROTRADE: sudden market shock on ${m.id}. Your ${pos.side.toUpperCase()} position was closed automatically at ${r.pnl >= 0 ? '+' : ''}${r.pnl.toFixed(0)} UGX.`);
       }
     }

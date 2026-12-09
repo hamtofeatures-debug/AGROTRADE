@@ -9,6 +9,7 @@ function setHtml(el, html) {
 const fmt = (n, dp = 0) => Number(n).toLocaleString('en-UG', { maximumFractionDigits: dp, minimumFractionDigits: dp });
 const fmtUgx = (n) => `${fmt(n)} UGX`;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ic = (name, size = 13) => `<svg class="ic" style="width:${size}px;height:${size}px;vertical-align:-2px" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
 const S = {
   token: localStorage.getItem('agro_token') || null,
@@ -52,7 +53,7 @@ function setOfflineBanner(on) {
   const snap = loadMarketSnapshot();
   if (on && snap) {
     const when = new Date(snap.savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    b.textContent = `📴 Offline — showing trends saved at ${when}. Everything updates when you're back online.`;
+    setHtml(b, `${ic('wifi-off')} Offline — showing trends saved at ${when}. Everything updates when you're back online.`);
     b.classList.remove('hidden');
   } else {
     b.classList.add('hidden');
@@ -325,7 +326,7 @@ async function refreshMarkets() {
       if (closed && !S.paused && mh.nextChangeAt) {
         const hrs = Math.max(0, (mh.nextChangeAt - Date.now()) / 3600_000);
         const when = hrs >= 24 ? `${Math.floor(hrs / 24)}d ${Math.round(hrs % 24)}h` : `${Math.max(1, Math.round(hrs))}h`;
-        cb.textContent = `🔒 Market closed — ${mh.nextChangeOpens ? 'opens' : 'closes'} ${when} from now (${mh.schedule || 'Mon 00:00 – Sat 00:00 EAT'})`;
+        setHtml(cb, `${ic('lock')} Market closed — ${mh.nextChangeOpens ? 'opens' : 'closes'} ${when} from now (${mh.schedule || 'Mon 00:00 – Sat 00:00 EAT'})`);
       }
     }
     saveMarketSnapshot(r);
@@ -444,7 +445,7 @@ function viewMarkets(el, isUpdate) {
         ${cropIcon(m.base)}
         <div style="flex:1">
           <div class="market-name">${m.base} / ${m.quote}</div>
-          <div class="market-sub">${m.shock ? '⚡' : 'biggest 24h move'}</div>
+          <div class="market-sub">${m.shock ? ic('bolt') : 'biggest 24h move'}</div>
         </div>
         <div class="market-price">
           <div class="p"></div>
@@ -464,18 +465,18 @@ function viewMarkets(el, isUpdate) {
     S._lbAt = Date.now();
     api('leaderboard').then((r) => {
       setHtml(lb, r.leaders.length
-        ? r.leaders.map((l, i) => `<div class="row" style="font-size:13px"><span>${['🥇','🥈','🥉'][i] || `${i + 1}.`} ${esc(l.username)}</span><span class="${l.pnlTotalUgx >= 0 ? 'green' : 'red'}">${l.pnlTotalUgx >= 0 ? '+' : ''}${fmt(l.pnlTotalUgx)} UGX <span class="muted">(${l.winRatePct}% win)</span></span></div>`).join('<hr class="divider"/>')
+        ? r.leaders.map((l, i) => `<div class="row" style="font-size:13px"><span><span class="rank${i === 0 ? ' rank-gold' : ''}">${i + 1}</span> ${esc(l.username)}</span><span class="${l.pnlTotalUgx >= 0 ? 'green' : 'red'}">${l.pnlTotalUgx >= 0 ? '+' : ''}${fmt(l.pnlTotalUgx)} UGX <span class="muted">(${l.winRatePct}% win)</span></span></div>`).join('<hr class="divider"/>')
         : '<div class="empty">No closed trades yet — be the first on the board</div>');
     }).catch(() => {});
   }
   const al = $('#alerts-list');
   if (al) {
     const mine = (S.myAlerts || []);
-    if (!mine.length) setHtml(al, '<div class="empty">No alerts yet. Open a market and tap 🔔 to set one.</div>');
+    if (!mine.length) setHtml(al, `<div class="empty">No alerts yet. Open a market and tap ${ic('bell')} to set one.</div>`);
     else setHtml(al, mine.map((a) => `
       <div class="row">
         <span>${esc(a.pair)} ${a.direction === 'above' ? '≥' : '≤'} <b>${fmt(a.priceUgx)}</b> <span class="badge ${a.status}">${a.status}</span></span>
-        <button class="btn small ghost" data-del-alert="${a.id}">✕</button>
+        <button class="btn small ghost" data-del-alert="${a.id}">${ic('x')}</button>
       </div>`).join(''));
     al.querySelectorAll('[data-del-alert]').forEach((b) => {
       b.onclick = async () => { try { await api(`alerts/${b.dataset.delAlert}`, 'DELETE'); refreshMe(); } catch (e) { toast(e.message, true); } };
@@ -489,7 +490,7 @@ function updateMarketRow(row, m, withSub = true) {
   const cls = chg >= 0 ? 'up' : 'down';
   const sig = `<svg class="ic" style="width:12px;height:12px;vertical-align:-2px" aria-hidden="true"><use href="#i-trend-${chg >= 0 ? 'up' : 'down'}"/></svg>`;
   if (withSub) {
-    const sub = `vol ${fmt(m.volume24h)} UGX/24h • spread ${m.spreadBps} bps${m.shock ? ` • <span class="red">⚡ ${m.shock.pct > 0 ? '+' : ''}${m.shock.pct}%</span>` : ''}${S.autoPrices && S.autoPrices.enabled && !S.autoPrices.offline ? ' • <span class="green">🌍 auto</span>' : ''}`;
+    const sub = `vol ${fmt(m.volume24h)} UGX/24h • spread ${m.spreadBps} bps${m.shock ? ` • <span class="red">${ic('bolt')} ${m.shock.pct > 0 ? '+' : ''}${m.shock.pct}%</span>` : ''}${S.autoPrices && S.autoPrices.enabled && !S.autoPrices.offline ? ` • <span class="green">${ic('globe')} auto</span>` : ''}`;
     setHtml(row.querySelector('.market-sub'), sub);
   }
   const p = row.querySelector('.p');
@@ -617,7 +618,7 @@ function viewTrade(el, isUpdate) {
       return `
       <div class="pos-row">
         <div class="row">
-          <span><b>${p.side === 'long' ? '🟢 LONG' : '🔴 SHORT'}</b> ${esc(p.pair)}${p.tag === 'swap' ? '<span class="tag swap">swap</span>' : ''}${p.tag === 'paper' ? ' <span class="muted">🧪</span>' : ''}</span>
+          <span><b>${p.side === 'long' ? ic('arrow-up') + ' LONG' : ic('arrow-down') + ' SHORT'}</b> ${esc(p.pair)}${p.tag === 'swap' ? '<span class="tag swap">swap</span>' : ''}${p.tag === 'paper' ? " <span class=\"muted\">${ic('flask')}</span>" : ''}</span>
           <span class="${pnl >= 0 ? 'green' : 'red'} bold">${pnl >= 0 ? '+' : ''}${fmt(pnl)} (${pct.toFixed(1)}%)</span>
         </div>
         <div class="row muted" style="font-size:12px">
@@ -648,7 +649,7 @@ function viewTrade(el, isUpdate) {
     else setHtml(ordList, orders.map((o) => `
       <div class="pos-row row">
         <span><b>${o.side === 'long' ? 'BUY' : 'SELL'}</b> limit @ ${fmt(o.triggerPriceUgx)} UGX • ${fmt(o.notionalUgx)} UGX ${o.leverage}x</span>
-        <button class="btn small ghost" data-cancel="${o.id}">✕</button>
+        <button class="btn small ghost" data-cancel="${o.id}">${ic('x')}</button>
       </div>`).join(''));
     ordList.querySelectorAll('[data-cancel]').forEach((b) => {
       b.onclick = async () => { try { await api(`orders/${b.dataset.cancel}`, 'DELETE'); refreshMe(); } catch (e) { toast(e.message, true); } };
@@ -831,7 +832,7 @@ async function submitOrder() {
         pair: S.selectedPair, side: S.tradeSide, notionalUgx: amount, leverage: lev,
         stopLoss: Number($('#t-sl').value) || null, takeProfit: Number($('#t-tp').value) || null,
       });
-      toast(`🧪 PRACTICE filled: ${S.tradeSide === 'long' ? 'LONG' : 'SHORT'} ${fmt(r.position.qtyBase, 2)} @ ${fmt(r.position.entryUgx, 2)} UGX`);
+      toast(`PRACTICE filled: ${S.tradeSide === 'long' ? 'LONG' : 'SHORT'} ${fmt(r.position.qtyBase, 2)} @ ${fmt(r.position.entryUgx, 2)} UGX`);
       $('#t-amount').value = '';
       refreshMe();
     } catch (e) { toast(e.message, true); }
@@ -1114,7 +1115,7 @@ function renderProtectView(body, isUpdate) {
       <div class="card">
         <h3>Price protection</h3>
         <p class="sub">Insure your price. A <b>floor</b> pays you if the market ends <b>below</b> your strike; a <b>cap</b> pays if it ends <b>above</b>. Settled automatically on the expiry day and paid from the Admin Treasury.</p>
-        ${demo ? '<p class="risk-note">🧪 Demo account — protection needs real funds. Log out and create a real account.</p>' : ''}
+        ${demo ? `<p class="risk-note">${ic('flask')} Demo account — protection needs real funds. Log out and create a real account.</p>` : ''}
         <div class="field" style="margin-top:10px"><label>Market</label><select id="prot-pair"></select></div>
         <div class="field"><label>Type</label>
           <div class="seg" id="prot-kind"><button data-pk="floor" class="active"><svg class="ic" style="width:14px;height:14px;vertical-align:-3px" aria-hidden="true"><use href="#i-shield"/></svg> Floor</button><button data-pk="cap"><svg class="ic" style="width:14px;height:14px;vertical-align:-3px" aria-hidden="true"><use href="#i-lock"/></svg> Cap</button></div>
@@ -1267,7 +1268,7 @@ function viewSettings(el, isUpdate) {
         <h3>Account</h3>
         <div class="row"><span class="muted">Username</span><b>@${esc(S.user?.username || '')}</b></div>
         <div class="row"><span class="muted">Country</span><span>${esc(S.user?.country || '')} \u2022 ${esc(S.user?.currency || '')}</span></div>
-        <div class="row"><span class="muted">Account type</span><span>${demo ? '\ud83e\uddea Demo' : '\ud83d\udcb0 Real'}</span></div>
+        <div class="row"><span class="muted">Account type</span><span>${demo ? `${ic('flask')} Demo` : `${ic('coins')} Real`}</span></div>
       </div>
       <div class="tile-grid" style="margin-top:10px">
         <button class="tile" data-sv="kyc">
@@ -1319,14 +1320,14 @@ function viewSettings(el, isUpdate) {
     let body = '';
     if (view === 'kyc') {
       body = demo
-        ? '<div class="card"><h3>ID verification</h3><p class="sub">\ud83e\uddea Demo account \u2014 verification is disabled. Log out and create a real account to verify your ID and unlock higher limits.</p></div>'
+        ? `<div class="card"><h3>ID verification</h3><p class="sub">${ic('flask')} Demo account \u2014 verification is disabled. Log out and create a real account to verify your ID and unlock higher limits.</p></div>`
         : '<div class="card"><h3>Verify your ID \u2014 higher limits</h3><div id="kyc-box" class="muted">\u2026</div></div>';
     } else if (view === 'community') {
-      body = `<div class="card"><h3>\ud83d\udcac Trading community</h3><p class="sub">Ask questions and share ideas with other traders.</p><div id="community-list" class="muted" style="max-height:380px;overflow-y:auto">\u2026</div>
+      body = `<div class="card"><h3>${ic('chat')} Trading community</h3><p class="sub">Ask questions and share ideas with other traders.</p><div id="community-list" class="muted" style="max-height:380px;overflow-y:auto">\u2026</div>
         <div class="row" style="margin-top:8px;gap:6px"><input id="chat-input" placeholder="Write a message\u2026" style="flex:1" maxlength="500" /><button id="btn-chat-send" class="btn small primary">Send</button></div>
       </div>`;
     } else if (view === 'support') {
-      body = `<div class="card"><h3>\ud83d\udedf Support</h3><p class="sub">Create a support request \u2014 the operator answers you here in the app and closes it when resolved.</p><div id="support-box" class="muted">\u2026</div></div>
+      body = `<div class="card"><h3>${ic('phone')} Support</h3><p class="sub">Create a support request \u2014 the operator answers you here in the app and closes it when resolved.</p><div id="support-box" class="muted">\u2026</div></div>
       <div class="card"><h3>Help &amp; support</h3><div id="faq-box"></div></div>`;
     } else if (view === 'notifications') {
       body = `<div class="card"><h3>Notifications</h3><p class="sub">Deposits, withdrawals, transfers, price alerts and market events \u2014 all in one place.</p><div id="notif-list" class="muted" style="max-height:340px;overflow-y:auto">\u2026</div><button id="btn-notif-read" class="btn small ghost" style="margin-top:8px">Mark all as read</button></div>
@@ -1338,7 +1339,7 @@ function viewSettings(el, isUpdate) {
       </div>`;
     } else if (view === 'referral') {
       body = `<div class="card">
-        <h3>\ud83c\udf81 Invite &amp; earn XP</h3>
+        <h3>${ic('gift')} Invite &amp; earn XP</h3>
         <p class="sub">Share your code. When a friend signs up with it, you earn <b>+100 XP</b> and they start with <b>+50 XP</b>. Invites pay points, never cash \u2014 points unlock rewards.</p>
         <div class="row"><span>Your code</span><b id="ref-code" style="font-size:16px;letter-spacing:1px">\u2026</b></div>
         <div class="row muted" style="font-size:12px"><span>Share link</span><code id="ref-link" style="font-size:11px;word-break:break-all">\u2026</code></div>
@@ -1347,11 +1348,11 @@ function viewSettings(el, isUpdate) {
         <button id="btn-share-ref" class="btn small ghost" style="margin-top:8px">Share invite</button>
       </div>
       <div class="card">
-        <h3>\ud83c\udfc6 XP leaderboard</h3>
+        <h3>${ic('trophy')} XP leaderboard</h3>
         <div id="xp-leader-list" class="muted">\u2026</div>
       </div>
       <div class="card">
-        <h3>\ud83c\udfc5 NFT rewards \u2014 coming soon</h3>
+        <h3>${ic('layers')} NFT rewards \u2014 coming soon</h3>
         <p class="sub">Soon you will redeem your XP points for limited AGROTRADE NFTs, displayed in the market. Points never expire \u2014 keep collecting.</p>
         <button class="btn small ghost" disabled style="margin-top:4px">Redeem points \u2014 coming soon</button>
       </div>`;
@@ -1361,7 +1362,7 @@ function viewSettings(el, isUpdate) {
       body = `<div class="card"><h3>About AGROTRADE</h3>
         <p class="sub">AGROTRADE is a mobile-first, cash-settled price-trading venue for African agricultural commodities \u2014 maize, beans, coffee, rice and soybeans. No goods are delivered; you trade price movements only, against an automated market-making house, in your local currency.</p>
         <p class="muted" style="font-size:11px">Market hours: Monday 00:00 \u2192 Saturday 00:00 (East Africa Time). Support: open a ticket in the Support tile.</p>
-        <p class="muted" style="font-size:10px">build 39</p>
+        <p class="muted" style="font-size:12px">build ${esc(((document.querySelector('script[src*="app.js"]') || {}).src || '').split('?')[1] || 'dev')}</p>
       </div>`;
     }
     el.innerHTML = `<button id="btn-settings-back" class="btn small ghost">\u2190 Back</button>${body}`;
@@ -1433,7 +1434,7 @@ function viewWallet(el, isUpdate) {
     el.dataset.wview = view;
     if (demo) {
       el.innerHTML = `
-      <div class="card risk-note">\ud83e\uddea <b>Demo account</b> \u2014 you are trading with practice money. Deposits, withdrawals and ID verification are disabled. Log out and create a real account to trade with actual funds.</div>
+      <div class="card risk-note">${ic('flask')} <b>Demo account</b> \u2014 you are trading with practice money. Deposits, withdrawals and ID verification are disabled. Log out and create a real account to trade with actual funds.</div>
       <div class="card">
         <h3>Practice balance</h3>
         <div class="stat-grid"><div class="stat"><div class="v">${fmt(S.user?.paper?.balance || 0)} UGX</div><div class="k">paper money</div></div><div class="stat"><div class="v">${(S.user?.paper?.positions || []).length}</div><div class="k">practice positions</div></div></div>
@@ -1657,19 +1658,23 @@ function viewWallet(el, isUpdate) {
   if (tx) {
     const txs = (S.user?.txs || []).slice(0, 30);
     if (!txs.length) setHtml(tx, '<div class="empty">No transactions yet</div>');
-    else setHtml(tx, txs.map((t) => {
-      const isPaper = (t.meta && t.meta.paper) || t.type === 'paper_close' || t.type === 'paper_auto';
-      if (isPaper) return `
+    else {
+      const TX_ICONS = { shock_close: 'bolt', trade_open: 'swap', trade_close: 'swap', deposit: 'deposit', withdraw_pending: 'withdraw', lp_add: 'drop', lp_remove: 'drop', vault_join: 'vault', vault_leave: 'vault', protect_buy: 'shield', protect_payout: 'shield' };
+      setHtml(tx, txs.map((t) => {
+        const isPaper = (t.meta && t.meta.paper) || t.type === 'paper_close' || t.type === 'paper_auto';
+        const icon = isPaper ? ic('flask') : (TX_ICONS[t.type] ? ic(TX_ICONS[t.type]) : '');
+        if (isPaper) return `
       <div class="row" style="font-size:13px;opacity:.75">
-        <span>\ud83e\uddea ${esc(t.note || t.type)}<br><span class="muted" style="font-size:11px">${new Date(t.t).toLocaleString()} \u2022 practice money, not real funds</span></span>
-        <span class="muted">\ud83e\uddea paper</span>
+        <span>${icon} ${esc(t.note || t.type)}<br><span class="muted" style="font-size:11px">${new Date(t.t).toLocaleString()} \u2022 practice money, not real funds</span></span>
+        <span class="muted">${ic('flask')} paper</span>
       </div>`;
-      return `
+        return `
       <div class="row" style="font-size:13px">
-        <span>${esc(t.note || t.type)}<br><span class="muted" style="font-size:11px">${new Date(t.t).toLocaleString()}</span></span>
+        <span>${icon} ${esc(t.note || t.type)}<br><span class="muted" style="font-size:11px">${new Date(t.t).toLocaleString()}</span></span>
         <span class="${t.amount >= 0 ? 'green' : 'red'}">${t.amount >= 0 ? '+' : ''}${money(t.amount)}</span>
       </div>`;
-    }).join('<hr class="divider" />'));
+      }).join('<hr class="divider" />'));
+    }
   }
   const deps = $('#my-deposits');
   if (deps) {
@@ -1709,7 +1714,7 @@ async function loadCommunity() {
     setHtml(list, r.messages.length ? r.messages.map((m) => `
       <div class="row" style="font-size:12px;align-items:flex-start">
         <span><b>@${esc(m.username)}</b> <span class="muted" style="font-size:10px">${new Date(m.t).toLocaleString()}</span><br>${esc(m.text)}</span>
-        ${S.user?.role === 'admin' ? `<button class="btn small ghost" data-delmsg="${esc(m.id)}" title="Delete message">✕</button>` : ''}
+        ${S.user?.role === 'admin' ? `<button class="btn small ghost" data-delmsg="${esc(m.id)}" title="Delete message">${ic('x')}</button>` : ''}
       </div>`).join('<hr class="divider"/>') : '<p class="sub muted">No messages yet — start the conversation.</p>');
     list.onclick = async (e) => {
       const b = e.target.closest('[data-delmsg]');
@@ -1743,7 +1748,7 @@ async function loadSupport() {
         const last = t.messages[t.messages.length - 1] || {};
         return `
         <div class="row" style="font-size:13px;align-items:flex-start;cursor:pointer" data-ticket="${esc(t.id)}">
-          <span><b>${esc(t.subject)}</b>${r.isAdmin ? ` <span class="muted" style="font-size:11px">from @${esc(t.username)}</span>` : ''}<br><span class="muted" style="font-size:11px">${last.by === 'admin' ? '🛟' : '👤'} ${esc(String(last.text || '').slice(0, 60))}${String(last.text || '').length > 60 ? '…' : ''}</span></span>
+          <span><b>${esc(t.subject)}</b>${r.isAdmin ? ` <span class="muted" style="font-size:11px">from @${esc(t.username)}</span>` : ''}<br><span class="muted" style="font-size:11px">${last.by === 'admin' ? ic('phone') : ic('user')} ${esc(String(last.text || '').slice(0, 60))}${String(last.text || '').length > 60 ? '…' : ''}</span></span>
           <span class="badge ${t.status === 'open' ? 'pending' : ''}">${t.status}</span>
         </div>`;
       }).join('<hr class="divider"/>'));
@@ -1796,7 +1801,7 @@ function renderSupportThread(t, isAdmin) {
     <button id="btn-sup-back" class="back-choice">← All requests</button>
     <div class="row" style="font-size:13px;margin-top:8px"><b>${esc(t.subject)}</b><span class="badge ${t.status === 'open' ? 'pending' : ''}">${t.status}</span></div>
     <div style="margin-top:8px">${t.messages.map((m) => `
-      <div class="row" style="font-size:12px;align-items:flex-start"><span>${m.by === 'admin' ? '🛟 <b>Support</b>' : `👤 <b>@${esc(t.username)}</b>`} <span class="muted" style="font-size:10px">${new Date(m.t).toLocaleString()}</span><br>${esc(m.text)}</span></div>`).join('<hr class="divider"/>')}</div>
+      <div class="row" style="font-size:12px;align-items:flex-start"><span>${m.by === 'admin' ? `${ic('phone')} <b>Support</b>` : `${ic('user')} <b>@${esc(t.username)}</b>`} <span class="muted" style="font-size:10px">${new Date(m.t).toLocaleString()}</span><br>${esc(m.text)}</span></div>`).join('<hr class="divider"/>')}</div>
     ${t.status === 'closed' ? '<p class="sub muted" style="margin-top:8px">This request is closed. Open a new one if you still need help.</p>' : `
     <div class="field" style="margin-top:8px"><input id="sup-reply" placeholder="Write a reply…" maxlength="1000" /></div>
     <div class="row" style="gap:6px">${isAdmin ? '<button id="btn-sup-close" class="btn small ghost">Close request</button>' : ''}<button id="btn-sup-reply" class="btn small primary">Reply</button></div>`}
@@ -1829,7 +1834,7 @@ function renderKycBox() {
     const limits = info.kycLevel ? '5,000,000 UGX/day deposits • 5,000,000 UGX/day withdrawals' : '50,000 UGX/day deposits • 20,000 UGX/day withdrawals';
     const k = info.kyc || {};
     if (info.kycLevel >= 1 && k.status === 'approved') {
-      setHtml(box, `<p class="sub green"><svg class="ic" style="width:14px;height:14px;vertical-align:-3px" aria-hidden="true"><use href="#i-check"/></svg> Verified — ${esc(limits)}${k.botNotes ? `<br><span class="muted" style="font-size:11px">🤖 ${esc(k.botNotes.join(' • '))}</span>` : ''}</p>`);
+      setHtml(box, `<p class="sub green"><svg class="ic" style="width:14px;height:14px;vertical-align:-3px" aria-hidden="true"><use href="#i-check"/></svg> Verified — ${esc(limits)}${k.botNotes ? `<br><span class="muted" style="font-size:11px">${ic('bot')} ${esc(k.botNotes.join(' • '))}</span>` : ''}</p>`);
       return;
     }
     if (info.requirePayment) {
@@ -1840,11 +1845,11 @@ function renderKycBox() {
       return;
     }
     if (k.status === 'pending' && k.liveness === 'passed') {
-      setHtml(box, `<p class="sub">🤖 Liveness check passed — the bots compared your face with your ${esc(k.docLabel || 'document')}. ⏳ Awaiting final operator approval. Limits: ${esc(limits)}.</p>`);
+      setHtml(box, `<p class="sub">${ic('bot')} Liveness check passed — the bots compared your face with your ${esc(k.docLabel || 'document')}. ${ic('clock')} Awaiting final operator approval. Limits: ${esc(limits)}.</p>`);
       return;
     }
     if (k.status === 'pending' && info.challenge) {
-      setHtml(box, `<p class="sub">🤖 <b>Bot liveness check</b> — into the camera, please: <b>${esc(info.challenge.action)}</b>, then capture your selfie.</p>
+      setHtml(box, `<p class="sub">${ic('bot')} <b>Bot liveness check</b> — into the camera, please: <b>${esc(info.challenge.action)}</b>, then capture your selfie.</p>
         <div class="field" style="margin-top:8px"><label>Selfie (front camera)</label><input id="kyc-selfie" type="file" accept="image/*" capture="user" /></div>
         <button id="btn-kyc-selfie" class="btn small primary">Run liveness check</button>
         <div class="muted" style="font-size:11px;margin-top:4px">Attempt ${(info.attempts || 0) + 1} of ${info.maxAttempts} — failed attempts count toward the limit.</div>`);
@@ -1853,7 +1858,7 @@ function renderKycBox() {
     }
     const docSeg = `
       <div class="field" style="margin-top:8px"><label>Document type</label>
-        <div class="seg" id="kyc-doc-seg"><button data-doc="national_id" class="${(S.kycDoc || 'national_id') === 'national_id' ? 'active' : ''}">🪪 National ID</button><button data-doc="passport" class="${S.kycDoc === 'passport' ? 'active' : ''}">🛂 Passport</button></div>
+        <div class="seg" id="kyc-doc-seg"><button data-doc="national_id" class="${(S.kycDoc || 'national_id') === 'national_id' ? 'active' : ''}">${ic('id')} National ID</button><button data-doc="passport" class="${S.kycDoc === 'passport' ? 'active' : ''}">${ic('globe')} Passport</button></div>
       </div>`;
     const failNote = k.status === 'rejected' && k.liveness === 'failed'
       ? `<p class="sub red"><svg class="ic" style="width:14px;height:14px;vertical-align:-3px" aria-hidden="true"><use href="#i-x"/></svg> Liveness failed: ${esc(k.livenessReason || 'rejected by the bots')}. ${Math.max(0, info.maxAttempts - info.attempts)} free attempts left.</p>`
@@ -1901,7 +1906,7 @@ async function submitSelfie() {
     });
     const r = await api('kyc/liveness', 'POST', { selfie: dataUrl });
     const lv = r.liveness || {};
-    if (lv.passed) toast('🤖 Liveness passed — the operator now does the final approval');
+    if (lv.passed) toast('Liveness passed — the operator now does the final approval');
     else if (lv.requirePayment) toast(`Liveness failed: ${lv.reason || 'rejected'}. Pay the re-verification fee to try again`, true);
     else if (lv.resubmit) toast(lv.error || 'Liveness check expired — submit your document again', true);
     else toast(`Liveness failed: ${lv.reason || 'rejected'}. ${lv.attemptsLeft} attempt(s) left`, true);
@@ -1931,7 +1936,7 @@ async function loadReferral() {
   try {
     const r = await api('referral/leaderboard');
     setHtml(lb, r.leaders.length
-      ? r.leaders.map((l, i) => `<div class="row" style="font-size:13px"><span>${['\ud83e\udd47','\ud83e\udd48','\ud83e\udd49'][i] || `${i + 1}.`} ${esc(l.username)}${l.refCount ? ` <span class="muted" style="font-size:11px">\u2022 ${l.refCount} invited</span>` : ''}</span><b class="green">${fmt(l.xp)} XP</b></div>`).join('<hr class="divider"/>')
+      ? r.leaders.map((l, i) => `<div class="row" style="font-size:13px"><span><span class="rank${i === 0 ? ' rank-gold' : ''}">${i + 1}</span> ${esc(l.username)}${l.refCount ? ` <span class="muted" style="font-size:11px">\u2022 ${l.refCount} invited</span>` : ''}</span><b class="green">${fmt(l.xp)} XP</b></div>`).join('<hr class="divider"/>')
       : '<div class="empty">No XP earned yet \u2014 invite a friend to top the board</div>');
   } catch (_) { lb.textContent = '\u2014'; }
 }
@@ -2090,7 +2095,7 @@ async function prepareTransfer() {
     if (!conf) return;
     conf.classList.remove('hidden');
     setHtml(conf, `
-      <div class="risk-note" style="margin-top:8px">🔒 Sending <b>${fmt(amountUgx)} UGX</b> to <b>${esc(to)}</b>. Enter these ${r.positions.length} words from your <b>${esc(r.walletName)}</b> phrase to confirm:</div>
+      <div class="risk-note" style="margin-top:8px">${ic('lock')} Sending <b>${fmt(amountUgx)} UGX</b> to <b>${esc(to)}</b>. Enter these ${r.positions.length} words from your <b>${esc(r.walletName)}</b> phrase to confirm:</div>
       ${r.positions.map((p, i) => `<div class="field"><label>Word #${p}</label><input id="tr-word-${i}" autocomplete="off" autocapitalize="none" placeholder="word ${p} of your phrase" /></div>`).join('')}
       <div id="tr-error" class="error"></div>
       <button id="btn-tr-confirm" class="btn primary" style="margin-top:0">Confirm &amp; send</button>`);
@@ -2100,7 +2105,7 @@ async function prepareTransfer() {
       if (te) te.textContent = '';
       try {
         const rr = await api('transfer', 'POST', { to, amountUgx, challengeId: r.challengeId, words });
-        setHtml(conf, '<p class="sub green">✅ Money sent.</p>');
+        setHtml(conf, `<p class="sub green">${ic('check')} Money sent.</p>`);
         toast(`Sent ${fmt(rr.amount)} UGX to ${to}`);
         $('#tr-to').value = '';
         $('#tr-amount').value = '';
@@ -2184,7 +2189,7 @@ function viewAdmin(el, isUpdate) {
         <div class="row" style="margin-top:8px"><span>Trading hours — Mon 00:00 → Sat 00:00 EAT</span><button id="btn-hours" class="btn small ghost">…</button></div>
       </div>
       <div class="card"><h3>Reference prices — oracle (UGX)</h3><p class="sub">The house may drift max ±15% around these operator-set reference prices.</p><div id="seed-list"></div><button id="btn-seed" class="btn primary">Apply reference prices</button></div>
-      <div class="card"><h3>🌍 World price feed</h3><p class="sub">Reference prices update automatically from real world futures (corn, coffee, soybeans, rice) converted to UGX. A local calibration factor keeps Ugandan farmgate levels, and the demand/supply engine still moves prices inside ±15% of the reference.</p><div id="feed-status" class="muted" style="font-size:13px"></div>
+      <div class="card"><h3>${ic('globe')} World price feed</h3><p class="sub">Reference prices update automatically from real world futures (corn, coffee, soybeans, rice) converted to UGX. A local calibration factor keeps Ugandan farmgate levels, and the demand/supply engine still moves prices inside ±15% of the reference.</p><div id="feed-status" class="muted" style="font-size:13px"></div>
         <div class="row" style="margin-top:8px"><span>Automatic updates</span><button id="btn-feed-toggle" class="btn small ghost">…</button></div>
         <div class="row" style="margin-top:8px"><span>Poll interval (ms, min 2000)</span>
           <span><input id="feed-poll" type="number" min="2000" step="500" style="width:110px" /><button id="btn-feed-poll" class="btn small primary">Set</button></span>
@@ -2248,9 +2253,9 @@ function viewAdmin(el, isUpdate) {
   api('admin/watchtower').then((w) => {
     S.adminBots = w.bots; S.adminTreasury = w.treasury; S.autopay = w.autopay;
     const ap = $('#autopay-status');
-    if (ap) ap.textContent = w.autopay?.configured
-      ? '⚡ Binance auto-pay: connected — you can submit crypto payouts from pending withdrawals'
-      : 'Binance auto-pay: not connected — set BINANCE_API_KEY and BINANCE_API_SECRET on the server to submit payouts automatically (payouts stay manual until then)';
+    if (ap) setHtml(ap, w.autopay?.configured
+      ? `${ic('bolt')} Binance auto-pay: connected — you can submit crypto payouts from pending withdrawals`
+      : 'Binance auto-pay: not connected — set BINANCE_API_KEY and BINANCE_API_SECRET on the server to submit payouts automatically (payouts stay manual until then)');
     const st = $('#wt-stats');
     if (!st) return;
     setHtml(st, `
@@ -2332,10 +2337,10 @@ function viewAdmin(el, isUpdate) {
     if (!r.pending.length) { setHtml(el2, '<div class="empty">No pending verifications</div>'); return; }
     setHtml(el2, r.pending.map((k) => `
       <div class="pos-row">
-        <div class="row"><b>${esc(k.username)}</b><span class="muted">${esc(k.kyc.fullName)} • ${esc(k.kyc.docLabel || 'document')} ${esc(k.kyc.idNumber)} • 🤖 liveness: ${esc(k.kyc.liveness || 'pending')}</span></div>
+        <div class="row"><b>${esc(k.username)}</b><span class="muted">${esc(k.kyc.fullName)} • ${esc(k.kyc.docLabel || 'document')} ${esc(k.kyc.idNumber)} • ${ic('bot')} liveness: ${esc(k.kyc.liveness || 'pending')}</span></div>
         <div class="row" style="margin-top:8px">
-          <button class="btn small primary" data-kyc-approve="${k.userId}">✓ Approve</button>
-          <button class="btn small sell" data-kyc-reject="${k.userId}">✕ Reject</button>
+          <button class="btn small primary" data-kyc-approve="${k.userId}">${ic('check')} Approve</button>
+          <button class="btn small sell" data-kyc-reject="${k.userId}">${ic('x')} Reject</button>
         </div>
       </div>`).join(''));
     el2.querySelectorAll('[data-kyc-approve]').forEach((b) => {
@@ -2370,8 +2375,8 @@ function viewAdmin(el, isUpdate) {
         <div class="row muted" style="font-size:12px"><span>tx: <code>${esc(d.txId)}</code>${d.explorer ? ` <a class="link" href="${esc(d.explorer)}" target="_blank" rel="noopener">view on chain ↗</a>` : ''}</span></div>
         ${d.autoNote ? `<div class="row muted" style="font-size:11px"><span>${esc(d.autoNote)}</span></div>` : ''}
         <div class="row" style="margin-top:8px">
-          <button class="btn small primary" data-approve-dep="${d.id}">✓ Approve</button>
-          <button class="btn small sell" data-reject-dep="${d.id}">✕ Reject</button>
+          <button class="btn small primary" data-approve-dep="${d.id}">${ic('check')} Approve</button>
+          <button class="btn small sell" data-reject-dep="${d.id}">${ic('x')} Reject</button>
         </div>
       </div>`).join(''));
     el2.querySelectorAll('[data-approve-dep]').forEach((b) => b.onclick = () => reviewDeposit(b.dataset.approveDep, true));
@@ -2388,9 +2393,9 @@ function viewAdmin(el, isUpdate) {
         <div class="row"><b>${esc(x.username)}</b><span>${x.method === 'crypto' ? `₿ ${x.asset} — $${x.amountUsd} (net ${fmt(x.netUgx)} UGX after fee) → <code style="font-size:11px">${esc(x.address)}</code>` : `${fmt(x.amount)} UGX → ${esc(x.phone)}`}</span></div>
         ${x.method === 'crypto' ? `<div class="row muted" style="font-size:11px">Send ${x.amountUsd} USD in ${x.asset} to this address, then paste the payout TxID when approving.</div>` : ''}
         <div class="row" style="margin-top:8px">
-          ${x.method === 'crypto' && S.autopay?.configured ? `<button class="btn small" data-autopay-wd="${x.id}">⚡ Auto-pay via Binance</button>` : ''}
-          <button class="btn small primary" data-pay-wd="${x.id}">✓ Paid &amp; approve</button>
-          <button class="btn small sell" data-reject-wd="${x.id}">✕ Reject</button>
+          ${x.method === 'crypto' && S.autopay?.configured ? `<button class="btn small" data-autopay-wd="${x.id}">${ic('bolt')} Auto-pay via Binance</button>` : ''}
+          <button class="btn small primary" data-pay-wd="${x.id}">${ic('check')} Paid &amp; approve</button>
+          <button class="btn small sell" data-reject-wd="${x.id}">${ic('x')} Reject</button>
         </div>
       </div>`).join(''));
     el2.querySelectorAll('[data-pay-wd]').forEach((b) => b.onclick = () => reviewWithdrawal(b.dataset.payWd, true));
@@ -2405,7 +2410,7 @@ async function reviewDeposit(id, approve) {
 }
 
 async function autoPayWithdrawal(id) {
-  try { const r = await api(`admin/withdrawals/${id}/autopay`, 'POST', {}); toast('⚡ Submitted to Binance' + (r.withdrawal.txId ? ' — tx recorded, verify then approve' : ' — confirm it arrived, then approve')); renderTab('admin', true); }
+  try { const r = await api(`admin/withdrawals/${id}/autopay`, 'POST', {}); toast('Submitted to Binance' + (r.withdrawal.txId ? ' — tx recorded, verify then approve' : ' — confirm it arrived, then approve')); renderTab('admin', true); }
   catch (e) { toast(e.message, true); }
 }
 
@@ -2500,12 +2505,12 @@ async function checkAvailability() {
       if (seq !== _availSeq) return;
       if (uh) {
         const v = r.username;
-        uh.textContent = v ? `${v.ok ? '\u2705' : '\u274c'} ${v.reason}` : '';
+        setHtml(uh, v ? `${v.ok ? ic('check') : ic('x')} ${esc(v.reason)}` : '');
         uh.style.color = v && !v.ok ? '#ef4444' : '';
       }
       if (eh) {
         const v = r.email;
-        eh.textContent = v ? `${v.ok ? '\u2705' : '\u274c'} ${v.reason}` : '';
+        setHtml(eh, v ? `${v.ok ? ic('check') : ic('x')} ${esc(v.reason)}` : '');
         eh.style.color = v && !v.ok ? '#ef4444' : '';
       }
     } catch (_) { /* hints stay silent when the check fails */ }
