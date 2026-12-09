@@ -1,8 +1,8 @@
 'use strict';
 
 const crypto = require('crypto');
-const { newId, round, now, newWalletAddress, REFERENCE_DRIFT_BAND_PCT, KYC_LIMITS_UGX, KYC_MAX_ATTEMPTS, KYC_RETRY_FEE_UGX, MAX_WALLETS, REFERRAL_XP, PAPER_START_UGX, HOUSE_EQUITY_FLOOR_PCT } = require('./engine');
-const { generatePhrase, hashPhrase, verifyWord, hashPassword, verifyPassword, PHRASE_LENGTH, SAMPLE_SIZE } = require('./auth');
+const { newId, round, now, newWalletAddress, REFERENCE_DRIFT_BAND_PCT, KYC_LIMITS_UGX, KYC_MAX_ATTEMPTS, KYC_RETRY_FEE_UGX, MAX_WALLETS, REFERRAL_XP, PAPER_START_UGX, HOUSE_EQUITY_FLOOR_PCT, PAYOUT_DAILY_CAP_UGX, TWO_ADMIN_DEPOSIT_UGX } = require('./engine');
+const { generatePhrase, hashPhrase, verifyWord, hashPassword, verifyPassword, PHRASE_LENGTH, SAMPLE_SIZE, verifyTotp } = require('./auth');
 const countries = require('./countries');
 const { isValidAddress, ASSETS } = require('./chaincheck');
 
@@ -11,6 +11,7 @@ const MAX_ATTEMPTS_PER_CHALLENGE = 5;
 const RATE_LIMIT_CHALLENGES_PER_HOUR = 30;
 const WITHDRAWAL_INTENT_TTL_MS = 10 * 60_000;
 const TOKEN_TTL_MS = 7 * 24 * 3600_000;      // sessions live 7 days, then re-login
+const ADMIN_TTL_MS = 15 * 60_000;            // admin sessions live 15 minutes
 const LOCKOUT_THRESHOLD = 5;                 // failed logins before backoff kicks in
 const LOCKOUT_BASE_MS = 60_000;              // 1 min, doubling per extra failure
 const LOCKOUT_MAX_MS = 15 * 60_000;          // capped at 15 min
@@ -215,10 +216,30 @@ class Api {
   issueToken(user, req) {
     const token = crypto.randomBytes(32).toString('hex');
     const s = this.s();
-    s.tokens[hashToken(token)] = { userId: user.id, createdAt: now(), expiresAt: Date.now() + TOKEN_TTL_MS };
+    const ttl = user.role === 'admin' ? ADMIN_TTL_MS : TOKEN_TTL_MS;
+    s.tokens[hashToken(token)] = { userId: user.id, createdAt: now(), expiresAt: Date.now() + ttl };
     if (req) this.engine.recordSession(hashToken(token), user.id, req.headers['user-agent'], this.ip(req));
     this.engine.save();
     return token;
+  }
+
+  adminTotpSecret() {
+    return process.env.AGRO_ADMIN_TOTP_SECRET || null;
+  }
+
+  // When AGRO_ADMIN_TOTP_SECRET is set, admins must present a 6-digit
+  // authenticator code to log in and again for any sensitive action.
+  checkAdminTotp(user, code) {
+    const secret = this.adminTotpSecret();
+    if (!secret || !user || user.role !== 'admin') return null;
+    if (verifyTotp(secret, code)) return null;
+    return 'Enter a valid authenticator code (admin second factor)';
+  }
+
+  adminIpAllowed(req) {
+    const allow = String(process.env.AGRO_ADMIN_IPS || '').split(',').map((x) => x.trim()).filter(Boolean);
+    if (!allow.length) return true;
+    return allow.includes(this.ip(req));
   }
 
   // ----------------------------------------------------------------------
@@ -402,6 +423,8 @@ class Api {
         this.recordAuthFailure(handle, this.ip(req));
         return this.bad('Wrong email or password', 401);
       }
+      const totpErr = this.checkAdminTotp(user, body.totp);
+      if (totpErr) return this.bad(totpErr, 401);
       this.recordAuthSuccess(handle, this.ip(req));
       const token = this.issueToken(user, req);
       return this.ok({ token, user: publicUser(user) });
@@ -419,6 +442,8 @@ class Api {
         this.recordAuthFailure(username, this.ip(req));
         return this.bad('Incorrect words — check your phrase and try again', 401);
       }
+      const totpErr = this.checkAdminTotp(r.user, body.totp);
+      if (totpErr) return this.bad(totpErr, 401);
       this.recordAuthSuccess(username, this.ip(req));
       const token = this.issueToken(r.user, req);
       return this.ok({ token, user: publicUser(r.user) });
@@ -760,6 +785,9 @@ class Api {
 
     // ----- deposits -----
     if (method === 'POST' && path === '/api/deposits' && me) {
+      if (!this.rateLimit(`dep:${me.id}`, 10, 3600_000)) {
+        return { status: 429, json: { error: 'Too many deposit submissions \u2014 wait a bit before trying again' } };
+      }
       const r = this.engine.requestCryptoDeposit(me, body);
       return r.error ? this.bad(r.error) : this.ok({ deposit: r.deposit });
     }
@@ -889,6 +917,7 @@ class Api {
     if (seg[1] === 'admin') {
       const admin = this.userFromToken(req);
       if (!admin || admin.role !== 'admin') return this.bad('Admin only', 403);
+      if (!this.adminIpAllowed(req)) return this.bad('Admin routes are restricted to operator IP addresses', 403);
 
       if (method === 'GET' && path === '/api/admin/watchtower') {
         const users = Object.values(s.users).filter((u) => u.role !== 'admin');
@@ -899,6 +928,11 @@ class Api {
         }, 0), 0);
         return this.ok({
           paused: s.paused,
+          moneyFlags: Object.assign({ depositsPaused: false, withdrawalsPaused: false }, s.moneyFlags || {}),
+          payoutCapUgx: PAYOUT_DAILY_CAP_UGX,
+          paidTodayUgx: round(s.withdrawals.filter((w) => w.status !== 'rejected').reduce((a, w) => a + (w.amount || 0), 0), 2),
+          totpRequired: !!this.adminTotpSecret(),
+          adminCount: this.engine.adminCount(),
           treasury: s.treasury,
           autopay: this.engine.autoPayStatus(),
           bots: { ...s.bots, capitalUgx: this.engine.houseEquityUgx() },
@@ -962,6 +996,15 @@ class Api {
         return this.ok({ paused: s.paused });
       }
 
+      if (method === 'POST' && path === '/api/admin/money-flags') {
+        s.moneyFlags = Object.assign({ depositsPaused: false, withdrawalsPaused: false }, s.moneyFlags || {});
+        if (typeof body.depositsPaused === 'boolean') s.moneyFlags.depositsPaused = body.depositsPaused;
+        if (typeof body.withdrawalsPaused === 'boolean') s.moneyFlags.withdrawalsPaused = body.withdrawalsPaused;
+        this.engine.audit('money_flags', admin.username, `deposits ${s.moneyFlags.depositsPaused ? 'PAUSED' : 'open'}, withdrawals ${s.moneyFlags.withdrawalsPaused ? 'PAUSED' : 'open'}`);
+        this.engine.save();
+        return this.ok({ moneyFlags: s.moneyFlags });
+      }
+
       if (method === 'POST' && path === '/api/admin/bots') {
         if (typeof body.enabled === 'boolean') { s.bots.enabled = body.enabled; this.engine.audit(body.enabled ? 'bots_on' : 'bots_off', admin.username); }
         if (body.fundUgx) { s.bots.capitalUgx = round(s.bots.capitalUgx + Number(body.fundUgx), 2); this.engine.audit('bots_fund', admin.username, `${body.fundUgx} UGX`); }
@@ -979,6 +1022,11 @@ class Api {
       }
 
       if (method === 'POST' && path === '/api/admin/wallets') {
+        if (process.env.AGRO_ALLOW_ADMIN_WALLETS !== '1') {
+          return this.bad('Deposit addresses are pinned by environment variables and cannot be changed from the web UI');
+        }
+        const totpErr = this.checkAdminTotp(admin, body.totp);
+        if (totpErr) return this.bad(totpErr, 401);
         const r = this.engine.setCryptoWallets(body.wallets);
         return r.error ? this.bad(r.error) : this.ok(r);
       }
@@ -1018,7 +1066,21 @@ class Api {
       if (method === 'POST' && seg[2] === 'deposits' && seg[4] === 'review') {
         const d = s.deposits.find((x) => x.id === seg[3]);
         if (!d || d.status !== 'pending') return this.bad('Deposit not found or already processed');
+        if (s.moneyFlags && s.moneyFlags.depositsPaused && body.approve === true) {
+          return this.bad('Deposits are paused by the operator \u2014 resume them before approving');
+        }
+        const totpErr = this.checkAdminTotp(admin, body.totp);
+        if (totpErr) return this.bad(totpErr, 401);
         const approve = body.approve === true;
+        if (approve && d.amount >= TWO_ADMIN_DEPOSIT_UGX && this.engine.adminCount() >= 2) {
+          d.approvals = d.approvals || [];
+          if (!d.approvals.includes(admin.username)) d.approvals.push(admin.username);
+          if (d.approvals.length < 2) {
+            this.engine.audit('deposit_approval_1of2', admin.username, `@${d.username} ${d.amount} UGX \u2014 awaiting a second admin`);
+            this.engine.save();
+            return this.ok({ deposit: d, awaitingSecondAdmin: true });
+          }
+        }
         d.status = approve ? 'approved' : 'rejected';
         d.reviewedAt = now();
         if (approve) {
@@ -1026,6 +1088,7 @@ class Api {
           if (u) {
             const netName = d.method === 'crypto' ? ((ASSETS[d.asset] || {}).network || d.asset) : d.network;
             u.balance = round(u.balance + d.amount, 2);
+            if (!u.firstDepositAt) u.firstDepositAt = now();
             this.engine.logTx(u, 'deposit', d.amount, `Deposit approved (${netName} tx ${d.txId})`);
             this.engine.notifyUser(u, `AGROTRADE: deposit of ${d.amount.toFixed(0)} UGX confirmed. Balance is now ${u.balance.toFixed(0)} UGX.`);
           }
@@ -1040,6 +1103,8 @@ class Api {
       }
 
       if (method === 'POST' && seg[2] === 'withdrawals' && seg[4] === 'autopay') {
+        const totpErr = this.checkAdminTotp(admin, body.totp);
+        if (totpErr) return this.bad(totpErr, 401);
         const r = await this.engine.autoPayCryptoWithdrawal(admin, seg[3]);
         return r.error ? this.bad(r.error) : this.ok(r);
       }
@@ -1047,6 +1112,11 @@ class Api {
       if (method === 'POST' && seg[2] === 'withdrawals' && seg[4] === 'review') {
         const w = s.withdrawals.find((x) => x.id === seg[3]);
         if (!w || w.status !== 'pending') return this.bad('Withdrawal not found or already processed');
+        if (s.moneyFlags && s.moneyFlags.withdrawalsPaused && body.approve === true) {
+          return this.bad('Withdrawals are paused by the operator \u2014 resume them before approving');
+        }
+        const totpErr = this.checkAdminTotp(admin, body.totp);
+        if (totpErr) return this.bad(totpErr, 401);
         const approve = body.approve === true;
         if (approve && w.method === 'crypto' && body.txId) {
           w.txId = String(body.txId).trim().slice(0, 120);

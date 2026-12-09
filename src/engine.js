@@ -74,6 +74,24 @@ const DEFAULT_CRYPTO_WALLETS = {
   'USDT-XLAYER': '0x9F2A24736Ab8eC88A3Dc0dd2d4BDF52e8b134F89',
   'USDT-SOL': 'HmjXxw4iu84yyCy25tJ9Sx8n55o564ELh8KjGphAzvPk',
 };
+
+// Deposit addresses from the environment always win: a stolen admin session
+// cannot redirect deposits when the addresses are pinned at deploy time.
+const ENV_DEPOSIT_ADDRESSES = {
+  'USDT-BEP20': process.env.AGRO_DEPOSIT_ADDRESS_BEP20 || null,
+  'USDT-XLAYER': process.env.AGRO_DEPOSIT_ADDRESS_XLAYER || null,
+  'USDT-SOL': process.env.AGRO_DEPOSIT_ADDRESS_SOL || null,
+};
+
+function depositAddress(asset) {
+  return ENV_DEPOSIT_ADDRESSES[asset] || null;
+}
+
+const PAYOUT_DAILY_CAP_UGX = Number(process.env.AGRO_PAYOUT_DAILY_CAP_UGX) || 5_000_000; // global per-day payout ceiling
+const WITHDRAWAL_HOLD_HOURS = process.env.AGRO_WITHDRAWAL_HOLD_HOURS != null ? Math.max(0, Number(process.env.AGRO_WITHDRAWAL_HOLD_HOURS) || 0) : 24; // hold payouts after a first deposit / credential change
+const LARGE_WITHDRAWAL_UGX = Number(process.env.AGRO_LARGE_WITHDRAWAL_UGX) || 1_000_000; // instant operator alert above this
+const TWO_ADMIN_DEPOSIT_UGX = Number(process.env.AGRO_TWO_ADMIN_DEPOSIT_UGX) || 1_000_000; // deposits at/above this need a second admin
+const RATE_SANITY_BAND = 0.05;                           // FX feed moves >5% vs last good rate → pause deposits
 const CRYPTO_WITHDRAW_FEE_PCT = 1;       // covers the operator's on-chain network fee + spread; kept by treasury
 
 // ---- trading hours: open Monday 00:00, close Saturday 00:00 (East Africa Time) ----
@@ -227,6 +245,7 @@ function freshState() {
     vaultAccounts: {},
     cryptoWallets: {},
     usedCryptoTx: {},
+    moneyFlags: { depositsPaused: false, withdrawalsPaused: false },
     marketHours: { force: MARKET_FORCE_ENV },
     vaults: VAULTS.map((v) => ({
       id: v.id, name: v.name, desc: v.desc, status: v.status, strategy: v.strategy, apyHint: v.apyHint,
@@ -301,6 +320,7 @@ class Engine {
             usdUgx: null, world: {}, factors: {}, lastFetchAt: null, lastOkAt: null,
             lastError: null, consecutiveErrors: 0,
           }, this.state.priceFeed || {});
+          this.state.moneyFlags = Object.assign({ depositsPaused: false, withdrawalsPaused: false }, this.state.moneyFlags || {});
           for (const v of this.state.vaults) {
             v.members = v.members || {};
             if (v.units == null) v.units = Object.values(v.members).reduce((a, b) => a + b, 0);
@@ -1436,6 +1456,31 @@ class Engine {
     return f.usdUgx > 0 ? f.usdUgx : 3700; // code fallback until the FX feed lands
   }
 
+  rateSanityPaused() {
+    const f = this.state.priceFeed || {};
+    return !!f.rateSanityPaused;
+  }
+
+  // If the FX feed jumps more than RATE_SANITY_BAND against the last good rate,
+  // treat the feed as poisoned: freeze credits at the last good rate and pause
+  // deposits until the operator looks at it.
+  applyUsdUgxRate(rate) {
+    const f = this.priceFeedState();
+    const r = Number(rate);
+    if (!(r > 0)) return;
+    const lastGood = f.lastGoodUsdUgx || f.usdUgx;
+    if (lastGood > 0 && Math.abs(r / lastGood - 1) > RATE_SANITY_BAND) {
+      f.rateSanityPaused = true;
+      f.rateSanitySeen = r;
+      this.audit('rate_sanity_pause', 'system', `USD/UGX feed moved ${((r / lastGood - 1) * 100).toFixed(1)}% vs last good ${lastGood.toFixed(2)} — deposits paused`);
+      this.notifyAdmins(`AGROTRADE: USD/UGX rate jumped to ${r.toFixed(2)} (last good ${lastGood.toFixed(2)}). Deposits are PAUSED until you review the feed.`);
+      return;
+    }
+    f.usdUgx = r;
+    f.lastGoodUsdUgx = r;
+    f.rateSanityPaused = false;
+  }
+
   setCryptoWallets(wallets) {
     const clean = {};
     for (const [asset, addr] of Object.entries(wallets || {})) {
@@ -1455,7 +1500,8 @@ class Engine {
       name: cfg.name,
       network: cfg.network,
       auto: cfg.auto,
-      address: this.state.cryptoWallets[id] || DEFAULT_CRYPTO_WALLETS[id] || null,
+      address: depositAddress(id) || this.state.cryptoWallets[id] || DEFAULT_CRYPTO_WALLETS[id] || null,
+      pinnedByEnv: !!depositAddress(id),
     }));
   }
 
@@ -1463,8 +1509,14 @@ class Engine {
     if (user.demo) return { error: 'Demo accounts cannot move real money — create a real account to deposit' };
     const cfg = CRYPTO_ASSETS[asset];
     if (!cfg) return { error: 'Unsupported asset' };
-    const address = this.state.cryptoWallets[asset] || DEFAULT_CRYPTO_WALLETS[asset] || null;
+    const address = depositAddress(asset) || this.state.cryptoWallets[asset] || DEFAULT_CRYPTO_WALLETS[asset] || null;
     if (!address) return { error: 'This asset is not accepted yet — contact support' };
+    if (this.state.moneyFlags && this.state.moneyFlags.depositsPaused) {
+      return { error: 'Deposits are temporarily paused by the operator — try again later' };
+    }
+    if (this.rateSanityPaused()) {
+      return { error: 'Deposits are paused — the USD/UGX rate moved abnormally fast. The operator has been alerted.' };
+    }
     const usd = round(Number(amountUsd) || 0, 2);
     if (usd < 5) return { error: 'Minimum crypto deposit is 5 USD' };
     const hash = String(txHash || '').trim();
@@ -1557,6 +1609,7 @@ class Engine {
     d.status = 'approved';
     d.autoVerified = true;
     d.amount = credited;
+    if (!u.firstDepositAt) u.firstDepositAt = now();
     d.reviewedAt = now();
     this.state.usedCryptoTx[`${d.asset}:${d.txHash}`] = true;
     u.balance = round(u.balance + credited, 2);
@@ -1591,6 +1644,21 @@ class Engine {
   requestCryptoWithdrawal(user, { asset, address, amountUsd }) {
     const cfg = CRYPTO_ASSETS[asset];
     if (!cfg) return { error: 'Unsupported asset' };
+    if (this.state.moneyFlags && this.state.moneyFlags.withdrawalsPaused) {
+      return { error: 'Withdrawals are temporarily paused by the operator \u2014 try again later' };
+    }
+    const holdFrom = Math.max(user.firstDepositAt || 0, user.credentialsChangedAt || 0);
+    if (holdFrom && now() - holdFrom < WITHDRAWAL_HOLD_HOURS * 3_600_000) {
+      return { error: `For your security, withdrawals unlock ${WITHDRAWAL_HOLD_HOURS} hours after your first deposit or a credential change` };
+    }
+    const EAT_MS = 3 * 3_600_000;
+    const eatDayStart = Math.floor((Date.now() + EAT_MS) / 86_400_000) * 86_400_000 - EAT_MS;
+    const paidToday = this.state.withdrawals
+      .filter((x) => x.status !== 'rejected' && x.createdAt >= eatDayStart)
+      .reduce((a, x) => a + (x.amount || 0), 0);
+    if (paidToday >= PAYOUT_DAILY_CAP_UGX) {
+      return { error: 'The daily payout cap has been reached \u2014 try again tomorrow' };
+    }
     if (!(this.state.cryptoWallets[asset] || DEFAULT_CRYPTO_WALLETS[asset])) return { error: 'This asset is not available for payouts yet — contact support' };
     const addr = String(address || '').trim();
     if (!isValidAddress(asset, addr)) return { error: `That does not look like a valid ${cfg.network} address` };
@@ -1621,6 +1689,10 @@ class Engine {
       createdAt: now(),
     };
     this.state.withdrawals.unshift(w);
+    if (amountUgx >= LARGE_WITHDRAWAL_UGX) {
+      this.audit('withdrawal_large', user.username, `${w.id} ${fmtFee(amountUgx)} UGX in ${w.asset}`);
+      this.notifyAdmins(`AGROTRADE: LARGE withdrawal request \u2014 @${user.username}, ${fmtFee(amountUgx)} UGX in ${w.asset} to ${addr.slice(0, 14)}\u2026. Review it in Watchtower.`);
+    }
     this.logTx(user, 'withdraw_pending', -amountUgx, `Crypto withdrawal request (${asset} → ${addr.slice(0, 10)}…, ${usd} USD, net ${netUgx.toFixed(0)} UGX after ${CRYPTO_WITHDRAW_FEE_PCT}% fee)`);
     this.notifyUser(user, `AGROTRADE: crypto withdrawal request of ${usd} USD (${asset}) received. It will be paid to your address after operator review.`);
     this.audit('crypto_withdrawal_request', user.username, `${asset} $${usd} → ${addr.slice(0, 14)}…`);
@@ -1769,6 +1841,18 @@ class Engine {
   async autoPayCryptoWithdrawal(adminUser, wdId) {
     const w = this.state.withdrawals.find((x) => x.id === wdId);
     if (!w || w.status !== 'pending' || w.method !== 'crypto') return { error: 'Crypto withdrawal not found or already processed' };
+    if (this.state.moneyFlags && this.state.moneyFlags.withdrawalsPaused) {
+      return { error: 'Withdrawals are paused by the operator \u2014 payouts are blocked' };
+    }
+    if (this.adminCount() >= 2) {
+      w.autopayApprovals = w.autopayApprovals || [];
+      if (!w.autopayApprovals.includes(adminUser.username)) w.autopayApprovals.push(adminUser.username);
+      if (w.autopayApprovals.length < 2) {
+        this.audit('withdrawal_autopay_1of2', adminUser.username, `${w.id} $${w.amountUsd} \u2014 awaiting a second admin`);
+        this.save();
+        return { ok: true, withdrawal: w, awaitingSecondAdmin: true };
+      }
+    }
     const submitter = this._exchangeWithdraw || require('./exchange').binanceWithdraw;
     const r = await submitter({ asset: w.asset, address: w.address, amountUsd: w.amountUsd, withdrawOrderId: w.id });
     if (!r.ok) {
@@ -1912,6 +1996,16 @@ class Engine {
     this.state.notifications.unshift(entry);
     if (this.state.notifications.length > 200) this.state.notifications.length = 200;
     n.send(phone, message, entry);
+  }
+
+  notifyAdmins(message) {
+    for (const u of Object.values(this.state.users)) {
+      if (u.role === 'admin') this.notifyUser(u, message);
+    }
+  }
+
+  adminCount() {
+    return Object.values(this.state.users).filter((u) => u.role === 'admin').length;
   }
 
   createAlert(user, { pair, direction, priceUgx }) {
@@ -2397,7 +2491,7 @@ class Engine {
     f.lastFetchAt = now();
     try {
       const feed = await fetchFeed();
-      f.usdUgx = feed.usdUgx;
+      this.applyUsdUgxRate(feed.usdUgx);
       f.world = feed.world;
       f.lastOkAt = now();
       f.lastError = null;
@@ -2524,6 +2618,8 @@ module.exports = {
   DAILY_LOSS_LIMIT_PCT,
   MAX_POSITION_NOTIONAL_UGX,
   KYC_LIMITS_UGX,
+  PAYOUT_DAILY_CAP_UGX,
+  TWO_ADMIN_DEPOSIT_UGX,
   REFERRAL_XP,
   PAPER_START_UGX,
   newId,

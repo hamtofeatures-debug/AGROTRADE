@@ -186,7 +186,7 @@ const server = http.createServer(async (req, res) => {
   applySecurityHeaders(req, res);
 
   if (url.pathname === '/health') {
-    return send(res, 200, { ok: true, storage: engine.storage, paused: !!engine.state.paused, ts: Date.now() });
+    return send(res, 200, { ok: true }); // deliberately minimal: nothing about storage or state
   }
 
   if (url.pathname === '/api/stream') {

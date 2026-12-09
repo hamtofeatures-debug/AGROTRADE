@@ -80,11 +80,17 @@ async function rpcPost(url, method, params) {
   return j.result;
 }
 
+const MIN_CONFIRMATIONS = Math.max(1, Number(process.env.AGRO_MIN_CONFIRMATIONS) || 3);
+
 async function verifyEvmUsdt(asset, txHash, address) {
   const cfg = ASSETS[asset];
   const receipt = await rpcPost(cfg.rpc, 'eth_getTransactionReceipt', [txHash]);
   if (!receipt) return { confirmed: false, retryable: true, error: 'Transaction not found on-chain yet' };
   if (receipt.status !== '0x1') return { confirmed: false, error: 'Transaction failed on-chain' };
+  const confirmations = Number(BigInt(await rpcPost(cfg.rpc, 'eth_blockNumber', [])) - BigInt(receipt.blockNumber) + 1n);
+  if (confirmations < MIN_CONFIRMATIONS) {
+    return { confirmed: false, retryable: true, error: `Waiting for block confirmations (${confirmations}/${MIN_CONFIRMATIONS})` };
+  }
   const padded = `0x${String(address).toLowerCase().replace(/^0x/, '').padStart(64, '0')}`;
   const contracts = cfg.contracts.map((c) => c.toLowerCase());
   let raw = 0n;
@@ -101,7 +107,7 @@ async function verifyEvmUsdt(asset, txHash, address) {
 
 async function verifySolUsdt(txHash, address) {
   const cfg = ASSETS['USDT-SOL'];
-  const tx = await rpcPost(cfg.rpc, 'getTransaction', [txHash, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0 }]);
+  const tx = await rpcPost(cfg.rpc, 'getTransaction', [txHash, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0, commitment: 'finalized' }]);
   if (!tx || !tx.meta) return { confirmed: false, retryable: true, error: 'Transaction not found on-chain yet' };
   if (tx.meta.err) return { confirmed: false, error: 'Transaction failed on-chain' };
   const keys = ((tx.transaction || {}).message || {}).accountKeys || [];
