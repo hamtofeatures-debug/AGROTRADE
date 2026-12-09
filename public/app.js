@@ -385,6 +385,7 @@ const TITLES = {
   liquidity: 'Liquidity pools', protect: 'Price protection',
   kyc: 'Verification', community: 'Trading community', support: 'Support & help',
   security: 'Security', about: 'About', notifications: 'Notifications', referral: 'Referral & rewards',
+  prices: 'How prices work',
 };
 
 function currentRoute() {
@@ -1023,6 +1024,7 @@ function openOrderSheet(side) {
     <div class="field"><label>Take profit (UGX, optional)</label><input id="os-tp" type="number" step="any" inputmode="decimal" placeholder="optional" /></div>
     <div class="field"><label>Stop loss (UGX, optional)</label><input id="os-sl" type="number" step="any" inputmode="decimal" placeholder="optional" /></div>
     <div class="sum" id="os-sum"></div>
+    <p class="muted" style="font-size:12px;margin:8px 0 0">When the market is strongly one-sided, the house can adjust its quote by up to 2.5% in its favour \u2014 <a href="#/account/prices">How prices work</a></p>
     <button id="os-submit" class="btn ${side === 'long' ? '' : 'sell'}"></button>
     <button id="os-cancel" class="btn ghost" style="margin-top:8px">Cancel</button>
   `);
@@ -1495,7 +1497,7 @@ const FAQ_ITEMS = [
 /* ================= SETTINGS ================= */
 
 function viewSettings(el, isUpdate) {
-  const view = ['kyc', 'community', 'support', 'security', 'about', 'notifications', 'referral'].includes(S.settingsView) ? S.settingsView : 'root';
+  const view = ['kyc', 'community', 'support', 'security', 'about', 'notifications', 'referral', 'prices'].includes(S.settingsView) ? S.settingsView : 'root';
   if (!isUpdate || !el.dataset.tabMatch || el.dataset.sview !== view) {
     el.dataset.tabMatch = '1';
     el.dataset.sview = view;
@@ -1520,6 +1522,7 @@ function viewSettings(el, isUpdate) {
         <button class="arow" data-sv="support">${ic('info', 20)}<div class="g"><b>Support &amp; help</b><small>Tickets, answers and FAQ</small></div></button>
         <button class="arow" data-sv="referral">${ic('gift', 20)}<div class="g"><b>Referral &amp; rewards</b><small>Invite friends, earn XP points</small></div></button>
         ${S.user?.role === 'admin' ? `<button class="arow" data-adm="1">${ic('shield', 20)}<div class="g"><b>Watchtower</b><small>Admin tools \u2014 deposits, withdrawals, market</small></div></button>` : ''}
+        <button class="arow" data-sv="prices">${ic('bolt', 20)}<div class="g"><b>How prices work</b><small>Price rules and the public adjustment log</small></div></button>
         <button class="arow" data-sv="about">${ic('globe', 20)}<div class="g"><b>About</b><small>What AGROTRADE is</small></div></button>
       </div>
       <div class="sec" style="margin-top:12px">
@@ -1573,6 +1576,12 @@ function viewSettings(el, isUpdate) {
         <p class="sub">Soon you will redeem your XP points for limited AGROTRADE NFTs, displayed in the market. Points never expire \u2014 keep collecting.</p>
         <button class="btn small ghost" disabled style="margin-top:4px">Redeem points \u2014 coming soon</button>
       </div>`;
+    } else if (view === 'prices') {
+      body = `<div class="card"><h3>${ic('bolt')} How prices work</h3>
+        <p class="sub">Prices move only through supply and demand: when more traders buy, the price rises; when more sell, it falls. Every trade is against the house, which quotes both sides and keeps the market liquid.</p>
+        <p class="sub"><b>House price adjustments.</b> When the market is strongly one-sided, the house can adjust its quote by up to <b>2.5%</b> \u2014 always in the house's favour, never against it \u2014 and positions that have lost <b>10% or more</b> of their margin can be closed at the adjusted price. Adjustments ride the normal price rule, are capped, and every one is published below as it happens.</p>
+        <div id="adjust-list" class="muted" style="max-height:300px;overflow-y:auto">\u2026</div>
+      </div>`;
     } else if (view === 'security') {
       body = '<div class="card"><h3>Security \u2014 signed-in devices</h3><div id="sessions-box" class="muted">\u2026</div><button id="btn-signout-all" class="btn small ghost" style="margin-top:10px">Sign out all other devices</button></div>';
     } else if (view === 'about') {
@@ -1614,6 +1623,7 @@ function viewSettings(el, isUpdate) {
   if (S.settingsView === 'support' && nowMs - (S._supAt || 0) > 5000) { S._supAt = nowMs; loadSupport(); }
   if (S.settingsView === 'notifications' && nowMs - (S._notifAt || 0) > 5000) { S._notifAt = nowMs; loadNotifications(); }
   if (S.settingsView === 'referral' && nowMs - (S._refAt || 0) > 8000) { S._refAt = nowMs; loadReferral(); }
+  if (S.settingsView === 'prices' && nowMs - (S._adjAt || 0) > 15000) { S._adjAt = nowMs; loadAdjustments(); }
   const notifPhone = $('#profile-phone');
   if (notifPhone && notifPhone.value === '' && S.user?.phone) notifPhone.value = S.user.phone;
   const sessBox = $('#sessions-box');
@@ -2196,6 +2206,22 @@ function updateNotifBadge() {
   const n = S.unreadNotif || 0;
   b.textContent = n > 99 ? '99+' : String(n);
   b.classList.toggle('hidden', n === 0);
+}
+
+async function loadAdjustments() {
+  const box = $('#adjust-list');
+  if (!box) return;
+  try {
+    const r = await api('adjustments');
+    const list = r.adjustments || [];
+    if (!list.length) { setHtml(box, '<div class="empty">No adjustments have happened yet \u2014 they only occur when the market is strongly one-sided.</div>'); return; }
+    setHtml(box, `<p class="sub" style="margin-bottom:6px">Last ${list.length} adjustment${list.length === 1 ? '' : 's'} \u2014 always in the house's favour:</p>` + list.map((a) => `
+      <div class="row" style="font-size:13px">
+        <span>${esc(a.pair)}</span>
+        <span class="${a.pct > 0 ? 'green' : 'red'}">${ic('bolt')} ${a.pct > 0 ? '+' : ''}${a.pct}%</span>
+        <span class="muted">${a.closed ? `${a.closed} position${a.closed === 1 ? '' : 's'} closed` : 'no positions closed'} \u2022 ${new Date(a.t).toLocaleString()}</span>
+      </div>`).join('<hr class="divider"/>'));
+  } catch (e) { setHtml(box, `<div class="empty">Could not load the log \u2014 ${esc(e.message)}</div>`); }
 }
 
 async function loadNotifications() {

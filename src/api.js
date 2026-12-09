@@ -1,7 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
-const { newId, round, now, newWalletAddress, REFERENCE_DRIFT_BAND_PCT, KYC_LIMITS_UGX, KYC_MAX_ATTEMPTS, KYC_RETRY_FEE_UGX, MAX_WALLETS, REFERRAL_XP, PAPER_START_UGX, HOUSE_EQUITY_FLOOR_PCT, PAYOUT_DAILY_CAP_UGX, TWO_ADMIN_DEPOSIT_UGX } = require('./engine');
+const { newId, round, now, newWalletAddress, REFERENCE_DRIFT_BAND_PCT, KYC_LIMITS_UGX, KYC_MAX_ATTEMPTS, KYC_RETRY_FEE_UGX, MAX_WALLETS, REFERRAL_XP, PAPER_START_UGX, HOUSE_EQUITY_FLOOR_PCT, PAYOUT_DAILY_CAP_UGX, TWO_ADMIN_DEPOSIT_UGX, SHOCK_MAX_PCT, SHOCK_CLOSE_LOSS_PCT } = require('./engine');
 const { generatePhrase, hashPhrase, verifyWord, hashPassword, verifyPassword, PHRASE_LENGTH, SAMPLE_SIZE, verifyTotp } = require('./auth');
 const countries = require('./countries');
 const { isValidAddress, ASSETS } = require('./chaincheck');
@@ -377,6 +377,11 @@ class Api {
         },
         marketHours: this.engine.marketHoursState(),
       });
+    }
+
+    // ----- public log of house price adjustments (transparency) -----
+    if (method === 'GET' && path === '/api/adjustments') {
+      return this.ok({ adjustments: this.engine.publicAdjustments(50), maxPct: SHOCK_MAX_PCT, closeLossPct: SHOCK_CLOSE_LOSS_PCT });
     }
 
     // ----- public leaderboards: trading PnL and referral XP -----
