@@ -30,11 +30,27 @@ function normalizeWord(word) {
   return String(word || '').toLowerCase().trim();
 }
 
-// Async scrypt (asyncio pool, never blocks the event loop — one login used to
-// stall every other request for the whole key derivation).
+// Async scrypt runs on libuv's thread pool (default 4 threads), so it never
+// blocks the event loop. A login flood could still queue every request behind
+// the pool, so cap the concurrent derivations and let the rest wait here.
+const SCRYPT_MAX_CONCURRENT = 4;
+let scryptActive = 0;
+const scryptQueue = [];
+
 function scrypt(value, saltStr) {
   return new Promise((resolve, reject) => {
-    crypto.scrypt(String(value), saltStr, 32, { N: 16384, r: 8, p: 1 }, (err, key) => (err ? reject(err) : resolve(key)));
+    const run = () => {
+      scryptActive++;
+      crypto.scrypt(String(value), saltStr, 32, { N: 16384, r: 8, p: 1 }, (err, key) => {
+        scryptActive--;
+        const next = scryptQueue.shift();
+        if (next) next();
+        if (err) reject(err);
+        else resolve(key);
+      });
+    };
+    if (scryptActive < SCRYPT_MAX_CONCURRENT) run();
+    else scryptQueue.push(run);
   });
 }
 

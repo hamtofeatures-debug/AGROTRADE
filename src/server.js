@@ -3,6 +3,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { Engine } = require('./engine');
 const { Api } = require('./api');
 
@@ -19,6 +20,20 @@ const MIME = {
   '.png': 'image/png',
   '.ico': 'image/x-icon',
 };
+
+// One build id for the whole client, derived from the served file contents:
+// index.html (script tag + build marker) and sw.js (cache name) get it injected
+// at serve time, so the page, the worker and the About screen always agree.
+const BUILD_SOURCES = ['/index.html', '/app.js', '/styles.css', '/sw.js', '/qrcode.js'];
+const BUILD = (() => {
+  const h = crypto.createHash('sha256');
+  for (const f of BUILD_SOURCES) h.update(fs.readFileSync(path.join(PUBLIC_DIR, f)));
+  return h.digest('hex').slice(0, 8);
+})();
+
+function injectBuild(text) {
+  return String(text).split('__BUILD__').join(BUILD);
+}
 
 const engine = new Engine();
 
@@ -103,13 +118,15 @@ function serveStatic(req, res, pathname) {
           return res.end('Not found');
         }
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(index);
+        res.end(injectBuild(index));
       });
       return;
     }
     const ext = path.extname(full).toLowerCase();
+    const isIndex = file === '/index.html';
+    const isSw = file === '/sw.js';
     res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
-    res.end(data);
+    res.end(isIndex || isSw ? injectBuild(data) : data);
   });
 }
 

@@ -231,7 +231,7 @@ input[type=number]::-webkit-outer-spin-button, input[type=number]::-webkit-inner
 
 /* positions */
 .pos-row { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-top: 8px; background: var(--panel-2); }
-.tag { display: inline-block; font-size: 10px; padding: 2px 7px; border-radius: 20px; background: var(--info-bg); color: var(--info-fg); margin-left: 6px; }
+.tag { display: inline-block; font-size: 12px; padding: 2px 7px; border-radius: 20px; background: var(--info-bg); color: var(--info-fg); margin-left: 6px; }
 .tag.swap { background: var(--warn-bg); color: var(--warn-fg); }
 
 /* bottom nav */
@@ -273,7 +273,7 @@ input[type=number]::-webkit-outer-spin-button, input[type=number]::-webkit-inner
 .stat { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
 .stat .v { font-weight: 800; font-size: 15px; }
 .stat .k { color: var(--muted); font-size: 11px; text-transform: uppercase; margin-top: 2px; }
-.badge { font-size: 11px; padding: 3px 9px; border-radius: 20px; font-weight: 700; }
+.badge { font-size: 12px; padding: 3px 9px; border-radius: 20px; font-weight: 700; }
 .badge.pending { background: var(--warn-bg); color: var(--warn-fg); }
 .badge.approved, .badge.paid { background: var(--ok-bg); color: var(--ok-fg); }
 .badge.rejected { background: var(--bad-bg); color: var(--bad-fg); }
@@ -345,3 +345,7 @@ input[type=number]::-webkit-outer-spin-button, input[type=number]::-webkit-inner
 .asset-ic.cash { color: #d4af37; }
 .asset-name { flex: 1; line-height: 1.25; }
 .asset-amt { text-align: right; }
+
+.notif-badge { background: #ef4444; color: #fff; font-size: 12px; font-weight: 700; min-width: 17px; height: 17px; line-height: 17px; border-radius: 9px; text-align: center; padding: 0 4px; }
+.rank { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; margin-right: 6px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--line); font-size: 12px; font-weight: 700; }
+.rank.rank-gold { border-color: #d4a017; color: #d4a017; }
