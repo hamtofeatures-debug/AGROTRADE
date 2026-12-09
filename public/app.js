@@ -386,7 +386,7 @@ function syncStateFromRoute(r) {
   if (r.tab === 'wallet' && !S.user?.demo) {
     const s0 = r.sub[0] || '';
     S.walletView = ['deposit', 'withdraw', 'send', 'receive'].includes(s0) ? s0 : 'root';
-    if (s0 === 'deposit') S.depMode = r.sub[1] === 'external' ? 'crypto' : null;
+    if (s0 === 'deposit') S.depMode = r.sub[1] === 'external' ? 'external' : null;
     if (s0 === 'send') S.sendMode = r.sub[1] === 'app' ? 'app' : null;
   }
   if (r.tab === 'account' || r.tab === 'settings') S.settingsView = r.sub[0] || null;
@@ -1661,6 +1661,7 @@ function viewWallet(el, isUpdate) {
         <button class="act" data-wv="withdraw"><svg aria-hidden="true"><use href="#i-withdraw"/></svg>Withdraw</button>
         <button class="act" data-wv="swap"><svg aria-hidden="true"><use href="#i-swap"/></svg>Swap</button>
       </div>
+      <div id="pending-deps" style="margin-top:10px"></div>
       <div class="card" style="margin-top:10px">
         <h3>Assets</h3>
         <div id="assets-box" class="muted">\u2026</div>
@@ -1684,9 +1685,10 @@ function viewWallet(el, isUpdate) {
         renderTab('wallet', true);
       };
       loadCryptoAssets();
+      loadPendingDeps();
     } else {
       let body = '';
-      if (view === 'deposit' && S.depMode !== 'crypto') {
+      if (view === 'deposit' && S.depMode !== 'external') {
         body = `
         <div class="card">
           <h3>Add funds</h3>
@@ -1708,9 +1710,10 @@ function viewWallet(el, isUpdate) {
           <h3>Deposit from an external exchange</h3>
           <p class="sub">Send USDT from Binance, OKX or any wallet to one of the addresses below, then paste the transaction hash (TxID). The watcher verifies it on the blockchain and your account is credited automatically.</p>
           <div id="dep-addr-list" style="margin-top:10px"></div>
+          <div class="muted" id="dep-limit-note" style="font-size:11px;margin-top:8px"></div>
           <div class="field" style="margin-top:10px"><label>Which network did you send on?</label><div class="seg" id="dep-asset-seg"></div></div>
           <div class="field"><label>Amount you sent (USD)</label><input id="dep-usd" type="number" step="any" inputmode="decimal" placeholder="50" /></div>
-          <div class="field"><label>Transaction hash (TxID)</label><input id="dep-hash" placeholder="paste the full TxID" /></div>
+          <div class="field"><label>Transaction hash (TxID)</label><input id="dep-hash" placeholder="paste the full TxID" /><div class="muted" style="font-size:11px;margin-top:4px">Transfers inside an exchange (by UID or Pay ID) have no TxID \u2014 withdraw on-chain first, then submit the on-chain hash.</div></div>
           <div class="muted" id="dep-crypto-note" style="font-size:11px"></div>
           <button id="btn-deposit" class="btn primary">Submit deposit</button>
           <div id="my-deposits" style="margin-top:10px"></div>
@@ -1898,7 +1901,7 @@ function viewWallet(el, isUpdate) {
     api('deposits').then((r) => {
       setHtml(deps, r.deposits.slice(0, 5).map((d) => `
         <div class="row" style="font-size:13px">
-          <span>${money(d.amount)} \u2022 ${d.network} \u2022 <code>${esc(d.txId)}</code></span>
+          <span>${money(d.amount)} \u2022 ${esc(assetNetwork(d.asset))} \u2022 <code>${esc(d.txId)}</code></span>
           <span class="badge ${d.status}">${d.status}</span>
         </div>`).join(''));
     }).catch(() => {});
@@ -2233,12 +2236,41 @@ function renderExternalAddresses() {
   });
 }
 
+function assetNetwork(id) {
+  return ({ 'USDT-BEP20': 'BNB Chain', 'USDT-XLAYER': 'X Layer', 'USDT-SOL': 'Solana' })[id] || id || 'crypto';
+}
+
+const TX_HASH_RES = {
+  'USDT-BEP20': /^0x[0-9a-fA-F]{64}$/,
+  'USDT-XLAYER': /^0x[0-9a-fA-F]{64}$/,
+  'USDT-SOL': /^[1-9A-HJ-NP-Za-km-z]{32,88}$/,
+};
+
+async function loadPendingDeps() {
+  const el = $('#pending-deps');
+  if (!el) return;
+  try {
+    const r = await api('deposits');
+    if (!$('#pending-deps')) return;
+    const pend = (r.deposits || []).filter((d) => d.status === 'pending').slice(0, 3);
+    setHtml(el, pend.length ? `<div class="muted" style="font-size:12px;margin-bottom:4px">Pending deposits</div>` + pend.map((d) => `
+      <div class="row" style="font-size:13px">
+        <span>${money(d.amount)} \u2022 ${esc(assetNetwork(d.asset))} \u2022 <code style="font-size:11px">${esc(String(d.txId || '').slice(0, 14))}\u2026</code></span>
+        <span class="badge ${d.status}">${d.status}</span>
+      </div>`).join('') : '');
+  } catch (_) { /* stay quiet */ }
+}
+
 async function loadCryptoAssets() {
   try {
     const r = await api('wallets');
     S.cryptoAssets = r.assets || [];
     S.usdUgx = r.usdUgx;
     renderExternalAddresses();
+    const lim = $('#dep-limit-note');
+    if (lim && r.depositLimitUgx != null) {
+      lim.textContent = `Daily deposit limit at your verification level: ${fmt(r.depositLimitUgx)} UGX — used today: ${fmt(r.depositUsedUgx || 0)} UGX. Verify your ID to raise it.`;
+    }
     const seg = $('#dep-asset-seg');
     if (!seg) return;
     if (!S.cryptoAssets.length) {
@@ -2291,12 +2323,22 @@ async function submitDeposit() {
   if (!asset) return toast('Choose an asset', true);
   if (!(amountUsd >= 5)) return toast('Minimum crypto deposit is 5 USD', true);
   if (txHash.length < 10) return toast('Paste the full transaction hash (TxID)', true);
+  const re = TX_HASH_RES[asset];
+  if (re && !re.test(txHash)) {
+    return toast(asset === 'USDT-SOL'
+      ? 'That does not look like a Solana transaction signature (base58). Transfers by UID or Pay ID have no TxID — withdraw on-chain first.'
+      : 'That does not look like a valid transaction hash — it should be 0x followed by 64 hex characters. Transfers by UID or Pay ID have no TxID — withdraw on-chain first.', true);
+  }
+  const db = $('#btn-deposit');
+  if (db) { db.disabled = true; db.textContent = 'Submitting\u2026'; }
   try {
-    const r = await api('deposits', 'POST', { method: 'crypto', asset, amountUsd, txHash });
+    await api('deposits', 'POST', { method: 'crypto', asset, amountUsd, txHash });
     toast('Deposit submitted — the watcher verifies it on-chain and credits your account automatically');
-    $('#dep-usd').value = ''; $('#dep-hash').value = '';
-    renderTab('wallet', true);
-  } catch (e) { toast(e.message, true); }
+    go('#/wallet');
+  } catch (e) {
+    toast(e.message, true);
+    if (db) { db.disabled = false; db.textContent = 'Submit deposit'; }
+  }
 }
 
 async function prepareTransfer() {
@@ -2826,7 +2868,7 @@ $('#view').addEventListener('click', (e) => {
   const dep = e.target.closest('[data-dep]');
   if (dep) {
     if (dep.dataset.dep === 'internal') return go('#/wallet/receive');
-    S.depMode = 'crypto';
+    S.depMode = 'external';
     go('#/wallet/deposit/external');
     return;
   }

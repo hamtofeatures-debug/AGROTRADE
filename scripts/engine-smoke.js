@@ -121,11 +121,11 @@ function mkUser(id, bal) {
   u.kycLevel = 1;
   e._verifyCrypto = async ({ asset, txHash, address }) => {
     assert(asset === 'USDT-BEP20', 'asset must pass through');
-    assert(txHash === 'SMOKEAUTOTXHASH00001' && address, 'txHash/address must pass through');
+    assert(txHash === ('0x' + '1'.repeat(63) + 'a') && address, 'txHash/address must pass through');
     return { ok: true, confirmed: true, amountUsd: 10 };
   };
   const before = u.balance;
-  const r = e.requestCryptoDeposit(u, { asset: 'USDT-BEP20', amountUsd: 10, txHash: 'SMOKEAUTOTXHASH00001' });
+  const r = e.requestCryptoDeposit(u, { asset: 'USDT-BEP20', amountUsd: 10, txHash: ('0x' + '1'.repeat(63) + 'a') });
   assert(!r.error, 'crypto deposit failed: ' + (r.error || ''));
   await1 = new Promise((res) => setTimeout(res, 150));
   await1.then(() => {
@@ -133,14 +133,14 @@ function mkUser(id, bal) {
     const expected = 10 * e.usdUgxRate();
     assert(credited >= expected * 0.99, 'watcher must auto-credit the deposit, got ' + credited);
     assert(r.deposit.status === 'approved' && r.deposit.autoVerified, 'deposit must be auto-approved');
-    const dup = e.requestCryptoDeposit(u, { asset: 'USDT-BEP20', amountUsd: 10, txHash: 'SMOKEAUTOTXHASH00001' });
+    const dup = e.requestCryptoDeposit(u, { asset: 'USDT-BEP20', amountUsd: 10, txHash: ('0x' + '1'.repeat(63) + 'a') });
     assert(dup.error && /already used/.test(dup.error), 'dup hash must be rejected');
     e._verifyCrypto = async () => ({ ok: false, confirmed: false, error: 'No USDT transfer to the deposit address found in this transaction' });
-    const bad = e.requestCryptoDeposit(u, { asset: 'USDT-BEP20', amountUsd: 10, txHash: 'SMOKEFAUDTXHASH0001' });
+    const bad = e.requestCryptoDeposit(u, { asset: 'USDT-BEP20', amountUsd: 10, txHash: ('0x' + '2'.repeat(63) + 'b') });
     assert(!bad.error, 'fraud deposit request must still be accepted for checking');
     return new Promise((res) => setTimeout(res, 150));
   }).then(() => {
-    const d = e.state.deposits.find((x) => x.txHash === 'SMOKEFAUDTXHASH0001');
+    const d = e.state.deposits.find((x) => x.txHash === ('0x' + '2'.repeat(63) + 'b'));
     assert(d && d.status === 'pending' && d.chainRejected, 'fraudulent tx must stay pending for operator review');
     console.log('crypto deposits: watcher auto-verify + instant credit + dup-hash guard + fraud hold ok');
     console.log('ENGINE SMOKE PASSED');
