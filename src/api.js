@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const { newId, round, now, newWalletAddress, REFERENCE_DRIFT_BAND_PCT, KYC_LIMITS_UGX, KYC_MAX_ATTEMPTS, KYC_RETRY_FEE_UGX, MAX_WALLETS, REFERRAL_XP, PAPER_START_UGX, HOUSE_EQUITY_FLOOR_PCT } = require('./engine');
 const { generatePhrase, hashPhrase, verifyWord, hashPassword, verifyPassword, PHRASE_LENGTH, SAMPLE_SIZE } = require('./auth');
 const countries = require('./countries');
-const { isValidAddress } = require('./chaincheck');
+const { isValidAddress, ASSETS } = require('./chaincheck');
 
 const CHALLENGE_TTL_MS = 5 * 60_000;
 const MAX_ATTEMPTS_PER_CHALLENGE = 5;
@@ -770,7 +770,12 @@ class Api {
 
     // ----- crypto deposit addresses (for international wallets/exchanges) -----
     if (method === 'GET' && path === '/api/wallets' && me) {
-      return this.ok({ assets: this.engine.cryptoAssetInfo().filter((a) => a.address), usdUgx: this.engine.usdUgxRate() });
+      return this.ok({
+        assets: this.engine.cryptoAssetInfo().filter((a) => a.address),
+        usdUgx: this.engine.usdUgxRate(),
+        depositLimitUgx: this.engine.kycLimitUgx(me, 'deposit'),
+        depositUsedUgx: round(this.engine.dailyFlowUgx(me, 'deposit'), 2),
+      });
     }
 
     // ----- withdrawals: prepare issues a phrase challenge, confirm executes -----
@@ -1019,8 +1024,9 @@ class Api {
         if (approve) {
           const u = s.users[d.userId];
           if (u) {
+            const netName = d.method === 'crypto' ? ((ASSETS[d.asset] || {}).network || d.asset) : d.network;
             u.balance = round(u.balance + d.amount, 2);
-            this.engine.logTx(u, 'deposit', d.amount, `Deposit approved (${d.network} tx ${d.txId})`);
+            this.engine.logTx(u, 'deposit', d.amount, `Deposit approved (${netName} tx ${d.txId})`);
             this.engine.notifyUser(u, `AGROTRADE: deposit of ${d.amount.toFixed(0)} UGX confirmed. Balance is now ${u.balance.toFixed(0)} UGX.`);
           }
         }

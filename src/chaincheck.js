@@ -21,7 +21,7 @@ const ASSETS = {
     auto: true,
     explorer: (h) => `https://bscscan.com/tx/${h}`,
     decimals: 18,
-    rpc: process.env.AGRO_BSC_RPC || 'https://bsc.publicnode.com',
+    rpc: process.env.AGRO_BSC_RPC || 'https://bsc-rpc.publicnode.com',
     contracts: ['0x55d398326f99059fF775485246999027B3197955'],
   },
   'USDT-XLAYER': {
@@ -39,7 +39,7 @@ const ASSETS = {
     auto: true,
     explorer: (h) => `https://solscan.io/tx/${h}`,
     decimals: 6,
-    rpc: process.env.AGRO_SOL_RPC || 'https://api.mainnet-beta.solana.com',
+    rpc: process.env.AGRO_SOL_RPC || 'https://solana-rpc.publicnode.com',
     contracts: [SOL_USDT_MINT],
   },
 };
@@ -54,6 +54,18 @@ function isValidAddress(asset, address) {
   const re = ADDRESS_RES[asset];
   if (!re) return false;
   return re.test(String(address || '').trim());
+}
+
+const TX_RES = {
+  'USDT-BEP20': /^0x[0-9a-fA-F]{64}$/,
+  'USDT-XLAYER': /^0x[0-9a-fA-F]{64}$/,
+  'USDT-SOL': /^[1-9A-HJ-NP-Za-km-z]{32,88}$/,
+};
+
+function isValidTxHash(asset, hash) {
+  const re = TX_RES[asset];
+  if (!re) return false;
+  return re.test(String(hash || '').trim());
 }
 
 async function rpcPost(url, method, params) {
@@ -121,11 +133,11 @@ async function verifyCryptoDeposit({ asset, txHash, address }) {
     const r = asset === 'USDT-SOL'
       ? await verifySolUsdt(txHash, address)
       : await verifyEvmUsdt(asset, txHash, address);
-    if (r.error && !r.amountUsd) return { ok: false, confirmed: false, error: r.error };
+    if (r.error && !r.amountUsd) return { ok: false, confirmed: false, error: r.error, retryable: !!r.retryable };
     return { ok: true, confirmed: !!r.confirmed, amountUsd: r.amountUsd };
   } catch (e) {
     return { manual: true, error: String(e.message || e).slice(0, 140) };
   }
 }
 
-module.exports = { ASSETS, verifyCryptoDeposit, isValidAddress };
+module.exports = { ASSETS, verifyCryptoDeposit, isValidAddress, isValidTxHash };

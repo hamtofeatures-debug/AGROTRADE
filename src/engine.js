@@ -67,7 +67,7 @@ const PRICE_BACKOFF_MAX_MS = 5 * 60_000; // on repeated failures, slow down to 5
 const SINGLETON_LOCK_ID = 724_918_537;   // Postgres advisory lock id — only one engine per database
 const SESSION_TTL_MS = 7 * 24 * 3600_000; // device sessions expire with their tokens (7 days)
 const CRYPTO_ASSETS = require('./chaincheck').ASSETS;
-const { isValidAddress } = require('./chaincheck');
+const { isValidAddress, isValidTxHash } = require('./chaincheck');
 const CRYPTO_WITHDRAW_MIN_USD = 10;      // network fees make tiny crypto payouts wasteful
 const DEFAULT_CRYPTO_WALLETS = {
   'USDT-BEP20': '0x9F2A24736Ab8eC88A3Dc0dd2d4BDF52e8b134F89',
@@ -1413,10 +1413,11 @@ class Engine {
   }
 
   dailyFlowUgx(user, kind) {
-    const dayStart = new Date().setHours(0, 0, 0, 0);
+    const EAT_MS = 3 * 3_600_000;
+    const dayStart = Math.floor((Date.now() + EAT_MS) / 86_400_000) * 86_400_000 - EAT_MS; // midnight EAT (UTC+3), not server-local
     const list = kind === 'deposit' ? this.state.deposits : this.state.withdrawals;
     return list
-      .filter((x) => x.userId === user.id && x.status !== 'rejected' && x.createdAt >= dayStart)
+      .filter((x) => x.userId === user.id && x.status !== 'rejected' && !x.chainRejected && x.createdAt >= dayStart)
       .reduce((a, x) => a + x.amount, 0);
   }
 
@@ -1468,14 +1469,17 @@ class Engine {
     if (usd < 5) return { error: 'Minimum crypto deposit is 5 USD' };
     const hash = String(txHash || '').trim();
     if (hash.length < 10) return { error: 'Paste the full transaction hash (TxID) from your wallet or exchange' };
+    if (!isValidTxHash(asset, hash)) {
+      return { error: 'That does not look like a valid transaction hash for this network. Transfers inside an exchange (by UID or Pay ID) have no TxID \u2014 withdraw on-chain first, then submit the on-chain hash.' };
+    }
     if (this.state.usedCryptoTx[`${asset}:${hash}`]) return { error: 'This transaction hash was already used' };
-    this.state.usedCryptoTx[`${asset}:${hash}`] = true;
     const usdUgx = this.usdUgxRate();
     const amountUgx = round(usd * usdUgx, 2);
     const cap = this.kycLimitUgx(user, 'deposit');
     if (this.dailyFlowUgx(user, 'deposit') + amountUgx > cap) {
       return { error: `Daily deposit limit for your verification level is ${fmtFee(cap)} UGX. Verify your ID in the Wallet tab to raise it.` };
     }
+    this.state.usedCryptoTx[`${asset}:${hash}`] = true; // burn the hash only after every check has passed
     const d = {
       id: newId('dep'),
       userId: user.id,
@@ -1499,6 +1503,17 @@ class Engine {
 
   async verifyCryptoDeposit(d) {
     if (!d || d.status !== 'pending' || d.method !== 'crypto') return;
+    if (!this._depVerifying) this._depVerifying = new Set();
+    if (this._depVerifying.has(d.id)) return; // one chain check in flight per deposit
+    this._depVerifying.add(d.id);
+    try {
+      await this._verifyCryptoDepositInner(d);
+    } finally {
+      this._depVerifying.delete(d.id);
+    }
+  }
+
+  async _verifyCryptoDepositInner(d) {
     if (process.env.AGRO_CRYPTO_OFFLINE === '1') {
       d.autoNote = 'Chain checks disabled (offline mode) — operator review';
       this.save();
@@ -1506,6 +1521,7 @@ class Engine {
     }
     const verifier = this._verifyCrypto || require('./chaincheck').verifyCryptoDeposit;
     const r = await verifier({ asset: d.asset, txHash: d.txHash, address: d.address });
+    if (!d || d.status !== 'pending') return; // an operator or a parallel check finalized it while we awaited the chain
     const u = this.state.users[d.userId];
     if (!u) return;
     if (r.manual) {
@@ -1527,8 +1543,14 @@ class Engine {
     }
     const credited = round(r.amountUsd * this.usdUgxRate(), 2);
     if (credited + 1 < d.amountUsd * this.usdUgxRate() * 0.99) {
-      d.autoNote = `On-chain amount ($${r.amountUsd.toFixed(2)}) below declared ($${d.amountUsd.toFixed(2)}) — waiting for operator review`;
-      this.audit('crypto_deposit_shortfall', 'system', `${d.asset} ${d.txHash.slice(0, 18)}… $${r.amountUsd.toFixed(2)} < $${d.amountUsd.toFixed(2)}`);
+      const declaredUsd = d.amountUsd;
+      d.amountUsd = round(r.amountUsd, 2);
+      d.amount = credited; // approving this deposit must credit what actually arrived, not what was declared
+      if (!d.shortfall) {
+        d.shortfall = true; // marked once — the watcher stops re-checking, so no audit/save spam
+        d.autoNote = `On-chain amount ($${r.amountUsd.toFixed(2)}) below declared ($${declaredUsd.toFixed(2)}) — review credits what arrived`;
+        this.audit('crypto_deposit_shortfall', 'system', `${d.asset} ${d.txHash.slice(0, 18)}… $${r.amountUsd.toFixed(2)} < $${declaredUsd.toFixed(2)}`);
+      }
       this.save();
       return;
     }
@@ -1551,7 +1573,7 @@ class Engine {
     this._lastDepCheck = t;
     if (process.env.AGRO_CRYPTO_OFFLINE === '1') return;
     for (const d of this.state.deposits) {
-      if (d.status !== 'pending' || d.method !== 'crypto' || d.chainRejected) continue;
+      if (d.status !== 'pending' || d.method !== 'crypto' || d.chainRejected || d.shortfall) continue;
       const attempts = (d.autoAttempts || 0) + 1;
       d.autoAttempts = attempts;
       if (attempts > 240) {
