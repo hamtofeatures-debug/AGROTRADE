@@ -1514,18 +1514,25 @@ function viewSettings(el, isUpdate) {
           <div class="muted" style="font-size:12px">${esc(u.country || '')} \u2022 ${esc(u.currency || '')} \u2022 ${demo ? 'Practice account' : 'Real account'}</div>
         </div>
       </div>
+      <div class="sec-h">Account &amp; security</div>
       <div class="sec">
         <button class="arow" data-sv="kyc">${ic('id', 20)}<div class="g"><b>Verification</b><small>${kycText}</small><div class="kyc-track"><span class="${kycDone > 0 ? 'done' : ''}"></span><span class="${kycDone > 1 ? 'done' : ''}"></span><span class="${kycDone > 2 ? 'done' : ''}"></span></div></div></button>
         <button class="arow" data-sv="security">${ic('lock', 20)}<div class="g"><b>Security &amp; sessions</b><small>Signed-in devices</small></div></button>
         <button class="arow" data-sv="notifications">${ic('bell', 20)}<div class="g"><b>Notifications</b><small>In-app alerts and SMS</small></div></button>
-        <button class="arow" data-sv="community">${ic('chat', 20)}<div class="g"><b>Trading community</b><small>Chat and ask questions</small></div></button>
-        <button class="arow" data-sv="support">${ic('info', 20)}<div class="g"><b>Support &amp; help</b><small>Tickets, answers and FAQ</small></div></button>
-        <button class="arow" data-sv="referral">${ic('gift', 20)}<div class="g"><b>Referral &amp; rewards</b><small>Invite friends, earn XP points</small></div></button>
         ${S.user?.role === 'admin' ? `<button class="arow" data-adm="1">${ic('shield', 20)}<div class="g"><b>Watchtower</b><small>Admin tools \u2014 deposits, withdrawals, market</small></div></button>` : ''}
+      </div>
+      <div class="sec-h">Community &amp; rewards</div>
+      <div class="sec">
+        <button class="arow" data-sv="community">${ic('chat', 20)}<div class="g"><b>Trading community</b><small>Chat and ask questions</small></div></button>
+        <button class="arow" data-sv="referral">${ic('gift', 20)}<div class="g"><b>Referral &amp; rewards</b><small>Invite friends, earn XP points</small></div></button>
+      </div>
+      <div class="sec-h">Help &amp; info</div>
+      <div class="sec">
+        <button class="arow" data-sv="support">${ic('info', 20)}<div class="g"><b>Support &amp; help</b><small>Tickets, answers and FAQ</small></div></button>
         <button class="arow" data-sv="prices">${ic('bolt', 20)}<div class="g"><b>How prices work</b><small>Price rules and the public adjustment log</small></div></button>
         <button class="arow" data-sv="about">${ic('globe', 20)}<div class="g"><b>About</b><small>What AGROTRADE is</small></div></button>
       </div>
-      <div class="sec" style="margin-top:12px">
+      <div class="sec">
         <button class="arow danger" id="btn-logout">${ic('x', 20)}<div class="g"><b>Log out</b></div></button>
       </div>
       <p class="muted" style="font-size:12px;text-align:center;margin:12px 0">AGROTRADE \u2022 cash-settled commodity price trading</p>`;
