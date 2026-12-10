@@ -1318,7 +1318,7 @@ function openOrderSheet(side) {
       <button class="chip2 ${S.orderType === 'limit' ? 'on' : ''}" data-ot="limit">Limit</button>
     </div>
     <div class="field"><label>Amount (${esc(cur())})</label><input class="in" id="os-amount" type="number" inputmode="numeric" placeholder="200000" /><div class="muted u13"  id="os-amt-hint"></div></div>
-    <div class="field"><label>Leverage \u2014 higher leverage means faster liquidation</label><div class="chips" id="os-lev">${[1, 2, 5, 10, 20, 50].map((l) => `<button class="chip2 ${l === lev ? 'on' : ''}" data-lev="${l}">${l}x</button>`).join('')}</div></div>
+    <div class="field"><label>Leverage \u2014 higher leverage means faster liquidation</label><div class="chips" id="os-lev">${[1, 2, 3, 5].map((l) => `<button class="chip2 ${l === lev ? 'on' : ''}" data-lev="${l}">${l}x</button>`).join('')}</div></div>
     <div class="field ${S.orderType === 'limit' ? '' : 'hidden'}" id="os-limit-field"><label>Limit price (UGX)</label><input class="in" id="os-limit" type="number" step="any" inputmode="decimal" placeholder="${fmt(m.priceUgx)}" /></div>
     <div class="field"><label>Take profit (UGX, optional)</label><input id="os-tp" type="number" step="any" inputmode="decimal" placeholder="optional" /></div>
     <div class="field"><label>Stop loss (UGX, optional)</label><input id="os-sl" type="number" step="any" inputmode="decimal" placeholder="optional" /></div>
@@ -3005,8 +3005,8 @@ function viewAdmin(el, isUpdate) {
         <div class="row u12" ><span>Withdrawals</span><button id="btn-wd-switch" class="btn small ghost">…</button></div>
         <div id="payout-cap" class="muted u62" ></div>
       </div>
-      <div class="card"><h3>Reference prices — oracle (UGX)</h3><p class="sub">The house may drift max ±15% around these operator-set reference prices.</p><div id="seed-list"></div><button id="btn-seed" class="btn primary">Apply reference prices</button></div>
-      <div class="card"><h3>${ic('globe')} World price feed</h3><p class="sub">Reference prices update automatically from real world futures (corn, coffee, soybeans, rice) converted to UGX. A local calibration factor keeps Ugandan farmgate levels, and the demand/supply engine still moves prices inside ±15% of the reference.</p><div id="feed-status" class="muted u42" ></div>
+      <div class="card"><h3>Reference prices — oracle (UGX)</h3><p class="sub">The house may drift max ±40% around these operator-set reference prices (tunable via AGRO_REFERENCE_BAND_PCT).</p><div id="seed-list"></div><button id="btn-seed" class="btn primary">Apply reference prices</button></div>
+      <div class="card"><h3>${ic('globe')} World price feed</h3><p class="sub">Reference prices update automatically from real world futures (corn, coffee, soybeans, rice) converted to UGX. A local calibration factor keeps Ugandan farmgate levels, and the demand/supply engine still moves prices inside ±40% of the reference.</p><div id="feed-status" class="muted u42" ></div>
         <div class="row u12" ><span>Automatic updates</span><button id="btn-feed-toggle" class="btn small ghost">…</button></div>
         <div class="row u12" ><span>Poll interval (ms, min 2000)</span>
           <span><input id="feed-poll" type="number" min="2000" step="500" class="u63" /><button id="btn-feed-poll" class="btn small primary">Set</button></span>
