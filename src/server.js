@@ -219,6 +219,14 @@ const server = http.createServer(async (req, res) => {
     server.listen(PORT, () => {
       console.log(`AGROTRADE running on http://localhost:${PORT}`);
       console.log(`Storage: ${engine.storage === 'postgres' ? 'database (DATABASE_URL)' : 'local state file'}`);
+      // Configuration report: say plainly what is NOT configured, so a missing
+      // secret is noticed at deploy time rather than by a user.
+      for (const [asset, key] of [['USDT-BEP20', 'AGRO_DEPOSIT_ADDRESS_BEP20'], ['USDT-XLAYER', 'AGRO_DEPOSIT_ADDRESS_XLAYER'], ['USDT-SOL', 'AGRO_DEPOSIT_ADDRESS_SOL']]) {
+        if (!process.env[key] && !(engine.state.cryptoWallets || {})[asset]) console.warn(`[config] ${asset} deposits are unavailable: set ${key}`);
+      }
+      if (!process.env.AGRO_BACKUP_KEY) console.warn('[config] AGRO_BACKUP_KEY not set: backups are stored unencrypted');
+      if (!process.env.AGRO_AUDIT_WEBHOOK && !process.env.AGRO_AUDIT_FILE) console.warn('[config] no off-box audit sink: set AGRO_AUDIT_WEBHOOK (HTTPS) or ship the platform log to an external drain');
+      if (process.env.TRUST_PROXY !== '1') console.warn('[config] TRUST_PROXY is not 1: behind Render, client IPs and rate limits will be wrong');
     });
   } catch (e) {
     console.error(`[boot] ${e.message}`);

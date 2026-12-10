@@ -77,3 +77,26 @@ Mount a persistent volume (e.g. at `/app/data` or `/var/data/agrotrade`) and set
 ## What resets and what never resets
 
 On every boot the app re-applies the hardcoded market seeds (pair microstructure: theta, depth, spread, impact) from the code — that is by design and does not lose anything. User accounts, balances, positions, deposits, withdrawals, KYC records, vaults and history are read from the state file and are preserved as long as the file itself is on persistent storage.
+
+## Production environment checklist
+
+Set these in Render → Environment. The server prints a `[config]` warning at boot for anything missing.
+
+| Variable | Purpose |
+|---|---|
+| `AGRO_DEPOSIT_ADDRESS_BEP20`, `AGRO_DEPOSIT_ADDRESS_XLAYER`, `AGRO_DEPOSIT_ADDRESS_SOL` | Deposit wallets. **No address is compiled into the code**: if one is missing, deposits and payouts for that asset show as unavailable. |
+| `AGRO_BACKUP_KEY` | Encrypts daily state backups (AES-256-GCM). Keep a copy somewhere off the server, or the backups cannot be restored. |
+| `AGRO_AUDIT_WEBHOOK` (+ optional `AGRO_AUDIT_WEBHOOK_TOKEN`) | HTTPS endpoint that receives every audit entry (Better Stack, Axiom, Papertrail HTTP, or your own collector). Without it, set up a Render log drain so the `[audit]` log lines leave the box. |
+| `AGRO_AUDIT_FILE` | Optional append-only local copy (only useful on a persistent disk). |
+| `TRUST_PROXY=1` | Required behind Render so client IPs and rate limits are correct. |
+| `AGRO_ADMIN_IPS`, `AGRO_ADMIN_TOTP_SECRET`, `AGRO_ADMIN_PHRASE` | Admin hardening. |
+
+### Verifying the audit trail
+
+Every audit entry carries a sequence number and a SHA-256 hash that commits to the entry before it. Export the off-box copy (webhook store, log-drain export or `AGRO_AUDIT_FILE`) and run:
+
+```
+node scripts/verify-audit.mjs path/to/export.jsonl
+```
+
+It exits non-zero and names the entry if anything was edited, deleted, or if the state was restored from an older copy (a fork). An attacker who rewrites the in-app log cannot fix the off-box copy.

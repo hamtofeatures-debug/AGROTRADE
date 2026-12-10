@@ -5,6 +5,10 @@ const { hashPassword, verifyPassword, generatePhrase, hashPhrase } = require('./
 
 const STATE_PATH = process.env.AGROTRADE_STATE || require('path').join(__dirname, '..', 'data', 'state.json');
 const AUDIT_FILE = process.env.AGRO_AUDIT_FILE || null;
+const AUDIT_WEBHOOK = /^https:\/\//.test(process.env.AGRO_AUDIT_WEBHOOK || '') ? process.env.AGRO_AUDIT_WEBHOOK : null;
+const AUDIT_WEBHOOK_TOKEN = process.env.AGRO_AUDIT_WEBHOOK_TOKEN || '';
+const AUDIT_GENESIS = '0'.repeat(64);
+const auditHash = (prev, x) => require('crypto').createHash('sha256').update([prev, x.seq, x.t, x.action, x.actor, x.details].join('|')).digest('hex');
 const BACKUP_KEY = process.env.AGRO_BACKUP_KEY || null;
 // Optional Postgres storage (e.g. Neon). When DATABASE_URL is set, the whole
 // state is loaded from and saved to a JSONB row there, so it survives deploys
@@ -71,11 +75,11 @@ const SESSION_TTL_MS = 7 * 24 * 3600_000; // device sessions expire with their t
 const CRYPTO_ASSETS = require('./chaincheck').ASSETS;
 const { isValidAddress, isValidTxHash } = require('./chaincheck');
 const CRYPTO_WITHDRAW_MIN_USD = 10;      // network fees make tiny crypto payouts wasteful
-const DEFAULT_CRYPTO_WALLETS = {
-  'USDT-BEP20': '0x9F2A24736Ab8eC88A3Dc0dd2d4BDF52e8b134F89',
-  'USDT-XLAYER': '0x9F2A24736Ab8eC88A3Dc0dd2d4BDF52e8b134F89',
-  'USDT-SOL': 'HmjXxw4iu84yyCy25tJ9Sx8n55o564ELh8KjGphAzvPk',
-};
+// No wallet addresses live in the code. Deposit addresses come from the
+// environment (AGRO_DEPOSIT_ADDRESS_*) or an admin-set value in state. A fallback
+// to code defaults no longer exists: a missing address means "not available",
+// never "send money to whatever was compiled in".
+const DEFAULT_CRYPTO_WALLETS = {};
 
 // Deposit addresses from the environment always win: a stolen admin session
 // cannot redirect deposits when the addresses are pinned at deploy time.
@@ -511,12 +515,21 @@ class Engine {
 
   audit(action, actor, details = '') {
     const entry = { t: now(), action, actor, details: String(details).slice(0, 200) };
+    // Hash chain: every entry commits to the one before it. Editing or deleting
+    // an entry in the off-box copy breaks the chain, and scripts/verify-audit.mjs
+    // finds the break. (The in-state log alone proves nothing: whoever holds the
+    // state can rewrite it, which is why the mirrors below exist.)
+    this.state.auditSeq = (this.state.auditSeq || 0) + 1;
+    entry.seq = this.state.auditSeq;
+    entry.prev = this.state.auditHead || AUDIT_GENESIS;
+    entry.h = auditHash(entry.prev, entry);
+    this.state.auditHead = entry.h;
     this.state.auditLog = this.state.auditLog || [];
     this.state.auditLog.unshift(entry);
     if (this.state.auditLog.length > 500) this.state.auditLog.length = 500;
-    // Off-box mirrors: the in-state log can be rewritten by whoever holds the
-    // state, so security-relevant events also go to the platform log (Render
-    // log drain) and, when AGRO_AUDIT_FILE is set, to an append-only file.
+    // Off-box mirrors: the platform log (Render log drain), an optional
+    // append-only file (AGRO_AUDIT_FILE) and an optional HTTPS sink
+    // (AGRO_AUDIT_WEBHOOK, e.g. Better Stack / Axiom / your own collector).
     try { console.log('[audit]', JSON.stringify(entry)); } catch (_) {}
     if (AUDIT_FILE) {
       try {
@@ -524,6 +537,39 @@ class Engine {
       } catch (e) {
         console.error('[engine] audit file write failed:', e.message);
       }
+    }
+    if (AUDIT_WEBHOOK) this._auditEnqueue(entry);
+  }
+
+  _auditEnqueue(entry) {
+    this._auditQueue = this._auditQueue || [];
+    this._auditQueue.push(entry);
+    if (this._auditQueue.length > 2000) this._auditQueue.splice(0, this._auditQueue.length - 2000); // bounded; the file and platform log still hold the rest
+    if (this._auditTimer || this._auditBusy) return;
+    this._auditTimer = setTimeout(() => { this._auditTimer = null; this._auditFlush(); }, 3000);
+    if (this._auditTimer.unref) this._auditTimer.unref();
+  }
+
+  async _auditFlush() {
+    if (this._auditBusy || !this._auditQueue || !this._auditQueue.length) return;
+    this._auditBusy = true;
+    const batch = this._auditQueue.slice(0, 200);
+    try {
+      const headers = { 'content-type': 'application/json' };
+      if (AUDIT_WEBHOOK_TOKEN) headers.authorization = `Bearer ${AUDIT_WEBHOOK_TOKEN}`;
+      const r = await fetch(AUDIT_WEBHOOK, { method: 'POST', headers, body: JSON.stringify(batch), signal: AbortSignal.timeout(8000) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      this._auditQueue.splice(0, batch.length);
+      this._auditFails = 0;
+    } catch (e) {
+      this._auditFails = (this._auditFails || 0) + 1;
+      console.error('[engine] audit webhook failed:', e.message);
+    }
+    this._auditBusy = false;
+    if (this._auditQueue.length) {
+      const wait = Math.min(60_000, 3000 * 2 ** Math.min(this._auditFails || 0, 5));
+      this._auditTimer = setTimeout(() => { this._auditTimer = null; this._auditFlush(); }, wait);
+      if (this._auditTimer.unref) this._auditTimer.unref();
     }
   }
 
@@ -1740,7 +1786,7 @@ class Engine {
     if (paidToday >= PAYOUT_DAILY_CAP_UGX) {
       return { error: 'The daily payout cap has been reached \u2014 try again tomorrow' };
     }
-    if (!(this.state.cryptoWallets[asset] || DEFAULT_CRYPTO_WALLETS[asset])) return { error: 'This asset is not available for payouts yet — contact support' };
+    if (!(depositAddress(asset) || this.state.cryptoWallets[asset] || DEFAULT_CRYPTO_WALLETS[asset])) return { error: 'This asset is not available for payouts yet — contact support' };
     const addr = String(address || '').trim();
     if (!isValidAddress(asset, addr)) return { error: `That does not look like a valid ${cfg.network} address` };
     const usd = round(Number(amountUsd) || 0, 2);

@@ -92,3 +92,30 @@ test('daily backups are AES-256-GCM encrypted when AGRO_BACKUP_KEY is set', () =
   const plain = Buffer.concat([d.update(data), d.final()]).toString('utf8');
   assert.deepEqual(JSON.parse(plain), state, 'decrypted backup must match the state');
 });
+
+test('audit entries form a verifiable hash chain; edits and deletions are detected', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { readFileSync: rf, writeFileSync: wf } = await import('node:fs');
+  const file = join(workDir, 'chain.jsonl');
+  const eng = new Engine();
+  eng.audit('t_one', 'alice', 'first');
+  eng.audit('t_two', 'bob', 'second');
+  eng.audit('t_three', 'carol', 'third');
+  const mine = rf(process.env.AGRO_AUDIT_FILE, 'utf8').trim().split('\n').slice(-3);
+  wf(file, mine.join('\n') + '\n');
+  const run = () => spawnSync(process.execPath, [join(ROOT, 'scripts/verify-audit.mjs'), file], { encoding: 'utf8' });
+  assert.equal(run().status, 0, 'intact chain verifies');
+  // edit the middle entry
+  const edited = mine.slice(); edited[1] = edited[1].replace('second', 'forged');
+  wf(file, edited.join('\n') + '\n');
+  assert.equal(run().status, 1, 'edited entry is detected');
+  // delete the middle entry
+  wf(file, [mine[0], mine[2]].join('\n') + '\n');
+  assert.equal(run().status, 1, 'deleted entry is detected');
+});
+
+test('no wallet address is compiled into the server code', () => {
+  const src = readFileSync(join(ROOT, 'src/engine.js'), 'utf8');
+  assert.ok(!/0x[a-fA-F0-9]{40}/.test(src), 'no EVM address literals in engine.js');
+  assert.ok(!/['"][1-9A-HJ-NP-Za-km-z]{43,44}['"]/.test(src), 'no Solana address literals in engine.js');
+});
