@@ -1,6 +1,6 @@
 const CACHE = 'agrotrade-__BUILD__';
 const NET_FIRST = ['/', '/app.js', '/styles.css'];
-const ASSETS = ['/', '/styles.css', '/qrcode.js', '/app.js', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];
+const ASSETS = ['/', '/styles.css', '/qrcode.js', '/app.js', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png', '/apple-touch-icon.png', '/icon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));

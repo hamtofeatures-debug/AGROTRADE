@@ -7,6 +7,9 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
+process.env.AGRO_DEPOSIT_ADDRESS_BEP20 = '0x' + 'd'.repeat(40); // test-only addresses: nothing is compiled into the server
+process.env.AGRO_DEPOSIT_ADDRESS_XLAYER = '0x' + 'c'.repeat(40);
+process.env.AGRO_DEPOSIT_ADDRESS_SOL = '1'.repeat(44);
 const { Engine, round } = require('../src/engine.js');
 const { verifyCryptoDeposit, isValidTxHash } = require('../src/chaincheck.js');
 

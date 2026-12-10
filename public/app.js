@@ -22,6 +22,8 @@ const S = {
   selectedPair: localStorage.getItem('agro_pair') || 'MAIZE-BEANS',
   chartTf: localStorage.getItem('agro_tf') || '1H',
   chartInd: localStorage.getItem('agro_ind') || '',
+  chartType: localStorage.getItem('agro_ctype') || 'candle',
+  chartMA: localStorage.getItem('agro_cma') || '1',
   tradeSide: 'long',
   orderType: 'market',
   pendingChallenge: null, // { challengeId, positions, username }
@@ -187,7 +189,7 @@ async function register(override = false, silentCountry = null) {
   $('#auth-error').textContent = '';
   if (!email || !password) { $('#auth-error').textContent = 'Enter your email and a password (min 8 characters)'; return; }
   if (!$('#terms-accepted').checked) {
-    $('#auth-error').textContent = 'You must accept the Terms & Conditions and confirm you understand the risks before creating an account';
+    $('#auth-error').textContent = 'Please accept the Terms & Conditions to continue';
     return;
   }
   primeLocation();
@@ -377,14 +379,92 @@ function enterApp() {
 /* ================= ROUTER ================= */
 
 const TAB_ROOTS = ['markets', 'trade', 'wallet', 'earn', 'account', 'admin', 'settings'];
+
+const TERMS_HTML = `
+<h4>1. Eligibility</h4><p>You must be 18 or older. One account per person.</p>
+<h4>2. What AGROTRADE is</h4><p>A cash-settled price-trading venue for maize, beans, coffee, rice and soybeans. No goods are bought, sold or delivered. You trade price movements only, against the house, in your local currency.</p>
+<h4>3. Risk</h4><p>Trading is high-risk. You can lose some or all of your funds. Only trade money you can afford to lose. Past price moves do not predict future ones.</p>
+<h4>4. Prices and house adjustments</h4><p>Prices move with supply and demand. When the market is strongly one-sided, the house may adjust its quote by up to 2.5%, in the house's favour. Positions that have lost 10% or more of their margin may be closed at the adjusted price. Every adjustment is published in the public log under How prices work.</p>
+<h4>5. Market hours</h4><p>Monday 00:00 to Saturday 00:00 East Africa Time. Trading is paused outside these hours or when the operator pauses the market.</p>
+<h4>6. Deposits, withdrawals and transfers</h4><p>Deposits are credited after confirmation. Withdrawals and transfers are confirmed with words from your secret phrase and may be limited until you verify your ID. Keep your secret phrase private and written down: it cannot be recovered.</p>
+<h4>7. Points and rewards</h4><p>XP points have no cash value. Referrals pay points, never cash.</p>
+<h4>8. Account safety</h4><p>You are responsible for your login and devices. Report anything suspicious through Support. Accounts used for fraud or abuse may be suspended.</p>
+<h4>9. Changes</h4><p>These terms may be updated. Continued use means you accept the current version.</p>`;
+
+const GUIDE_HTML = `
+<h4>Getting started</h4><ul><li>Create an account, or try Practice mode with no real money.</li><li>Write down your 12-word secret phrase and keep it safe.</li><li>Add funds in Wallet, then open Trade.</li></ul>
+<h4>Markets</h4><p>Each market is a crop price, such as Maize / Beans. Tap one to open its chart. Use Gainers and Losers to filter.</p>
+<h4>Trading</h4><ul><li><b>Buy</b> if you think the price will rise, <b>Sell</b> if you think it will fall.</li><li>Pick the amount, check the summary, then confirm.</li><li>Close a position any time from Trade to take profit or cut loss.</li><li>Use <b>Swap</b> for a simple one-tap exchange between cash and a crop price.</li></ul>
+<h4>Wallet</h4><p>Add funds, withdraw, send to another AGROTRADE user, or receive with your wallet address or QR code.</p>
+<h4>Earn</h4><p>Provide liquidity to earn trading fees, join ready-made strategies, and protect a price with a floor or cap.</p>
+<h4>Price alerts</h4><p>Set a level on any market. You will be notified in the app when the price crosses it.</p>
+<h4>Staying safe</h4><ul><li>Never share your secret phrase or PIN.</li><li>Verify your ID to raise your limits.</li><li>Trade only what you can afford to lose.</li></ul>
+<h4>Need help?</h4><p>Open Account, then Support, and send a request.</p>`;
+
+function renderMd(src) {
+  const esc2 = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const inline = (s) => esc2(s)
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[\s(])\*(?!\s)(.+?)\*(?=[\s).,;:]|$)/g, '$1<em>$2</em>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (m, t, u) => /^https?:/.test(u) ? `<a href="${u}" target="_blank" rel="noopener">${t}</a>` : t);
+  const lines = src.replace(/\r/g, '').split('\n');
+  const out = []; let list = null, li = null, para = [], quote = [], tbl = [];
+  const flushI = () => { if (li !== null) { out.push(`<li>${inline(li)}</li>`); li = null; } };
+  const flushP = () => { if (para.length) { out.push(`<p>${inline(para.join(' '))}</p>`); para = []; } };
+  const flushL = () => { flushI(); if (list) { out.push(`</${list}>`); list = null; } };
+  const flushQ = () => { if (quote.length) { out.push(`<blockquote><p>${inline(quote.join(' '))}</p></blockquote>`); quote = []; } };
+  const flushT = () => {
+    if (!tbl.length) return;
+    const rows = tbl.filter((r) => !/^\s*\|?\s*:?-{2,}/.test(r)).map((r) => r.replace(/^\s*\||\|\s*$/g, '').split('|').map((x) => x.trim()));
+    out.push('<div class="tbl-wrap"><table>' + rows.map((r, i) => `<tr>${r.map((x) => `<${i ? 'td' : 'th'}>${inline(x)}</${i ? 'td' : 'th'}>`).join('')}</tr>`).join('') + '</table></div>');
+    tbl = [];
+  };
+  const flushAll = () => { flushP(); flushL(); flushQ(); flushT(); };
+  let first = true;
+  for (const raw of lines) {
+    const l = raw.trimEnd();
+    let m;
+    if (/^\s*\|/.test(l)) { flushP(); flushL(); flushQ(); tbl.push(l); continue; } else flushT();
+    if (!l.trim()) { flushAll(); continue; }
+    if ((m = l.match(/^(#{1,4})\s+(.*)/))) {
+      flushAll();
+      if (first && m[1].length === 1) { first = false; continue; } // card already has a title
+      const n = Math.min(m[1].length + 1, 4);
+      out.push(`<h${n}>${inline(m[2].replace(/^[^\w(]+\s*/, (x) => (/\d/.test(x) ? x : ''))) }</h${n}>`);
+      continue;
+    }
+    if (/^\s*(-{3,}|\*{3,})\s*$/.test(l)) { flushAll(); out.push('<hr>'); continue; }
+    if ((m = l.match(/^>\s?(.*)/))) { flushP(); flushL(); quote.push(m[1]); continue; } else flushQ();
+    if ((m = l.match(/^\s*(?:[-*]|\d+\.)\s+(.*)/))) {
+      flushP();
+      const tag = /^\s*\d+\./.test(l) ? 'ol' : 'ul';
+      if (list !== tag) { flushL(); out.push(`<${tag}>`); list = tag; }
+      flushI(); li = m[1];
+      continue;
+    }
+    if (list && li !== null) { li += ' ' + l.trim(); continue; }
+    flushL(); para.push(l.trim());
+  }
+  flushAll();
+  return out.join('\n');
+}
+async function loadDoc(file, fallback, box) {
+  try {
+    const r = await fetch(`/${file}.md`, { cache: 'no-cache' });
+    if (!r.ok) throw new Error('missing');
+    box.innerHTML = renderMd(await r.text());
+  } catch (_) { box.innerHTML = fallback; }
+}
+
 const TITLES = {
   markets: 'Markets', trade: 'Trade', swap: 'Swap', wallet: 'Wallet', earn: 'Earn',
   account: 'Account', admin: 'Watchtower', settings: 'Account',
   leaderboard: 'Top traders', alerts: 'My price alerts',
   deposit: 'Add funds', receive: 'Receive money', withdraw: 'Withdraw', send: 'Send funds',
   liquidity: 'Liquidity pools', protect: 'Price protection',
-  kyc: 'Verification', community: 'Trading community', support: 'Support & help',
-  security: 'Security', about: 'About', notifications: 'Notifications', referral: 'Referral & rewards',
+  kyc: 'Verification', community: 'Trading community', support: 'Support',
+  security: 'Security', about: 'About', terms: 'Terms & Conditions', guide: 'User guide', notifications: 'Notifications', referral: 'Referral & rewards',
   prices: 'How prices work',
 };
 
@@ -708,12 +788,18 @@ function viewTrade(el, isUpdate) {
           <div><span id="trade-price" class="bold u7" >\u2013</span> <span class="muted">UGX</span></div>
           <div id="trade-chg"></div>
         </div>
-        <div id="trade-meta" class="muted u8" ></div>
-        <div class="seg u9" id="tf-seg" >
-          <button data-tf="15M">15M</button><button data-tf="1H">1H</button><button data-tf="4H">4H</button><button data-tf="1D">1D</button><button data-tf="1W">1W</button><button data-tf="1M">1M</button><button data-ind="1" id="btn-ind">RSI/MACD</button>
+        <div id="trade-meta" class="meta-chips"></div>
+        <div class="seg tf-seg" id="tf-seg">
+          <button data-tf="15M">15M</button><button data-tf="1H">1H</button><button data-tf="4H">4H</button><button data-tf="1D">1D</button><button data-tf="1W">1W</button><button data-tf="1M">1M</button>
         </div>
-        <canvas id="main-chart" class="chart" width="900" height="360"></canvas>
-        <div class="muted u10"  id="chart-caption"></div>
+        <div class="ch-tools">
+          <div class="seg-mini" id="ch-type"><button data-ct="candle">Candles</button><button data-ct="line">Line</button></div>
+          <button class="tool-chip" id="btn-ma">MA</button>
+          <button class="tool-chip" id="btn-ind"></button>
+          <button class="tool-chip hidden" id="btn-ch-reset" aria-label="Reset zoom">${ic('refresh', 14)} Reset</button>
+        </div>
+        <canvas id="main-chart" class="chart" width="900" height="320"></canvas>
+        <div class="muted u10" id="chart-caption"></div>
       </div>
       <div class="card"><h3 id="pos-list-title">Open positions</h3><div id="pos-list"></div></div>
       <div class="card"><h3>Pending orders</h3><div id="order-list"></div></div>
@@ -733,16 +819,17 @@ function viewTrade(el, isUpdate) {
         drawMainChart();
       };
     });
-    const indBtn = $('#btn-ind');
-    if (indBtn) {
-      indBtn.classList.toggle('active', !!S.chartInd);
-      indBtn.onclick = () => {
-        S.chartInd = S.chartInd === '' ? 'RSI' : S.chartInd === 'RSI' ? 'MACD' : '';
-        localStorage.setItem('agro_ind', S.chartInd);
-        indBtn.classList.toggle('active', !!S.chartInd);
-        drawMainChart();
-      };
-    }
+    const syncTools = () => {
+      $('#ch-type').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.ct === S.chartType));
+      $('#btn-ma').classList.toggle('on', S.chartMA !== '0');
+      const ib = $('#btn-ind'); ib.textContent = S.chartInd ? S.chartInd : 'Indicator'; ib.classList.toggle('on', !!S.chartInd);
+    };
+    syncTools();
+    $('#ch-type').onclick = (e) => { const b = e.target.closest('[data-ct]'); if (!b) return; S.chartType = b.dataset.ct; localStorage.setItem('agro_ctype', S.chartType); syncTools(); drawMainChart(); };
+    $('#btn-ma').onclick = () => { S.chartMA = S.chartMA === '0' ? '1' : '0'; localStorage.setItem('agro_cma', S.chartMA); syncTools(); drawMainChart(); };
+    $('#btn-ind').onclick = () => { S.chartInd = S.chartInd === '' ? 'RSI' : S.chartInd === 'RSI' ? 'MACD' : ''; localStorage.setItem('agro_ind', S.chartInd); syncTools(); drawMainChart(); };
+    $('#btn-ch-reset').onclick = () => { CV.vis = 0; CV.off = 0; CV.cross = null; drawMainChart(); };
+    bindChartGestures($('#main-chart'));
     $('#cta-buy').onclick = () => openOrderSheet('long');
     $('#cta-sell').onclick = () => openOrderSheet('short');
   }
@@ -821,18 +908,22 @@ function updateTradeHeader() {
   const up = m.change24h >= 0;
   setHtml(chgEl, `<span class="pill ${up ? 'up' : 'dn'}">${ic(up ? 'trend-up' : 'trend-down', 11)} ${up ? '+' : ''}${Math.abs(m.change24h).toFixed(2)}%</span> <span class="muted">24h</span>`);
   const meta = $('#trade-meta');
-  if (meta) setHtml(meta, `Spread ${m.spreadBps} bps${m.shock ? ` \u2022 <span class="red">${ic('bolt')} ${m.shock.pct > 0 ? '+' : ''}${m.shock.pct}%</span>` : ''}${S.autoPrices && S.autoPrices.enabled && !S.autoPrices.offline ? ` \u2022 <span class="green">${ic('globe')} auto</span>` : ''}`);
+  if (meta) {
+    const live = S.autoPrices && S.autoPrices.enabled && !S.autoPrices.offline;
+    setHtml(meta, `<span class="mchip">Spread ${m.spreadBps} bps</span>${m.shock ? `<span class="mchip ${m.shock.pct > 0 ? 'up' : 'dn'}">${ic('bolt', 12)} ${m.shock.pct > 0 ? '+' : ''}${m.shock.pct}%</span>` : ''}${live ? '<span class="mchip live"><i class="live-dot"></i>Live feed</span>' : ''}`);
+  }
   if (m._flash) { flash(priceEl, m._flash); m._flash = null; }
 }
 
 const TF_DEFS = {
-  '15M': { candles: 'candles', n: 15, caption: 'last 15 minutes • 1-minute candles' },
-  '1H': { candles: 'candles', n: 60, caption: 'last hour • 1-minute candles' },
-  '4H': { candles: 'hourCandles', n: 42, aggMs: 4 * 3600_000, caption: 'last 7 days • 4-hour candles' },
-  '1D': { candles: 'hourCandles', n: 24, caption: 'last 24 hours • hourly candles' },
-  '1W': { candles: 'hourCandles', n: 168, caption: 'last 7 days • hourly candles' },
-  '1M': { candles: 'dayCandles', n: 30, caption: 'last 30 days • daily candles' },
+  '15M': { candles: 'candles', caption: '1-minute candles' },
+  '1H': { candles: 'candles', caption: '1-minute candles' },
+  '4H': { candles: 'hourCandles', aggMs: 4 * 3600_000, caption: '4-hour candles' },
+  '1D': { candles: 'hourCandles', caption: 'hourly candles' },
+  '1W': { candles: 'hourCandles', caption: 'hourly candles' },
+  '1M': { candles: 'dayCandles', caption: 'daily candles' },
 };
+const TF_VIS = { '15M': 15, '1H': 60, '4H': 30, '1D': 24, '1W': 168, '1M': 30 };
 
 function aggCandles(cs, periodMs) {
   const out = [];
@@ -864,103 +955,311 @@ function emaSeries(a, n) {
   return out;
 }
 
+/* ---- Pro chart: axes, live price tag, crosshair + OHLC, pan / pinch zoom, candles or line ---- */
+const CV = { key: '', vis: 0, off: 0, cross: null, ptrs: new Map(), gesture: null, tap: null };
+
+function chartSeries(m) {
+  const tf = TF_DEFS[S.chartTf] ? S.chartTf : '1H';
+  const def = TF_DEFS[tf];
+  let cs = (m[def.candles] || []).slice();
+  if (def.aggMs) cs = aggCandles(cs, def.aggMs);
+  if (cs.length < 2) cs = (m.candles || []).slice();
+  return { cs, def, tf };
+}
+
+function niceStep(range, target) {
+  const raw = range / target, mag = Math.pow(10, Math.floor(Math.log10(raw))), n = raw / mag;
+  return (n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10) * mag;
+}
+const chartFmt = (v, step) => (step < 1 ? Number(v).toLocaleString('en-UG', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : fmt(v));
+
+function chartGeom(w, h, ind) {
+  const axisW = 60, padT = 34, padB = 22, padL = 6;
+  const subH = ind ? 70 : 0, gap = ind ? 10 : 0;
+  const mainTop = padT, mainBot = h - padB - subH - gap;
+  return { w, h, axisW, padL, padT, padB, plotR: w - axisW, mainTop, mainBot, subTop: mainBot + gap, subBot: h - padB };
+}
+
+function chartView(cs, g) {
+  const avail = cs.length;
+  const maxVis = Math.max(avail + 2, 14);
+  if (!CV.vis) CV.vis = Math.min(Math.max(avail, 14), TF_VIS[S.chartTf] || 60);
+  CV.vis = Math.max(8, Math.min(maxVis, CV.vis));
+  const maxOff = Math.max(0, avail - Math.min(avail, Math.round(CV.vis) - 2));
+  CV.off = Math.max(0, Math.min(maxOff, CV.off));
+  const vis = Math.round(CV.vis);
+  const slot = (g.plotR - g.padL) / vis;
+  const last = avail - 1 - Math.round(CV.off);       // index of right-most candle
+  const first = Math.max(0, last - vis + 3);          // 2 slots of space on the right
+  return { vis, slot, first, last, maxOff, plotR: g.plotR };
+}
+
 function drawMainChart() {
   const canvas = $('#main-chart');
   if (!canvas) return;
   const m = S.markets.find((x) => x.id === S.selectedPair);
   const dpr = window.devicePixelRatio || 1;
   const cssW = canvas.clientWidth || canvas.parentElement.clientWidth || 340;
-  const cssH = 300;
-  if (canvas.width !== Math.round(cssW * dpr)) { canvas.width = Math.round(cssW * dpr); canvas.height = Math.round(cssH * dpr); }
+  const cssH = S.chartInd ? 400 : 320;
+  if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) { canvas.width = Math.round(cssW * dpr); canvas.height = Math.round(cssH * dpr); canvas.style.height = cssH + 'px'; }
   const ctx = canvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const w = cssW, h = cssH;
   ctx.clearRect(0, 0, w, h);
-  const tf = TF_DEFS[S.chartTf] ? S.chartTf : '1H';
-  const def = TF_DEFS[tf];
   const cap = $('#chart-caption');
-  if (cap) cap.textContent = `${def.caption} • SMA(20) blue • EMA(20) orange${S.chartInd ? ' • ' + S.chartInd : ''}`;
+  const cMuted = cssVar('--muted'), cLine = cssVar('--line'), cText = cssVar('--text'), cUp = cssVar('--green'), cDn = cssVar('--red'), cPanel = cssVar('--panel-2');
+  const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
   if (!m || !m.candles || m.candles.length < 2) {
-    ctx.fillStyle = cssVar('--muted');
-    ctx.font = '13px sans-serif';
-    ctx.fillText('Loading chart…', w / 2 - 40, h / 2);
+    ctx.fillStyle = cMuted; ctx.font = `13px ${FONT}`; ctx.textAlign = 'center';
+    ctx.fillText('Loading chart…', w / 2, h / 2); ctx.textAlign = 'left';
     return;
   }
-  let cs = (m[def.candles] || []).slice(-def.n);
-  if (def.aggMs) cs = aggCandles(cs, def.aggMs);
-  if (cs.length < 2) cs = m.candles.slice(-90);
+  const { cs, def, tf } = chartSeries(m);
+  const key = `${S.selectedPair}|${tf}`;
+  if (CV.key !== key) { CV.key = key; CV.vis = 0; CV.off = 0; CV.cross = null; }
+  if (cap) cap.textContent = `${def.caption} • drag to pan, pinch to zoom, tap for details`;
+  const resetBtn = $('#btn-ch-reset');
+  if (resetBtn) resetBtn.classList.toggle('hidden', !(CV.off > 0 || (CV.vis && Math.round(CV.vis) !== Math.min(Math.max(cs.length, 14), TF_VIS[tf] || 60))));
 
-  const ind = S.chartInd;
-  const subH = ind ? 74 : 0;
-  const mainH = h - subH - (ind ? 8 : 0);
-  const lo = Math.min(...cs.map((c) => c.l)), hi = Math.max(...cs.map((c) => c.h));
-  const range = hi - lo || 1;
-  const y = (p) => mainH - 8 - ((p - lo) / range) * (mainH - 26);
-  const cw = w / cs.length;
-  const closes = cs.map((c) => c.c);
+  const ind = S.chartInd, type = S.chartType === 'line' ? 'line' : 'candle', showMA = S.chartMA !== '0';
+  const g = chartGeom(w, h, ind);
+  const v = chartView(cs, g);
+  const vc = cs.slice(v.first, v.last + 1);
+  if (!vc.length) return;
+  const closesAll = cs.map((c) => c.c);
 
-  ctx.strokeStyle = cssVar('--line');
-  for (let i = 0; i <= 4; i++) {
-    const yy = y(lo + (range * i) / 4);
-    ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(w, yy); ctx.stroke();
+  /* price scale */
+  let lo = Math.min(...vc.map((c) => c.l)), hi = Math.max(...vc.map((c) => c.h));
+  const live = m.priceUgx;
+  if (CV.off === 0 && live) { lo = Math.min(lo, live); hi = Math.max(hi, live); }
+  const posLines = (S.user?.positions || []).filter((p) => p.pair === S.selectedPair);
+  if (!hi || hi === lo) { hi = (lo || 1) * 1.001; lo = (lo || 1) * 0.999; }
+  const pad = (hi - lo) * 0.12; lo -= pad; hi += pad;
+  const step = niceStep(hi - lo, 5);
+  const plotH = g.mainBot - g.mainTop;
+  const Y = (p) => g.mainBot - ((p - lo) / (hi - lo)) * plotH;
+  const X = (i) => g.plotR - (v.last - i) * v.slot - v.slot * 1.5;   // latest candle sits at the right, with breathing room
+
+  /* grid + price axis */
+  ctx.font = `11px ${FONT}`; ctx.textBaseline = 'middle';
+  ctx.lineWidth = 1;
+  for (let p = Math.ceil(lo / step) * step; p <= hi; p += step) {
+    const yy = Math.round(Y(p)) + 0.5;
+    ctx.strokeStyle = cLine; ctx.globalAlpha = 0.55;
+    ctx.beginPath(); ctx.moveTo(g.padL, yy); ctx.lineTo(g.plotR, yy); ctx.stroke();
+    ctx.globalAlpha = 1; ctx.fillStyle = cMuted; ctx.textAlign = 'left';
+    ctx.fillText(chartFmt(p, step), g.plotR + 6, yy);
   }
 
-  cs.forEach((c, i) => {
-    const x = i * cw + cw / 2;
-    const up = c.c >= c.o;
-    ctx.strokeStyle = up ? '#22c55e' : '#ef4444';
-    ctx.fillStyle = up ? '#22c55e' : '#ef4444';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath(); ctx.moveTo(x, y(c.h)); ctx.lineTo(x, y(c.l)); ctx.stroke();
-    const bw = Math.max(2, cw * 0.6);
-    const top = y(Math.max(c.o, c.c)), bot = y(Math.min(c.o, c.c));
-    ctx.fillRect(x - bw / 2, top, bw, Math.max(1.5, bot - top));
-  });
-
-  const path = (arr, color, fy) => {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    let started = false;
-    arr.forEach((v, i) => {
-      if (v == null) return;
-      const x = i * cw + cw / 2;
-      if (!started) { ctx.moveTo(x, fy(v)); started = true; } else ctx.lineTo(x, fy(v));
-    });
-    ctx.stroke();
-    ctx.lineWidth = 1;
+  /* time axis */
+  const span = vc[vc.length - 1].t - vc[0].t;
+  const tfmt = (t, long) => {
+    const d = new Date(t);
+    if (span > 36 * 3600_000 || long === 'day') return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
   };
-  const sma = (n, color) => { if (cs.length >= n) path(closes.map((_, i) => i < n - 1 ? null : closes.slice(i - n + 1, i + 1).reduce((s2, c) => s2 + c.c, 0) / n), color, y); };
-  const ema = (n, color) => { if (cs.length >= 2) path(emaSeries(closes, n), color, y); };
-  sma(20, '#3b82f6');
-  ema(20, '#f59e0b');
-
-  if (!ind) return;
-  const subTop = mainH + 8;
-  const sh = subH;
-  ctx.strokeStyle = cssVar('--line');
-  ctx.strokeRect(0, subTop, w, sh);
-  if (ind === 'RSI') {
-    [30, 70].forEach((l2) => {
-      const yy = subTop + sh - (l2 / 100) * sh;
-      ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(w, yy); ctx.stroke();
-    });
-    path(rsiSeries(closes), cssVar('--green') || '#22c55e', (v) => subTop + sh - (v / 100) * sh);
-  } else {
-    const e12 = emaSeries(closes, 12), e26 = emaSeries(closes, 26);
-    const mc = e12.map((v, i) => v - e26[i]);
-    const sg = emaSeries(mc, 9);
-    const mx = Math.max(...mc.map(Math.abs), ...sg.map(Math.abs)) || 1;
-    const fy = (v) => subTop + sh / 2 - (v / mx) * (sh / 2 - 4);
-    mc.forEach((v, i) => {
-      const hv = v - sg[i];
-      ctx.fillStyle = hv >= 0 ? '#22c55e' : '#ef4444';
-      const yy0 = fy(0), yy1 = fy(hv);
-      ctx.fillRect(i * cw + cw * 0.2, Math.min(yy0, yy1), cw * 0.6, Math.abs(yy1 - yy0) || 1);
-    });
-    path(mc, '#3b82f6', fy);
-    path(sg, '#f59e0b', fy);
+  ctx.fillStyle = cMuted; ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'center';
+  const every = Math.max(1, Math.ceil(78 / v.slot));
+  for (let idx = v.last; idx >= v.first; idx -= every) {
+    const x = X(idx);
+    if (x < g.padL + 24) break;
+    ctx.fillText(tfmt(cs[idx].t), Math.min(g.plotR - 22, x), h - 6);
+    ctx.strokeStyle = cLine; ctx.globalAlpha = 0.35;
+    ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, g.mainTop); ctx.lineTo(Math.round(x) + 0.5, g.mainBot); ctx.stroke(); ctx.globalAlpha = 1;
   }
+  ctx.textAlign = 'left';
+
+  /* clip plot */
+  ctx.save();
+  ctx.beginPath(); ctx.rect(g.padL, g.mainTop - 4, g.plotR - g.padL, plotH + 8); ctx.clip();
+
+  const lastC = cs[cs.length - 1];
+  const trendUp = (live || lastC.c) >= vc[0].o;
+  if (type === 'line') {
+    const col = trendUp ? cUp : cDn;
+    ctx.beginPath();
+    vc.forEach((c, i) => { const x = X(v.first + i), y = Y(c.c); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.stroke();
+    ctx.lineTo(X(v.last), g.mainBot); ctx.lineTo(X(v.first), g.mainBot); ctx.closePath();
+    const grad = ctx.createLinearGradient(0, g.mainTop, 0, g.mainBot);
+    grad.addColorStop(0, col + '40'); grad.addColorStop(1, col + '00');
+    ctx.fillStyle = grad; ctx.fill();
+  } else {
+    const bw = Math.max(2, Math.min(16, v.slot * 0.68));
+    vc.forEach((c, i) => {
+      const x = Math.round(X(v.first + i));
+      const up = c.c >= c.o, col = up ? cUp : cDn;
+      ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(x + 0.5, Y(c.h)); ctx.lineTo(x + 0.5, Y(c.l)); ctx.stroke();
+      const top = Y(Math.max(c.o, c.c)), bot = Y(Math.min(c.o, c.c));
+      const bh = Math.max(1.5, bot - top);
+      if (bw >= 5) { ctx.beginPath(); ctx.roundRect(x - bw / 2, top, bw, bh, Math.min(2, bw / 4)); ctx.fill(); } else ctx.fillRect(x - bw / 2, top, bw, bh);
+    });
+  }
+
+  /* moving averages (computed on the full series so they stay correct when panning) */
+  const maLine = (arr, color) => {
+    ctx.strokeStyle = color; ctx.lineWidth = 1.6; ctx.lineJoin = 'round'; ctx.beginPath();
+    let started = false;
+    for (let i = v.first; i <= v.last; i++) { if (arr[i] == null) continue; const x = X(i), y = Y(arr[i]); if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y); }
+    ctx.stroke();
+  };
+  const smaArr = closesAll.map((_, i) => (i < 19 ? null : closesAll.slice(i - 19, i + 1).reduce((s2, x) => s2 + x, 0) / 20));
+  const emaArr = emaSeries(closesAll, 20);
+  if (showMA) { if (cs.length >= 20) maLine(smaArr, '#3b82f6'); maLine(emaArr, '#f59e0b'); }
+
+  /* open-position entry lines */
+  posLines.forEach((p) => {
+    const yy = Math.round(Y(p.entryUgx)) + 0.5;
+    if (yy < g.mainTop - 4 || yy > g.mainBot + 4) return;
+    ctx.setLineDash([2, 4]); ctx.strokeStyle = p.side === 'long' ? cUp : cDn; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(g.padL, yy); ctx.lineTo(g.plotR, yy); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = p.side === 'long' ? cUp : cDn; ctx.font = `600 10px ${FONT}`; ctx.textBaseline = 'bottom';
+    ctx.fillText(`${p.side === 'long' ? 'BUY' : 'SELL'} ${chartFmt(p.entryUgx, step)}`, g.padL + 6, yy - 2);
+  });
+  ctx.restore();
+
+  /* live price line + tag */
+  const tag = (txt, yy, bg, fg = '#fff') => {
+    ctx.font = `600 11px ${FONT}`;
+    const th = 18, ty = Math.max(g.mainTop - 2, Math.min(g.mainBot + 2, yy)) - th / 2;
+    ctx.fillStyle = bg; ctx.beginPath(); ctx.roundRect(g.plotR + 1, ty, g.axisW - 2, th, 4); ctx.fill();
+    ctx.fillStyle = fg; ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+    ctx.fillText(txt, g.plotR + g.axisW / 2, ty + th / 2 + 0.5); ctx.textAlign = 'left';
+  };
+  if (CV.off === 0 && live && live >= lo && live <= hi) {
+    const yy = Math.round(Y(live)) + 0.5, col = live >= lastC.o ? cUp : cDn;
+    ctx.setLineDash([4, 4]); ctx.strokeStyle = col; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(g.padL, yy); ctx.lineTo(g.plotR, yy); ctx.stroke(); ctx.setLineDash([]);
+    tag(chartFmt(live, step), yy, col, trendUp ? '#04130a' : '#fff');
+  }
+
+  /* sub-panel (RSI / MACD) */
+  if (ind) {
+    const st = g.subTop, sb = g.subBot, sh = sb - st;
+    ctx.strokeStyle = cLine; ctx.lineWidth = 1; ctx.strokeRect(g.padL + 0.5, st + 0.5, g.plotR - g.padL - 1, sh);
+    ctx.save(); ctx.beginPath(); ctx.rect(g.padL, st, g.plotR - g.padL, sh); ctx.clip();
+    const sline = (arr, color, fy) => { ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.beginPath(); let s0 = false; for (let i = v.first; i <= v.last; i++) { if (arr[i] == null) continue; const x = X(i), y = fy(arr[i]); if (!s0) { ctx.moveTo(x, y); s0 = true; } else ctx.lineTo(x, y); } ctx.stroke(); };
+    ctx.fillStyle = cMuted; ctx.font = `600 10px ${FONT}`; ctx.textBaseline = 'top';
+    if (ind === 'RSI') {
+      const r = rsiSeries(closesAll), fy = (x) => sb - (x / 100) * sh;
+      ctx.fillStyle = cPanel; ctx.fillRect(g.padL, fy(70), g.plotR - g.padL, fy(30) - fy(70));
+      ctx.setLineDash([3, 3]); ctx.strokeStyle = cLine;
+      [30, 70].forEach((l2) => { ctx.beginPath(); ctx.moveTo(g.padL, fy(l2)); ctx.lineTo(g.plotR, fy(l2)); ctx.stroke(); });
+      ctx.setLineDash([]);
+      sline(r, '#8b5cf6', fy);
+      ctx.fillStyle = cMuted; ctx.fillText('RSI 14', g.padL + 6, st + 4);
+      ctx.restore();
+      ctx.fillStyle = cMuted; ctx.font = `11px ${FONT}`; ctx.textBaseline = 'middle';
+      [30, 70].forEach((l2) => ctx.fillText(String(l2), g.plotR + 6, fy(l2)));
+    } else {
+      const e12 = emaSeries(closesAll, 12), e26 = emaSeries(closesAll, 26);
+      const mc = e12.map((x, i) => x - e26[i]), sg = emaSeries(mc, 9);
+      let mx = 1e-9; for (let i = v.first; i <= v.last; i++) mx = Math.max(mx, Math.abs(mc[i]), Math.abs(sg[i]));
+      const fy = (x) => st + sh / 2 - (x / mx) * (sh / 2 - 5);
+      ctx.strokeStyle = cLine; ctx.beginPath(); ctx.moveTo(g.padL, fy(0)); ctx.lineTo(g.plotR, fy(0)); ctx.stroke();
+      const bw2 = Math.max(1.5, Math.min(12, v.slot * 0.6));
+      for (let i = v.first; i <= v.last; i++) { const hv = mc[i] - sg[i]; ctx.fillStyle = (hv >= 0 ? cUp : cDn) + 'aa'; const y0 = fy(0), y1 = fy(hv); ctx.fillRect(X(i) - bw2 / 2, Math.min(y0, y1), bw2, Math.abs(y1 - y0) || 1); }
+      sline(mc, '#3b82f6', fy); sline(sg, '#f59e0b', fy);
+      ctx.fillStyle = cMuted; ctx.fillText('MACD 12 26 9', g.padL + 6, st + 4);
+      ctx.restore();
+    }
+  }
+
+  /* legend (OHLC of hovered or latest candle) */
+  let ci = v.last;
+  if (CV.cross) ci = Math.max(v.first, Math.min(v.last, v.last - Math.round((g.plotR - v.slot * 1.5 - CV.cross.x) / v.slot)));
+  const c0 = cs[ci] || lastC, prevC = cs[ci - 1] || c0;
+  const chg = prevC.c ? ((c0.c - prevC.c) / prevC.c) * 100 : 0, up0 = c0.c >= c0.o;
+  ctx.textBaseline = 'alphabetic'; ctx.font = `600 11px ${FONT}`;
+  const segs = [['O', c0.o], ['H', c0.h], ['L', c0.l], ['C', c0.c]];
+  let lx = g.padL + 2;
+  segs.forEach(([k, val]) => {
+    ctx.fillStyle = cMuted; ctx.fillText(k, lx, 14); lx += ctx.measureText(k).width + 3;
+    ctx.fillStyle = up0 ? cUp : cDn; const t = chartFmt(val, step); ctx.fillText(t, lx, 14); lx += ctx.measureText(t).width + 9;
+  });
+  ctx.fillStyle = up0 ? cUp : cDn; ctx.fillText(`${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%`, lx, 14);
+  if (showMA) {
+    let mx2 = g.padL + 2; ctx.font = `600 10.5px ${FONT}`;
+    if (smaArr[ci] != null) { ctx.fillStyle = '#3b82f6'; const t = `SMA20 ${chartFmt(smaArr[ci], step)}`; ctx.fillText(t, mx2, 28); mx2 += ctx.measureText(t).width + 12; }
+    ctx.fillStyle = '#f59e0b'; ctx.fillText(`EMA20 ${chartFmt(emaArr[ci], step)}`, mx2, 28);
+  }
+
+  /* crosshair */
+  if (CV.cross && CV.cross.x >= g.padL && CV.cross.x <= g.plotR) {
+    const cx = Math.round(X(ci)) + 0.5;
+    const cy = Math.max(g.mainTop, Math.min(g.mainBot, CV.cross.y));
+    ctx.setLineDash([4, 4]); ctx.strokeStyle = cMuted; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(cx, g.mainTop); ctx.lineTo(cx, g.subBot); ctx.stroke();
+    if (CV.cross.y <= g.mainBot) { ctx.beginPath(); ctx.moveTo(g.padL, cy + 0.5); ctx.lineTo(g.plotR, cy + 0.5); ctx.stroke(); }
+    ctx.setLineDash([]);
+    if (CV.cross.y <= g.mainBot) tag(chartFmt(lo + ((g.mainBot - cy) / plotH) * (hi - lo), step), cy, cText, cssVar('--bg'));
+    ctx.font = `600 11px ${FONT}`;
+    const tt = tfmt(c0.t) + (span > 36 * 3600_000 ? '' : ''), tw = ctx.measureText(tt).width + 12;
+    const tx = Math.max(g.padL, Math.min(g.plotR - tw, cx - tw / 2));
+    ctx.fillStyle = cText; ctx.beginPath(); ctx.roundRect(tx, h - g.padB + 2, tw, 17, 4); ctx.fill();
+    ctx.fillStyle = cssVar('--bg'); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(tt, tx + tw / 2, h - g.padB + 11); ctx.textAlign = 'left';
+  }
+  canvas._g = g; canvas._v = v;
+}
+
+function bindChartGestures(canvas) {
+  if (canvas._bound) return;
+  canvas._bound = true;
+  const pos = (e) => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  const redraw = () => requestAnimationFrame(drawMainChart);
+  canvas.addEventListener('pointerdown', (e) => {
+    canvas.setPointerCapture?.(e.pointerId);
+    const p = pos(e);
+    CV.ptrs.set(e.pointerId, p);
+    if (CV.ptrs.size === 2) {
+      const [a, b] = [...CV.ptrs.values()];
+      CV.gesture = { type: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, vis0: CV.vis };
+      CV.cross = null;
+    } else {
+      CV.gesture = { type: 'maybe', x0: p.x, y0: p.y, off0: CV.off, t0: Date.now(), moved: false };
+      if (e.pointerType === 'mouse') { CV.cross = p; redraw(); }
+    }
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    const p = pos(e);
+    if (!CV.ptrs.has(e.pointerId)) { if (e.pointerType === 'mouse') { CV.cross = p; redraw(); } return; }
+    CV.ptrs.set(e.pointerId, p);
+    const gst = CV.gesture; if (!gst) return;
+    if (gst.type === 'pinch' && CV.ptrs.size >= 2) {
+      const [a, b] = [...CV.ptrs.values()];
+      CV.vis = gst.vis0 * (gst.d0 / (Math.hypot(a.x - b.x, a.y - b.y) || 1));
+      redraw(); return;
+    }
+    const dx = p.x - gst.x0, dy = p.y - gst.y0;
+    if (gst.type === 'maybe' && Math.abs(dx) > 7 && Math.abs(dx) > Math.abs(dy)) { gst.type = 'pan'; gst.moved = true; CV.cross = null; }
+    if (gst.type === 'pan') {
+      const slot = canvas._v ? canvas._v.slot : 8;
+      CV.off = gst.off0 + dx / slot;
+      redraw();
+    } else if (e.pointerType === 'mouse') { CV.cross = p; redraw(); }
+  });
+  const end = (e) => {
+    const gst = CV.gesture;
+    const p = CV.ptrs.get(e.pointerId);
+    CV.ptrs.delete(e.pointerId);
+    if (gst && gst.type === 'maybe' && p && Date.now() - gst.t0 < 400 && e.type === 'pointerup') {
+      const g = canvas._g;
+      if (g && p.x > g.plotR) CV.cross = null; else CV.cross = p;
+      redraw();
+    }
+    if (gst && gst.type === 'pan') CV.off = Math.round(CV.off);
+    if (CV.ptrs.size === 0) CV.gesture = null;
+    else if (CV.ptrs.size === 1) { const only = [...CV.ptrs.values()][0]; CV.gesture = { type: 'maybe', x0: only.x, y0: only.y, off0: CV.off, t0: 0, moved: true }; }
+    redraw();
+  };
+  canvas.addEventListener('pointerup', end);
+  canvas.addEventListener('pointercancel', end);
+  canvas.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') { CV.cross = null; redraw(); } });
+  canvas.addEventListener('wheel', (e) => { e.preventDefault(); CV.vis = (CV.vis || 60) * (e.deltaY > 0 ? 1.12 : 0.89); redraw(); }, { passive: false });
+  canvas.addEventListener('dblclick', () => { CV.vis = 0; CV.off = 0; CV.cross = null; redraw(); });
+  window.addEventListener('resize', redraw);
 }
 
 /* ================= ORDER SHEET ================= */
@@ -1120,7 +1419,7 @@ function viewSwap(el, isUpdate) {
     el.innerHTML = `
       <div class="card">
         <h3>Simple Swap</h3>
-        <p class="sub">One tap to exchange value. Turn UGX into commodity exposure instantly, or swap it back. Cash-settled, nothing is delivered.</p>
+        <p class="sub">Swap cash for a crop price, or back.</p>
         <div class="field u17" ><label>Market</label><select id="swap-pair"></select></div>
         <div class="field"><label id="swap-amt-label">You pay (UGX)</label><input id="swap-amount" type="number" inputmode="numeric" placeholder="50000" /><div class="muted u10"  id="swap-amt-hint"></div></div>
         <div id="swap-quote" class="muted u18" ></div>
@@ -1261,7 +1560,7 @@ function renderLiquidityView(body, isUpdate) {
     S.lpMonths = [3, 6, 12, 24].includes(S.lpMonths) ? S.lpMonths : 6;
     body.innerHTML = `
       <div class="card"><h3>Liquidity pools</h3>
-        <p class="sub">Add liquidity to a market and earn a share of its trading fees, pro-rata. Your stake is locked for the term you choose.</p>
+        <p class="sub">Earn a share of trading fees. Stake is locked for the term you choose.</p>
         <div class="field"><label>Staking term (fixed)</label>
           <div class="seg" id="lp-term"><button data-lm="3">3 mo</button><button data-lm="6">6 mo</button><button data-lm="12">12 mo</button><button data-lm="24">24 mo</button></div>
         </div>
@@ -1497,7 +1796,7 @@ const FAQ_ITEMS = [
 /* ================= SETTINGS ================= */
 
 function viewSettings(el, isUpdate) {
-  const view = ['kyc', 'community', 'support', 'security', 'about', 'notifications', 'referral', 'prices'].includes(S.settingsView) ? S.settingsView : 'root';
+  const view = ['kyc', 'community', 'support', 'security', 'about', 'terms', 'guide', 'notifications', 'referral', 'prices'].includes(S.settingsView) ? S.settingsView : 'root';
   if (!isUpdate || !el.dataset.tabMatch || el.dataset.sview !== view) {
     el.dataset.tabMatch = '1';
     el.dataset.sview = view;
@@ -1505,7 +1804,7 @@ function viewSettings(el, isUpdate) {
     if (view === 'root') {
       const u = S.user || {};
       const kycDone = kycStepsDone();
-      const kycText = kycDone >= 3 ? 'Verified \u2014 higher limits active' : kycDone > 0 ? `${kycDone} of 3 steps done` : 'Not started \u2014 verify for higher limits';
+      const kycText = kycDone >= 3 ? 'Verified' : kycDone > 0 ? `${kycDone} of 3 steps done` : 'Not started';
       el.innerHTML = `
       <div class="hero u26" >
         <span class="asset-ic u27" >${ic('user', 22)}</span>
@@ -1517,25 +1816,27 @@ function viewSettings(el, isUpdate) {
       <div class="sec-h">Account &amp; security</div>
       <div class="sec">
         <button class="arow" data-sv="kyc">${ic('id', 20)}<div class="g"><b>Verification</b><small>${kycText}</small><div class="kyc-track"><span class="${kycDone > 0 ? 'done' : ''}"></span><span class="${kycDone > 1 ? 'done' : ''}"></span><span class="${kycDone > 2 ? 'done' : ''}"></span></div></div></button>
-        <button class="arow" data-sv="security">${ic('lock', 20)}<div class="g"><b>Security &amp; sessions</b><small>Signed-in devices</small></div></button>
-        <button class="arow" data-sv="notifications">${ic('bell', 20)}<div class="g"><b>Notifications</b><small>In-app alerts and SMS</small></div></button>
+        <button class="arow" data-sv="security">${ic('lock', 20)}<div class="g"><b>Security &amp; sessions</b><small>Devices</small></div></button>
+        <button class="arow" data-sv="notifications">${ic('bell', 20)}<div class="g"><b>Notifications</b></div></button>
         ${S.user?.role === 'admin' ? `<button class="arow" data-adm="1">${ic('shield', 20)}<div class="g"><b>Watchtower</b><small>Admin tools \u2014 deposits, withdrawals, market</small></div></button>` : ''}
       </div>
       <div class="sec-h">Community &amp; rewards</div>
       <div class="sec">
-        <button class="arow" data-sv="community">${ic('chat', 20)}<div class="g"><b>Trading community</b><small>Chat and ask questions</small></div></button>
-        <button class="arow" data-sv="referral">${ic('gift', 20)}<div class="g"><b>Referral &amp; rewards</b><small>Invite friends, earn XP points</small></div></button>
+        <button class="arow" data-sv="community">${ic('chat', 20)}<div class="g"><b>Trading community</b></div></button>
+        <button class="arow" data-sv="referral">${ic('gift', 20)}<div class="g"><b>Referral &amp; rewards</b><small>Invite friends, earn XP</small></div></button>
       </div>
       <div class="sec-h">Help &amp; info</div>
       <div class="sec">
-        <button class="arow" data-sv="support">${ic('info', 20)}<div class="g"><b>Support &amp; help</b><small>Tickets, answers and FAQ</small></div></button>
-        <button class="arow" data-sv="prices">${ic('bolt', 20)}<div class="g"><b>How prices work</b><small>Price rules and the public adjustment log</small></div></button>
-        <button class="arow" data-sv="about">${ic('globe', 20)}<div class="g"><b>About</b><small>What AGROTRADE is</small></div></button>
+        <button class="arow" data-sv="support">${ic('info', 20)}<div class="g"><b>Support</b></div></button>
+        <button class="arow" data-sv="guide">${ic('book', 20)}<div class="g"><b>User guide</b></div></button>
+        <button class="arow" data-sv="terms">${ic('id', 20)}<div class="g"><b>Terms &amp; Conditions</b></div></button>
+        <button class="arow" data-sv="prices">${ic('bolt', 20)}<div class="g"><b>How prices work</b><small>Price rules and adjustment log</small></div></button>
+        <button class="arow" data-sv="about">${ic('globe', 20)}<div class="g"><b>About</b></div></button>
       </div>
       <div class="sec">
         <button class="arow danger" id="btn-logout">${ic('x', 20)}<div class="g"><b>Log out</b></div></button>
       </div>
-      <p class="muted u30" >AGROTRADE \u2022 cash-settled commodity price trading</p>`;
+`;
       $('#btn-logout').onclick = logout;
       el.querySelectorAll('[data-sv]').forEach((b) => {
         b.onclick = () => go(`#/account/${b.dataset.sv}`);
@@ -1550,17 +1851,14 @@ function viewSettings(el, isUpdate) {
         ? `<div class="card"><h3>ID verification</h3><p class="sub">${ic('flask')} Demo account \u2014 verification is disabled. Log out and create a real account to verify your ID and unlock higher limits.</p></div>`
         : '<div class="card"><h3>Verify your ID \u2014 higher limits</h3><div id="kyc-box" class="muted">\u2026</div></div>';
     } else if (view === 'community') {
-      body = `<div class="card"><h3>${ic('chat')} Trading community</h3><p class="sub">Ask questions and share ideas with other traders.</p><div id="community-list" class="muted u31" >\u2026</div>
-        <div class="row u32" ><input id="chat-input" placeholder="Write a message\u2026" class="u33" maxlength="500" /><button id="btn-chat-send" class="btn small primary">Send</button></div>
-      </div>`;
+      body = communityViewHtml();
     } else if (view === 'support') {
-      body = `<div class="card"><h3>${ic('phone')} Support</h3><p class="sub">Create a support request \u2014 the operator answers you here in the app and closes it when resolved.</p><div id="support-box" class="muted">\u2026</div></div>
-      <div class="card"><h3>Help &amp; support</h3><div id="faq-box"></div></div>`;
+      body = supportViewHtml();
     } else if (view === 'notifications') {
-      body = `<div class="card"><h3>Notifications</h3><p class="sub">Deposits, withdrawals, transfers, price alerts and market events \u2014 all in one place.</p><div id="notif-list" class="muted u34" >\u2026</div><button id="btn-notif-read" class="btn small ghost u12" >Mark all as read</button></div>
+      body = `<div class="card"><h3>Notifications</h3><p class="sub">Deposits, withdrawals, alerts.</p><div id="notif-list" class="muted u34" >\u2026</div><button id="btn-notif-read" class="btn small ghost u12" >Mark all as read</button></div>
       <div class="card u9" >
         <h3>SMS notifications</h3>
-        <p class="sub">Also get alerts, deposit and withdrawal updates by SMS.</p>
+        <p class="sub">Get alerts by SMS too.</p>
         <div class="field u12" ><label>Phone (with country code)</label><input id="profile-phone" inputmode="tel" placeholder="25677xxxxxxx" /></div>
         <button id="btn-save-phone" class="btn small primary">Save phone</button>
         ${S.user?.phone && !S.user?.phoneVerified ? `
@@ -1573,7 +1871,7 @@ function viewSettings(el, isUpdate) {
     } else if (view === 'referral') {
       body = `<div class="card">
         <h3>${ic('gift')} Invite &amp; earn XP</h3>
-        <p class="sub">Share your code. When a friend signs up with it, you earn <b>+100 XP</b> and they start with <b>+50 XP</b>. Invites pay points, never cash \u2014 points unlock rewards.</p>
+        <p class="sub">Invite a friend: you get <b>+100 XP</b>, they get <b>+50 XP</b>.</p>
         <div class="row"><span>Your code</span><b id="ref-code" class="u36">\u2026</b></div>
         <div class="row muted u11" ><span>Share link</span><code id="ref-link" class="u37">\u2026</code></div>
         <div class="row"><span>XP points</span><b class="green" id="ref-xp">\u2026</b></div>
@@ -1586,7 +1884,7 @@ function viewSettings(el, isUpdate) {
       </div>
       <div class="card">
         <h3>${ic('layers')} NFT rewards \u2014 coming soon</h3>
-        <p class="sub">Soon you will redeem your XP points for limited AGROTRADE NFTs, displayed in the market. Points never expire \u2014 keep collecting.</p>
+        <p class="sub">Rewards coming soon. XP never expires.</p>
         <button class="btn small ghost u38" disabled >Redeem points \u2014 coming soon</button>
       </div>`;
     } else if (view === 'prices') {
@@ -1595,6 +1893,10 @@ function viewSettings(el, isUpdate) {
         <p class="sub"><b>House price adjustments.</b> When the market is strongly one-sided, the house can adjust its quote by up to <b>2.5%</b> \u2014 always in the house's favour, never against it \u2014 and positions that have lost <b>10% or more</b> of their margin can be closed at the adjusted price. Adjustments ride the normal price rule, are capped, and every one is published below as it happens.</p>
         <div id="adjust-list" class="muted u39" >\u2026</div>
       </div>`;
+    } else if (view === 'terms') {
+      body = `<div class="card doc"><h3>Terms &amp; Conditions</h3><div id="doc-body" class="muted">Loading\u2026</div></div>`;
+    } else if (view === 'guide') {
+      body = `<div class="card doc"><h3>User guide</h3><div id="doc-body" class="muted">Loading\u2026</div></div>`;
     } else if (view === 'security') {
       body = '<div class="card"><h3>Security \u2014 signed-in devices</h3><div id="sessions-box" class="muted">\u2026</div><button id="btn-signout-all" class="btn small ghost u9" >Sign out all other devices</button></div>'
         + (S.user?.demo ? '' : `<div class="card u9" ><h3>Change password</h3>
@@ -1612,6 +1914,9 @@ function viewSettings(el, isUpdate) {
     }
     el.innerHTML = `<button id="btn-settings-back" class="btn small ghost">\u2190 Back</button>${body}`;
     $('#btn-settings-back').onclick = () => go('#/account');
+    S.supOpen = null; S.supNew = false;
+    const docBox = $('#doc-body');
+    if (docBox) loadDoc(view === 'terms' ? 'TERMS' : 'GUIDE', view === 'terms' ? TERMS_HTML : GUIDE_HTML, docBox);
     S._kycAt = 0; S._commAt = 0; S._supAt = 0; S._notifAt = 0; S._refAt = 0;
     const shareRef = $('#btn-share-ref');
     if (shareRef) {
@@ -1693,7 +1998,7 @@ function viewSettings(el, isUpdate) {
   const faq = $('#faq-box');
   if (faq && !faq.dataset.wired) {
     faq.dataset.wired = '1';
-    faq.innerHTML = FAQ_ITEMS.map((f) => `<div class="u41"><b class="u42">${f[0]}</b><div class="muted u8" >${f[1]}</div></div>`).join('');
+    faq.innerHTML = FAQ_ITEMS.map((f) => `<div><b class="faq-q">${f[0]}</b><div class="muted faq-a">${f[1]}</div></div>`).join('');
   }
 }
 
@@ -1767,7 +2072,7 @@ function viewWallet(el, isUpdate) {
         body = `
         <div class="card">
           <h3>Add funds</h3>
-          <p class="sub">Choose how you want to deposit.</p>
+          <p class="sub">Choose a method.</p>
           <div class="tile-grid u9" >
             <button class="tile" data-dep="internal">
               <b>In-app deposit</b>
@@ -1818,7 +2123,7 @@ function viewWallet(el, isUpdate) {
         body = `
         <div class="card">
           <h3>Send funds</h3>
-          <p class="sub">Choose where the money should go.</p>
+          <p class="sub">Choose where to send.</p>
           <div class="tile-grid u9" >
             <button class="tile" data-send="app">
               <b>In-app send</b>
@@ -2003,17 +2308,72 @@ function viewWallet(el, isUpdate) {
 }
 
 
-async function loadCommunity() {
+/* ================= COMMUNITY + SUPPORT (chat UI) ================= */
+const timeHM = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+function dayLabel(t) {
+  const d = new Date(t), today = new Date();
+  const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((start(today) - start(d)) / 86400000);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  return d.toLocaleDateString([], { day: 'numeric', month: 'short', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+}
+function ago(t) {
+  const s = Math.max(1, Math.round((Date.now() - t) / 1000));
+  if (s < 60) return 'now';
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  if (s < 604800) return `${Math.floor(s / 86400)}d`;
+  return new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short' });
+}
+function avatarHtml(name) {
+  let h = 0;
+  for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) % 360;
+  return `<span class="av av-h${h % 12}">${esc(String(name).charAt(0).toUpperCase() || '?')}</span>`;
+}
+/* shared: list of messages -> bubbles with day separators and grouping.
+   items: [{ id, t, who, text, mine, system }] in chronological order */
+function bubblesHtml(items, opts = {}) {
+  let out = '', lastDay = '', prev = null;
+  for (const m of items) {
+    const day = dayLabel(m.t);
+    if (day !== lastDay) { out += `<div class="day-sep"><span>${esc(day)}</span></div>`; lastDay = day; prev = null; }
+    const grouped = prev && prev.who === m.who && m.t - prev.t < 5 * 60 * 1000;
+    out += `<div class="msg ${m.mine ? 'mine' : 'theirs'}${grouped ? ' grouped' : ''}">
+      ${!m.mine && opts.avatars ? (grouped ? '<span class="av-gap"></span>' : avatarHtml(m.who)) : ''}
+      <div class="msg-main">
+        ${!m.mine && !grouped ? `<div class="msg-who">${m.system ? `${ic('shield', 12)} ` : ''}${esc(m.label || m.who)}</div>` : ''}
+        <div class="bubble">${esc(m.text).replace(/\n/g, '<br>')}<span class="msg-t">${timeHM(m.t)}${opts.del && m.id ? ` <button class="msg-del" data-delmsg="${esc(m.id)}" aria-label="Delete message">${ic('x', 11)}</button>` : ''}</span></div>
+      </div>
+    </div>`;
+    prev = m;
+  }
+  return out;
+}
+function stickyScroll(box, html, force) {
+  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  if (box.dataset.html === html && !force) return;
+  box.dataset.html = html;
+  box.innerHTML = html;
+  if (force || nearBottom) box.scrollTop = box.scrollHeight;
+}
+
+/* ---------- community ---------- */
+async function loadCommunity(force) {
   const list = $('#community-list');
   if (!list) return;
   try {
     const r = await api('community');
     if (!$('#community-list')) return;
-    setHtml(list, r.messages.length ? r.messages.map((m) => `
-      <div class="row u47" >
-        <span><b>@${esc(m.username)}</b> <span class="muted u48" >${new Date(m.t).toLocaleString()}</span><br>${esc(m.text)}</span>
-        ${S.user?.role === 'admin' ? `<button class="btn small ghost" data-delmsg="${esc(m.id)}" title="Delete message">${ic('x')}</button>` : ''}
-      </div>`).join('<hr class="divider"/>') : '<p class="sub muted">No messages yet — start the conversation.</p>');
+    const items = r.messages.slice().reverse().map((m) => ({ id: m.id, t: m.t, who: m.username, text: m.text, mine: m.username === S.user?.username }));
+    const first = !list.dataset.loaded;
+    list.dataset.loaded = '1';
+    const cnt = $('#chat-count');
+    if (cnt) cnt.textContent = items.length ? `${items.length} message${items.length === 1 ? '' : 's'}` : '';
+    const html = items.length
+      ? bubblesHtml(items, { avatars: true, del: S.user?.role === 'admin' })
+      : `<div class="chat-empty">${ic('chat', 28)}<b>No messages yet</b><span>Be the first to say hello.</span></div>`;
+    stickyScroll(list, html, force || first);
     list.onclick = async (e) => {
       const b = e.target.closest('[data-delmsg]');
       if (!b) return;
@@ -2026,102 +2386,201 @@ async function sendChat() {
   const inp = $('#chat-input');
   const text = inp ? inp.value.trim() : '';
   if (!text) return;
+  const btn = $('#btn-chat-send');
+  if (btn) btn.disabled = true;
   try {
     await api('community', 'POST', { text });
-    if (inp) inp.value = '';
-    loadCommunity();
+    if (inp) { inp.value = ''; inp.focus(); }
+    await loadCommunity(true);
   } catch (e) { toast(e.message, true); }
+  if (btn) btn.disabled = false;
+}
+
+function communityViewHtml() {
+  const demo = !!S.user?.demo;
+  return `<div class="chat-card">
+    <div class="chat-head">
+      <span class="chat-head-ic">${ic('chat', 20)}</span>
+      <div class="chat-head-t"><b>Trading community</b><small id="chat-count">Loading…</small></div>
+    </div>
+    <div class="chat-rules">${ic('shield', 13)} Be respectful. Never share your phrase, PIN or payment details.</div>
+    <div id="community-list" class="chat-list" aria-live="polite"></div>
+    ${demo
+      ? '<div class="chat-closed">Practice accounts can read the chat but cannot post. Create a real account to join in.</div>'
+      : `<div class="chat-bar"><input id="chat-input" placeholder="Message the community" maxlength="500" autocomplete="off" enterkeyhint="send" /><button id="btn-chat-send" class="send-btn" aria-label="Send">${ic('arrow-up', 20)}</button></div>`}
+  </div>`;
+}
+
+/* ---------- support ---------- */
+const SUP_TOPICS = ['Deposit', 'Withdrawal', 'Account', 'Trading', 'Other'];
+const supSeen = () => { try { return JSON.parse(localStorage.getItem('agro_sup_seen') || '{}'); } catch (_) { return {}; } };
+const supMarkSeen = (t) => { const s = supSeen(); s[t.id] = t.messages.length; try { localStorage.setItem('agro_sup_seen', JSON.stringify(s)); } catch (_) { /* ignore */ } };
+
+function supportViewHtml() {
+  return `<div id="support-box" class="sup-box"><div class="chat-empty muted">Loading…</div></div>
+    <div class="sec-h">Frequently asked</div>
+    <div class="card" id="faq-box"></div>`;
 }
 
 async function loadSupport() {
-  const box = $('#support-box');
-  if (!box) return;
+  if (!$('#support-box')) return;
   try {
     const r = await api('support');
     if (!$('#support-box')) return;
-    if (!r.tickets.length) {
-      setHtml(box, '<p class="sub muted">No support requests yet.</p>');
-    } else {
-      setHtml(box, r.tickets.map((t) => {
-        const last = t.messages[t.messages.length - 1] || {};
-        return `
-        <div class="row u49"  data-ticket="${esc(t.id)}">
-          <span><b>${esc(t.subject)}</b>${r.isAdmin ? ` <span class="muted u40" >from @${esc(t.username)}</span>` : ''}<br><span class="muted u40" >${last.by === 'admin' ? ic('phone') : ic('user')} ${esc(String(last.text || '').slice(0, 60))}${String(last.text || '').length > 60 ? '…' : ''}</span></span>
-          <span class="badge ${t.status === 'open' ? 'pending' : ''}">${t.status}</span>
-        </div>`;
-      }).join('<hr class="divider"/>'));
+    S._sup = r;
+    if (S.supNew) return; // never wipe a form being typed
+    if (S.supOpen) {
+      const t = r.tickets.find((x) => x.id === S.supOpen);
+      if (t) return updateSupportThread(t, r.isAdmin);
+      S.supOpen = null;
     }
-    box.onclick = (e) => {
-      const row = e.target.closest('[data-ticket]');
-      const nb = e.target.closest('#btn-support-new');
-      if (row) {
-        const t = r.tickets.find((x) => x.id === row.dataset.ticket);
-        if (t) renderSupportThread(t, r.isAdmin);
-      } else if (nb) {
-        renderSupportNew();
-      }
-    };
-    if (!$('#btn-support-new')) {
-      const btn = document.createElement('button');
-      btn.id = 'btn-support-new';
-      btn.className = 'btn small ghost';
-      btn.style.marginTop = '8px';
-      btn.textContent = '＋ New support request';
-      box.appendChild(btn);
-    }
+    renderSupportList();
   } catch (_) { /* ignore */ }
 }
 
-function renderSupportNew() {
+const pageBack = (show) => { const b = $('#btn-settings-back'); if (b) b.classList.toggle('hidden', !show); };
+
+function renderSupportList() {
+  const box = $('#support-box');
+  pageBack(true);
+  const r = S._sup;
+  if (!box || !r) return;
+  const seen = supSeen();
+  const open = r.tickets.filter((t) => t.status === 'open');
+  const closed = r.tickets.filter((t) => t.status !== 'open');
+  const f = S.supFilter === 'closed' ? 'closed' : 'open';
+  const shown = f === 'open' ? open : closed;
+  const row = (t) => {
+    const last = t.messages[t.messages.length - 1] || {};
+    const unread = !r.isAdmin && last.by === 'admin' && t.messages.length > (seen[t.id] || 0);
+    const prev = String(last.text || '').replace(/\s+/g, ' ');
+    return `<button class="tk" data-ticket="${esc(t.id)}">
+      <span class="tk-ic ${t.status === 'open' ? 'open' : ''}">${ic(t.status === 'open' ? 'chat' : 'check', 18)}</span>
+      <span class="tk-main">
+        <span class="tk-top"><b>${esc(t.subject)}</b><small>${ago(last.t || t.createdAt)}</small></span>
+        <span class="tk-prev">${r.isAdmin ? `<em>@${esc(t.username)}</em> · ` : ''}${last.by === 'admin' ? 'Support: ' : (r.isAdmin ? '' : 'You: ')}${esc(prev.slice(0, 70))}${prev.length > 70 ? '…' : ''}</span>
+      </span>
+      ${unread ? '<span class="tk-dot" aria-label="New reply"></span>' : ''}
+    </button>`;
+  };
+  box.innerHTML = `
+    <div class="sup-top">
+      <div class="seg sup-seg">
+        <button data-f="open" class="${f === 'open' ? 'active' : ''}">Open${open.length ? ` (${open.length})` : ''}</button>
+        <button data-f="closed" class="${f === 'closed' ? 'active' : ''}">Closed${closed.length ? ` (${closed.length})` : ''}</button>
+      </div>
+      <button id="btn-support-new" class="btn small">+ New request</button>
+    </div>
+    ${shown.length
+      ? `<div class="sec tk-list">${shown.map(row).join('')}</div>`
+      : `<div class="chat-empty">${ic('phone', 28)}<b>${f === 'open' ? 'No open requests' : 'Nothing closed yet'}</b><span>${f === 'open' ? 'Need help? Send us a request and we will reply here.' : 'Resolved requests appear here.'}</span></div>`}`;
+  box.onclick = (e) => {
+    const fb = e.target.closest('[data-f]');
+    const tk = e.target.closest('[data-ticket]');
+    if (fb) { S.supFilter = fb.dataset.f; renderSupportList(); }
+    else if (tk) { S.supOpen = tk.dataset.ticket; const t = S._sup.tickets.find((x) => x.id === S.supOpen); if (t) renderSupportThread(t, S._sup.isAdmin); }
+    else if (e.target.closest('#btn-support-new')) { S.supNew = true; renderSupportNew(); }
+  };
+}
+
+function renderSupportNew(topic = '') {
   const box = $('#support-box');
   if (!box) return;
-  setHtml(box, `
-    <div class="field"><label>Subject</label><input id="sup-subject" placeholder="e.g. My deposit was not credited" maxlength="120" /></div>
-    <div class="field"><label>Describe the problem</label><input id="sup-text" placeholder="what happened, when, amounts involved" maxlength="1000" /></div>
-    <div id="sup-error" class="error"></div>
-    <div class="row u50" ><button id="btn-sup-send" class="btn small primary">Send request</button><button id="btn-sup-back" class="btn small ghost">Back</button></div>`);
-  $('#btn-sup-back').onclick = () => loadSupport();
-  $('#btn-sup-send').onclick = async () => {
-    const se = $('#sup-error');
-    if (se) se.textContent = '';
-    try {
-      await api('support', 'POST', { subject: $('#sup-subject').value.trim(), text: $('#sup-text').value.trim() });
-      toast('Support request sent — check Settings for the answer');
-      loadSupport();
-    } catch (e) { if (se) se.textContent = e.message; }
+  pageBack(false);
+  box.onclick = null;
+  box.innerHTML = `
+    <div class="thread-head"><button id="btn-sup-back" class="ib" aria-label="Back">${ic('back', 22)}</button><div class="thread-t"><b>New request</b><small>We reply here in the app</small></div></div>
+    <div class="card">
+      <div class="field"><label>Topic</label><div class="chips" id="sup-topics">${SUP_TOPICS.map((t) => `<button class="chip2${t === topic ? ' on' : ''}" data-topic="${t}">${t}</button>`).join('')}</div></div>
+      <div class="field"><label for="sup-subject">Subject</label><input id="sup-subject" placeholder="Short summary" maxlength="120" value="${esc(topic ? topic + ': ' : '')}" /></div>
+      <div class="field"><label for="sup-text">Details</label><textarea id="sup-text" rows="5" placeholder="What happened, when, and any amounts involved" maxlength="1000"></textarea></div>
+      <div id="sup-error" class="error"></div>
+      <button id="btn-sup-send" class="btn primary u19">Send request</button>
+    </div>`;
+  const leave = () => { S.supNew = false; loadSupport(); renderSupportList(); };
+  $('#btn-sup-back').onclick = leave;
+  $('#sup-topics').onclick = (e) => {
+    const b = e.target.closest('[data-topic]');
+    if (!b) return;
+    box.querySelectorAll('[data-topic]').forEach((x) => x.classList.toggle('on', x === b));
+    const s = $('#sup-subject');
+    if (!s.value.trim() || SUP_TOPICS.some((t) => s.value === t + ': ')) s.value = b.dataset.topic + ': ';
+    s.focus();
   };
+  $('#btn-sup-send').onclick = async () => {
+    const se = $('#sup-error'); se.textContent = '';
+    const btn = $('#btn-sup-send'); btn.disabled = true;
+    try {
+      const r = await api('support', 'POST', { subject: $('#sup-subject').value.trim(), text: $('#sup-text').value.trim() });
+      toast('Request sent');
+      S.supNew = false; S.supFilter = 'open';
+      await loadSupport();
+      const t = S._sup?.tickets.find((x) => x.id === r.ticket?.id);
+      if (t) { S.supOpen = t.id; renderSupportThread(t, S._sup.isAdmin); } else renderSupportList();
+    } catch (e) { se.textContent = e.message; btn.disabled = false; }
+  };
+}
+
+function supportItems(t, isAdmin) {
+  return t.messages.map((m) => ({
+    t: m.t, who: m.by === 'admin' ? 'support' : t.username, label: m.by === 'admin' ? 'Support' : `@${t.username}`,
+    system: m.by === 'admin', text: m.text, mine: isAdmin ? m.by === 'admin' : m.by === 'user',
+  }));
 }
 
 function renderSupportThread(t, isAdmin) {
   const box = $('#support-box');
   if (!box) return;
-  setHtml(box, `
-    <button id="btn-sup-back" class="back-choice">← All requests</button>
-    <div class="row u51" ><b>${esc(t.subject)}</b><span class="badge ${t.status === 'open' ? 'pending' : ''}">${t.status}</span></div>
-    <div class="u12">${t.messages.map((m) => `
-      <div class="row u47" ><span>${m.by === 'admin' ? `${ic('phone')} <b>Support</b>` : `${ic('user')} <b>@${esc(t.username)}</b>`} <span class="muted u48" >${new Date(m.t).toLocaleString()}</span><br>${esc(m.text)}</span></div>`).join('<hr class="divider"/>')}</div>
-    ${t.status === 'closed' ? '<p class="sub muted u12" >This request is closed. Open a new one if you still need help.</p>' : `
-    <div class="field u12" ><input id="sup-reply" placeholder="Write a reply…" maxlength="1000" /></div>
-    <div class="row u35" >${isAdmin ? '<button id="btn-sup-close" class="btn small ghost">Close request</button>' : ''}<button id="btn-sup-reply" class="btn small primary">Reply</button></div>`}
-  `);
-  $('#btn-sup-back').onclick = () => loadSupport();
-  const replyBtn = $('#btn-sup-reply');
-  if (replyBtn) replyBtn.onclick = async () => {
+  pageBack(false);
+  supMarkSeen(t);
+  const closed = t.status === 'closed';
+  box.onclick = null;
+  box.innerHTML = `
+    <div class="thread-head">
+      <button id="btn-sup-back" class="ib" aria-label="Back to requests">${ic('back', 22)}</button>
+      <div class="thread-t"><b>${esc(t.subject)}</b><small>${isAdmin ? `@${esc(t.username)} · ` : ''}Opened ${esc(dayLabel(t.createdAt))}</small></div>
+      <span class="badge ${closed ? '' : 'pending'}">${closed ? 'Closed' : 'Open'}</span>
+    </div>
+    <div class="chat-card thread-card">
+      <div id="sup-msgs" class="chat-list"></div>
+      ${closed
+        ? '<div class="chat-closed">This request is closed. Open a new one if you still need help.<button id="btn-sup-again" class="btn small u12">+ New request</button></div>'
+        : `<div class="chat-bar"><input id="sup-reply" placeholder="Write a reply" maxlength="1000" autocomplete="off" enterkeyhint="send" /><button id="btn-sup-reply" class="send-btn" aria-label="Send">${ic('arrow-up', 20)}</button></div>`}
+    </div>
+    ${isAdmin && !closed ? '<button id="btn-sup-close" class="btn small ghost u9">Mark as resolved</button>' : ''}`;
+  stickyScroll($('#sup-msgs'), bubblesHtml(supportItems(t, isAdmin), { avatars: false }), true);
+  $('#btn-sup-back').onclick = () => { S.supOpen = null; loadSupport(); renderSupportList(); };
+  const again = $('#btn-sup-again');
+  if (again) again.onclick = () => { S.supNew = true; S.supOpen = null; renderSupportNew(); };
+  const input = $('#sup-reply');
+  const send = async () => {
+    const text = input.value.trim();
+    if (!text) return;
+    const btn = $('#btn-sup-reply'); btn.disabled = true;
     try {
-      await api(`support/${t.id}`, 'POST', { text: $('#sup-reply').value.trim() });
-      t.messages.push({ by: isAdmin ? 'admin' : 'user', text: $('#sup-reply').value.trim(), t: Date.now() });
-      renderSupportThread(t, isAdmin);
-      toast('Reply sent');
+      await api(`support/${t.id}`, 'POST', { text });
+      t.messages.push({ by: isAdmin ? 'admin' : 'user', text, t: Date.now() });
+      input.value = '';
+      stickyScroll($('#sup-msgs'), bubblesHtml(supportItems(t, isAdmin), { avatars: false }), true);
+      supMarkSeen(t);
     } catch (e) { toast(e.message, true); }
+    btn.disabled = false;
   };
+  if (input) { $('#btn-sup-reply').onclick = send; input.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(); }); }
   const closeBtn = $('#btn-sup-close');
   if (closeBtn) closeBtn.onclick = async () => {
-    try {
-      await api(`support/${t.id}/close`, 'POST', {});
-      toast('Support request closed');
-      loadSupport();
-    } catch (e) { toast(e.message, true); }
+    try { await api(`support/${t.id}/close`, 'POST', {}); toast('Marked as resolved'); S.supOpen = null; await loadSupport(); renderSupportList(); }
+    catch (e) { toast(e.message, true); }
   };
+}
+
+function updateSupportThread(t, isAdmin) {
+  const msgs = $('#sup-msgs');
+  const closedNow = t.status === 'closed';
+  const closedShown = !$('#sup-reply');
+  if (!msgs || closedNow !== closedShown) { renderSupportThread(t, isAdmin); return; }
+  stickyScroll(msgs, bubblesHtml(supportItems(t, isAdmin), { avatars: false }));
+  supMarkSeen(t);
 }
 
 function renderKycBox() {
@@ -3079,3 +3538,5 @@ async function boot() {
 }
 
 boot();
+
+;(function(){const t=document.getElementById('terms-text'); if(t) loadDoc('TERMS', TERMS_HTML, t);})();
