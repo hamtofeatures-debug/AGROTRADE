@@ -156,6 +156,59 @@ function totpUri(secretB32, label = 'AGROTRADE admin') {
   return `otpauth://totp/${encodeURIComponent(label)}?secret=${secretB32}&issuer=AGROTRADE&digits=6&period=30`;
 }
 
+// ---------------------------------------------------------------------------
+// Password strength + breached-password screening.
+// Returns null when the password is acceptable, or a human-readable reason.
+// Breach check uses the Have I Been Pwned k-anonymity range API: only the first
+// 5 characters of the SHA-1 hash ever leave the server, and any network problem
+// fails OPEN so registration is never blocked by an outage.
+// ---------------------------------------------------------------------------
+const COMMON_PASSWORDS = new Set([
+  '123456', '1234567', '12345678', '123456789', '1234567890', '12345', '1234', '123',
+  'password', 'password1', 'password123', 'passw0rd', 'passward', 'passwort',
+  'qwerty', 'qwerty123', 'qwertyuiop', 'qazwsx', '1q2w3e', '1q2w3e4r', '1qaz2wsx',
+  'abc123', 'abcd1234', 'abcdef', 'abcdefg', 'abcdefghijkl', '1234qwer', 'qwe123',
+  'letmein', 'welcome', 'welcome1', 'welcome123', 'admin', 'admin1', 'admin123',
+  'login', 'guest', 'root', 'master', 'monkey', 'dragon', 'football', 'baseball',
+  'iloveyou', 'princess', 'sunshine', 'shadow', 'master1', 'michael', 'jennifer',
+  'jordan', 'superman', 'batman', 'trustno1', 'freedom', 'whatever', 'starwars',
+  'summer', 'winter', 'spring', 'autumn', 'hunter', 'harvest', 'farmer', 'farm123',
+  'maize', 'beans', 'coffee', 'ricefarmer', 'uganda', 'kenya', 'kampala', 'nairobi',
+  'agrotrade', 'trade123', 'trading', 'money1', 'money123', 'cash123', 'shilling',
+  'asdfgh', 'zxcvbn', 'zxcvbnm', '0987654321', '987654321', '111111', '000000',
+  '121212', '123123', '654321', '696969', '112233', 'a123456', 'aa123456', '123qwe',
+]);
+
+function passwordProblemSync(password, { username } = {}) {
+  const pw = String(password || '');
+  if (pw.length < 8) return 'Password: at least 8 characters';
+  const low = pw.toLowerCase();
+  if (COMMON_PASSWORDS.has(low)) return 'That password is too common \u2014 choose something unique';
+  if (username && String(username).length >= 4 && low.includes(String(username).toLowerCase())) {
+    return 'Password must not contain your username';
+  }
+  if (!/[a-zA-Z]/.test(pw) || !/\d/.test(pw)) return 'Password must mix letters and numbers';
+  return null;
+}
+
+async function passwordProblem(password, { username } = {}) {
+  const sync = passwordProblemSync(password, { username });
+  if (sync) return sync;
+  // Breach screening over the k-anonymity range API (first 5 hash chars only).
+  try {
+    const sha1 = crypto.createHash('sha1').update(String(password)).digest('hex').toUpperCase();
+    const res = await fetch(`https://api.pwnedpasswords.com/range/${sha1.slice(0, 5)}`, { signal: AbortSignal.timeout(3000) });
+    if (res.ok) {
+      const suffix = sha1.slice(5);
+      for (const line of (await res.text()).split('\n')) {
+        const [hash] = line.trim().split(':');
+        if (hash === suffix) return 'That password has appeared in data breaches \u2014 choose a different one';
+      }
+    }
+  } catch (_) { /* fail-open: never block registration on a network problem */ }
+  return null;
+}
+
 module.exports = {
   WORDS,
   PHRASE_LENGTH,
@@ -171,4 +224,6 @@ module.exports = {
   totpAt,
   verifyTotp,
   totpUri,
+  passwordProblem,
+  passwordProblemSync,
 };
