@@ -579,7 +579,13 @@ console.log('re-login ok');
   const mm = mk.markets.find((x) => x.id === 'MAIZE-BEANS');
   if (!Array.isArray(mm.hourCandles) || !mm.hourCandles.length) throw new Error('hourCandles missing');
   if (!Array.isArray(mm.dayCandles) || !mm.dayCandles.length) throw new Error('dayCandles missing');
-  console.log('markets payload: hourCandles', mm.hourCandles.length, '+ dayCandles', mm.dayCandles.length, 'ok');
+  // trade screen: quote touch prices, day range and book depth must be published
+  for (const k of ['bidUgx', 'askUgx', 'dayHighUgx', 'dayLowUgx', 'depthUgx', 'impactK']) {
+    if (!(mm[k] > 0)) throw new Error(`markets payload missing ${k}`);
+  }
+  if (!(mm.bidUgx < mm.priceUgx && mm.priceUgx < mm.askUgx)) throw new Error('bid/ask must straddle the mid');
+  if (!(mm.dayLowUgx <= mm.dayHighUgx)) throw new Error('day range inverted');
+  console.log('markets payload: hourCandles', mm.hourCandles.length, '+ dayCandles', mm.dayCandles.length, '+ bid/ask/day-range/depth ok');
 }
 
 // ---- engine-level: protection settle, patient slices, swap guard (isolated state) ----

@@ -484,6 +484,7 @@ class Api {
       const markets = Object.values(s.markets).map((m) => {
         const price = this.engine.midUgx(m);
         const change24h = m.dayOpenUgx ? ((price - m.dayOpenUgx) / m.dayOpenUgx) * 100 : 0;
+        const halfSpread = ((m.effectiveSpreadBps || m.spreadBps) / 10_000) / 2;
         return {
           id: m.id,
           base: m.base,
@@ -493,6 +494,12 @@ class Api {
           referenceUgx: round(this.engine.referenceUgx(m), 2),
           referenceBandPct: REFERENCE_DRIFT_BAND_PCT,
           spreadBps: m.effectiveSpreadBps,
+          bidUgx: round(price * (1 - halfSpread), 2),
+          askUgx: round(price * (1 + halfSpread), 2),
+          dayHighUgx: round(m.dayHighUgx ?? price, 2),
+          dayLowUgx: round(m.dayLowUgx ?? price, 2),
+          depthUgx: m.depthUgx,
+          impactK: m.impactK,
           houseInventoryUgx: round(m.houseInvBase * m.thetaUgx, 0),
           change24h: round(change24h, 2),
           shock: this.engine.freshShock(m),
