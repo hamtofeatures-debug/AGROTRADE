@@ -35,14 +35,14 @@ if (!cfg.autoPrices || typeof cfg.autoPrices.enabled !== 'boolean') throw new Er
 console.log('config ok:', cfg.countries.length, 'countries,', Object.keys(cfg.timezones).length, 'timezones, autoPrices', cfg.autoPrices.enabled);
 
 // --- registration: country + location verification ---
-const reg = await j('/auth/register', 'POST', { username: 'joseph', email: 'joseph@example.com', password: 'harvest1234', country: 'UG', tz: 'Africa/Kampala' });
+const reg = await j('/auth/register', 'POST', { username: 'joseph', email: 'joseph@example.com', password: 'Plough-Market-77x', country: 'UG', tz: 'Africa/Kampala' });
 if (reg.error) throw new Error('register: ' + reg.error);
 if (!Array.isArray(reg.phrase) || reg.phrase.length !== 12) throw new Error('wallet phrase must have 12 words');
 if (!reg.walletId || reg.walletId !== 'wl_main') throw new Error('registration must create the Main wallet, got ' + JSON.stringify(reg.walletId));
 if (reg.currency !== 'UGX' || reg.locStatus !== 'verified') throw new Error('UG registration should be UGX + verified, got ' + reg.currency + '/' + reg.locStatus);
 const USER_PHRASE = reg.phrase;
 const USER_EMAIL = 'joseph@example.com';
-const USER_PASS = 'harvest1234';
+const USER_PASS = 'Plough-Market-77x';
 console.log('registered; Main wallet phrase issued once:', reg.phrase.join(' '), '... currency:', reg.currency, 'loc:', reg.locStatus, 'via', reg.locSource);
 
 // --- availability check: new users see "already registered" while typing ---
@@ -59,12 +59,12 @@ console.log('registered; Main wallet phrase issued once:', reg.phrase.join(' '),
 
 // location mismatch is blocked until overridden
 {
-  const mis = await j('/auth/register', 'POST', { username: 'mismatchuser', email: 'mismatch@example.com', password: 'harvest1234', country: 'UG', tz: 'America/New_York' });
+  const mis = await j('/auth/register', 'POST', { username: 'mismatchuser', email: 'mismatch@example.com', password: 'Plough-Market-77x', country: 'UG', tz: 'America/New_York' });
   if (!mis.detectedCode || mis.detectedCode !== 'US') throw new Error('mismatch should return detected country, got ' + JSON.stringify(mis));
-  const ov = await j('/auth/register', 'POST', { username: 'mismatchuser', email: 'mismatch@example.com', password: 'harvest1234', country: 'UG', tz: 'America/New_York', override: true });
+  const ov = await j('/auth/register', 'POST', { username: 'mismatchuser', email: 'mismatch@example.com', password: 'Plough-Market-77x', country: 'UG', tz: 'America/New_York', override: true });
   if (ov.error || ov.locStatus !== 'overridden') throw new Error('override registration failed: ' + JSON.stringify(ov));
   console.log('location mismatch blocked, then override allowed:', ov.currency, ov.locStatus);
-  const gps = await j('/auth/register', 'POST', { username: 'gpsuser', email: 'gps@example.com', password: 'harvest1234', country: 'KE', lat: -1.29, lon: 36.82, tz: 'Africa/Nairobi' });
+  const gps = await j('/auth/register', 'POST', { username: 'gpsuser', email: 'gps@example.com', password: 'Plough-Market-77x', country: 'KE', lat: -1.29, lon: 36.82, tz: 'Africa/Nairobi' });
   if (gps.error || gps.currency !== 'KES' || gps.locStatus !== 'verified') throw new Error('GPS-verified KES registration failed: ' + JSON.stringify(gps));
   console.log('GPS verification ok:', gps.currency, gps.locStatus, 'via', gps.locSource);
 }
@@ -80,7 +80,7 @@ console.log('email login + Main wallet ok');
 
 // duplicate email / bad credentials must fail
 {
-  const dup = await j('/auth/register', 'POST', { username: 'joseph2', email: USER_EMAIL, password: 'harvest1234', country: 'UG' });
+  const dup = await j('/auth/register', 'POST', { username: 'joseph2', email: USER_EMAIL, password: 'Plough-Market-77x', country: 'UG' });
   if (!dup.error || !/already has an account/.test(dup.error)) throw new Error('duplicate email must be blocked, got ' + JSON.stringify(dup));
   const badpw = await j('/auth/login', 'POST', { email: USER_EMAIL, password: 'wrong-password' });
   if (!badpw.error) throw new Error('wrong password must not log in');
@@ -125,9 +125,9 @@ console.log('market forced open for tests');
 
 // ---- KYC liveness: 3 failed attempts -> payment required -> fee resets attempts ----
 {
-  const reg2 = await j('/auth/register', 'POST', { username: 'kycfail', email: 'kycfail@example.com', password: 'harvest1234', country: 'UG', tz: 'Africa/Kampala' });
+  const reg2 = await j('/auth/register', 'POST', { username: 'kycfail', email: 'kycfail@example.com', password: 'Plough-Market-77x', country: 'UG', tz: 'Africa/Kampala' });
   if (reg2.error) throw new Error('kycfail register failed: ' + reg2.error);
-  const F = await loginEmail('kycfail@example.com', 'harvest1234');
+  const F = await loginEmail('kycfail@example.com', 'Plough-Market-77x');
   const dep = await j('/deposits', 'POST', { method: 'crypto', asset: 'USDT-BEP20', amountUsd: 10, txHash: '0x' + 'a'.repeat(63) + '1' }, F);
   if (dep.error) throw new Error('kycfail deposit failed: ' + dep.error);
   const dl = await j('/admin/deposits', 'GET', null, A);
@@ -175,9 +175,9 @@ console.log('deposit approved, balance =', (await j('/me', 'GET', null, T)).user
 
 // ---- transfer: phrase-confirmed user-to-user payout ----
 {
-  const reg3 = await j('/auth/register', 'POST', { username: 'receiver', email: 'receiver@example.com', password: 'harvest1234', country: 'UG', tz: 'Africa/Kampala' });
+  const reg3 = await j('/auth/register', 'POST', { username: 'receiver', email: 'receiver@example.com', password: 'Plough-Market-77x', country: 'UG', tz: 'Africa/Kampala' });
   if (reg3.error) throw new Error('receiver register failed: ' + reg3.error);
-  const R = await loginEmail('receiver@example.com', 'harvest1234');
+  const R = await loginEmail('receiver@example.com', 'Plough-Market-77x');
   const before = (await j('/me', 'GET', null, R)).user.balance;
   const ch = await j('/mywallets/wl_main/challenge', 'POST', {}, T);
   if (!ch.challengeId || !ch.positions) throw new Error('transfer challenge failed: ' + JSON.stringify(ch));
@@ -409,9 +409,9 @@ console.log('re-login ok');
 {
   const refCode = (await j('/me', 'GET', null, T)).user.refCode;
   const balBefore = (await j('/admin/watchtower', 'GET', null, A)).treasury.balanceUgx;
-  const reg2 = await j('/auth/register', 'POST', { username: 'friend', email: 'friend@example.com', password: 'harvest1234', country: 'UG', tz: 'Africa/Kampala', refCode });
+  const reg2 = await j('/auth/register', 'POST', { username: 'friend', email: 'friend@example.com', password: 'Plough-Market-77x', country: 'UG', tz: 'Africa/Kampala', refCode });
   if (reg2.error) throw new Error('referred register failed: ' + reg2.error);
-  const friendToken = await loginEmail('friend@example.com', 'harvest1234');
+  const friendToken = await loginEmail('friend@example.com', 'Plough-Market-77x');
   const fme = await j('/me', 'GET', null, friendToken);
   if (fme.user.balance !== 0) throw new Error('referral must not pay cash, referee balance ' + fme.user.balance);
   if (fme.user.xp !== 50) throw new Error('referee must earn 50 XP, got ' + fme.user.xp);
@@ -466,9 +466,9 @@ console.log('re-login ok');
   const w = await j('/wallets', 'GET', null, T);
   if (!w.assets?.some((a) => a.id === 'USDT-BEP20' && a.address)) throw new Error('wallets must expose BEP20 address');
   if (typeof w.usdUgx !== 'number') throw new Error('wallets must expose usdUgx');
-  const creg = await j('/auth/register', 'POST', { username: 'cryptouser', email: 'cryptouser@example.com', password: 'harvest1234', country: 'UG', tz: 'Africa/Kampala' });
+  const creg = await j('/auth/register', 'POST', { username: 'cryptouser', email: 'cryptouser@example.com', password: 'Plough-Market-77x', country: 'UG', tz: 'Africa/Kampala' });
   if (creg.error) throw new Error('cryptouser register failed: ' + creg.error);
-  const CT = await loginEmail('cryptouser@example.com', 'harvest1234');
+  const CT = await loginEmail('cryptouser@example.com', 'Plough-Market-77x');
   const balBefore = (await j('/me', 'GET', null, CT)).user.balance;
   const cd = await j('/deposits', 'POST', { method: 'crypto', asset: 'USDT-BEP20', amountUsd: 5, txHash: '0x' + 'd'.repeat(63) + '4' }, CT);
   if (cd.error) throw new Error('crypto deposit failed: ' + cd.error);

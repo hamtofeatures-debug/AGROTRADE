@@ -2,7 +2,7 @@
 
 const crypto = require('crypto');
 const { newId, round, now, newWalletAddress, REFERENCE_DRIFT_BAND_PCT, KYC_LIMITS_UGX, KYC_MAX_ATTEMPTS, KYC_RETRY_FEE_UGX, MAX_WALLETS, REFERRAL_XP, PAPER_START_UGX, HOUSE_EQUITY_FLOOR_PCT, PAYOUT_DAILY_CAP_UGX, TWO_ADMIN_DEPOSIT_UGX, SHOCK_MAX_PCT, SHOCK_CLOSE_LOSS_PCT } = require('./engine');
-const { generatePhrase, hashPhrase, verifyWord, hashPassword, verifyPassword, PHRASE_LENGTH, SAMPLE_SIZE, verifyTotp } = require('./auth');
+const { generatePhrase, hashPhrase, verifyWord, hashPassword, verifyPassword, PHRASE_LENGTH, SAMPLE_SIZE, verifyTotp, passwordProblem } = require('./auth');
 const countries = require('./countries');
 const { isValidAddress, ASSETS } = require('./chaincheck');
 
@@ -38,6 +38,7 @@ function publicUser(u) {
     locStatus: u.locStatus || 'unknown',
     locSource: u.locSource || 'none',
     phone: u.phone || '',
+    phoneVerified: !!u.phoneVerified,
     kycLevel: u.kycLevel || 0,
     kycStatus: u.kyc ? u.kyc.status : 'none',
     refCode: u.refCode || '',
@@ -295,7 +296,8 @@ class Api {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return this.bad('Enter a valid email address');
       if (Object.values(s.users).some((u) => u.email === email)) return this.bad('That email already has an account — log in instead');
       const password = String(body.password || '');
-      if (password.length < 8) return this.bad('Password: at least 8 characters');
+      const pwProblem = await passwordProblem(password, { username });
+      if (pwProblem) return this.bad(pwProblem);
       const loc = countries.resolveLocation(String(body.country || countries.DEFAULT_COUNTRY), {
         lat: body.lat,
         lon: body.lon,
@@ -532,6 +534,41 @@ class Api {
     if (method === 'POST' && path === '/api/profile' && me) {
       const r = this.engine.setPhone(me, body.phone);
       return r.error ? this.bad(r.error) : this.ok({ user: publicUser(me) });
+    }
+
+    // ----- B4: verify the profile phone with a 6-digit SMS code -----
+    if (method === 'POST' && path === '/api/profile/phone/verify-request' && me) {
+      if (!this.rateLimit(`phv:${me.id}`, 5, 3600_000)) return { status: 429, json: { error: 'Too many code requests \u2014 try again later' } };
+      const r = this.engine.requestPhoneVerify(me);
+      return r.error ? this.bad(r.error) : this.ok({ sent: true });
+    }
+    if (method === 'POST' && path === '/api/profile/phone/verify' && me) {
+      if (!this.rateLimit(`phc:${me.id}`, 10, 3600_000)) return { status: 429, json: { error: 'Too many attempts \u2014 try again later' } };
+      const r = this.engine.verifyPhone(me, body.code);
+      return r.error ? this.bad(r.error) : this.ok({ user: publicUser(me) });
+    }
+
+    // ----- B4: change password (signs out other devices, arms the 24h withdrawal hold) -----
+    if (method === 'POST' && path === '/api/auth/password' && me) {
+      if (!this.rateLimit(`pw:${me.id}`, 10, 3600_000)) return { status: 429, json: { error: 'Too many attempts \u2014 try again later' } };
+      if (me.demo) return this.bad('Demo accounts have no password \u2014 they live in practice mode');
+      const currentOk = await verifyPassword(String(body.currentPassword || ''), me.passwordSalt, me.passwordHash);
+      if (!currentOk) {
+        this.engine.audit('password_change_failed', me.username, this.ip(req));
+        return this.bad('Your current password is incorrect');
+      }
+      const problem = await passwordProblem(String(body.newPassword || ''), { username: me.username });
+      if (problem) return this.bad(problem);
+      if (body.newPassword !== body.confirmPassword) return this.bad('The two new passwords do not match');
+      me.passwordSalt = crypto.randomBytes(16).toString('hex');
+      me.passwordHash = await hashPassword(String(body.newPassword), me.passwordSalt);
+      me.credentialsChangedAt = now(); // arms the 24h withdrawal hold
+      const auth = (req.headers.authorization || '').replace('Bearer ', '');
+      this.engine.signOutAllSessions(me.id, hashToken(auth));
+      this.engine.audit('password_changed', me.username, this.ip(req));
+      this.engine.notifyUser(me, 'AGROTRADE: your password was changed and other devices were signed out. Not you? Contact support immediately.');
+      this.engine.save();
+      return this.ok({ user: publicUser(me), signedOutOthers: true });
     }
 
     // ----- KYC: submit ID for higher limits, admin approves -----

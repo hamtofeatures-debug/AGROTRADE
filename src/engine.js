@@ -1366,6 +1366,26 @@ class Engine {
   recordSession(token, userId, ua, ip) {
     this.state.sessions = this.state.sessions || {};
     this.state.sessions[token] = { userId, ua: String(ua || '').slice(0, 120), ip: String(ip || '').slice(0, 60), createdAt: now(), expiresAt: now() + SESSION_TTL_MS };
+    this.alertOnNewDevice(userId, ua, ip);
+  }
+
+  // B4: notify users the moment an unfamiliar device signs in (in-app + SMS).
+  // Demo accounts never trigger alerts; each user keeps at most 20 known devices.
+  alertOnNewDevice(userId, ua, ip) {
+    const u = this.state.users[userId];
+    if (!u || u.demo) return;
+    const key = `${String(ua || 'unknown device').slice(0, 120)}|${String(ip || '').slice(0, 60)}`;
+    u.knownDevices = u.knownDevices || {};
+    if (u.knownDevices[key]) {
+      u.knownDevices[key].lastSeen = now();
+      return;
+    }
+    u.knownDevices[key] = { firstSeen: now(), lastSeen: now(), ua: String(ua || '').slice(0, 120), ip: String(ip || '').slice(0, 60) };
+    const keys = Object.keys(u.knownDevices);
+    if (keys.length > 20) delete u.knownDevices[keys[0]];
+    const browser = String(ua || 'a device').replace(/\s*\([^)]*\)/g, '').trim().slice(0, 40) || 'a device';
+    this.notifyUser(u, `AGROTRADE: new device signed in to your account (${browser}, ${String(ip || 'unknown IP').slice(0, 30)}). Not you? Change your password and sign out all devices in Account > Security.`);
+    this.audit('signin_new_device', u.username, `${String(ip || '').slice(0, 60)} ${String(ua || '').slice(0, 80)}`);
   }
 
   listSessions(userId, currentToken) {
@@ -2002,7 +2022,39 @@ class Engine {
   setPhone(user, phone) {
     const p = String(phone || '').replace(/\s/g, '');
     if (p && !/^\+?\d{9,14}$/.test(p)) return { error: 'Enter a valid phone number with country code' };
+    const changed = (user.phone || '') !== p;
     user.phone = p || '';
+    if (changed) { user.phoneVerified = false; delete user.phoneVerify; }
+    this.save();
+    return { ok: true };
+  }
+
+  // B4: SMS verification codes for the profile phone. The code rides the normal
+  // SMS channel when Africa's Talking is configured, and is always mirrored to
+  // the in-app notification list so it still works without a provider.
+  requestPhoneVerify(user) {
+    if (user.demo) return { error: 'Demo accounts have no phone verification' };
+    if (!user.phone) return { error: 'Save a phone number first' };
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    user.phoneVerify = { code, expiresAt: now() + 10 * 60_000, attempts: 0 };
+    this.notifyUser(user, `AGROTRADE: your phone verification code is ${code}. It expires in 10 minutes.`);
+    this.audit('phone_code_sent', user.username);
+    this.save();
+    return { ok: true };
+  }
+
+  verifyPhone(user, code) {
+    const v = user.phoneVerify;
+    if (!v || now() > v.expiresAt) return { error: 'That code expired \u2014 request a new one' };
+    if (v.attempts >= 5) return { error: 'Too many wrong attempts \u2014 request a new code' };
+    v.attempts++;
+    if (String(code || '').trim() !== v.code) {
+      this.save();
+      return { error: 'Incorrect code \u2014 check the 6 digits we sent you' };
+    }
+    user.phoneVerified = true;
+    delete user.phoneVerify;
+    this.audit('phone_verified', user.username);
     this.save();
     return { ok: true };
   }

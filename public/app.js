@@ -1563,6 +1563,12 @@ function viewSettings(el, isUpdate) {
         <p class="sub">Also get alerts, deposit and withdrawal updates by SMS.</p>
         <div class="field" style="margin-top:8px"><label>Phone (with country code)</label><input id="profile-phone" inputmode="tel" placeholder="25677xxxxxxx" /></div>
         <button id="btn-save-phone" class="btn small primary">Save phone</button>
+        ${S.user?.phone && !S.user?.phoneVerified ? `
+        <div class="field" style="margin-top:10px"><label>Verify this phone \u2014 6-digit code</label><input id="phone-code" inputmode="numeric" maxlength="6" placeholder="123456" /></div>
+        <div class="row" style="gap:6px">
+          <button id="btn-phone-code" class="btn small ghost">Send code</button>
+          <button id="btn-phone-verify" class="btn small primary">Verify</button>
+        </div>` : S.user?.phoneVerified ? '<p class="sub green" style="margin-top:8px">Phone verified \u2014 SMS alerts active</p>' : ''}
       </div>`;
     } else if (view === 'referral') {
       body = `<div class="card">
@@ -1590,7 +1596,13 @@ function viewSettings(el, isUpdate) {
         <div id="adjust-list" class="muted" style="max-height:300px;overflow-y:auto">\u2026</div>
       </div>`;
     } else if (view === 'security') {
-      body = '<div class="card"><h3>Security \u2014 signed-in devices</h3><div id="sessions-box" class="muted">\u2026</div><button id="btn-signout-all" class="btn small ghost" style="margin-top:10px">Sign out all other devices</button></div>';
+      body = '<div class="card"><h3>Security \u2014 signed-in devices</h3><div id="sessions-box" class="muted">\u2026</div><button id="btn-signout-all" class="btn small ghost" style="margin-top:10px">Sign out all other devices</button></div>'
+        + (S.user?.demo ? '' : `<div class="card" style="margin-top:10px"><h3>Change password</h3>
+        <p class="sub">Changing your password signs out all other devices and holds withdrawals for 24 hours \u2014 a protection against stolen accounts.</p>
+        <div class="field"><label>Current password</label><input id="cp-current" type="password" autocomplete="current-password" /></div>
+        <div class="field"><label>New password</label><input id="cp-new" type="password" autocomplete="new-password" placeholder="8+ characters, letters and numbers" /></div>
+        <div class="field"><label>Repeat new password</label><input id="cp-new2" type="password" autocomplete="new-password" /></div>
+        <button id="btn-changepw" class="btn small primary">Change password</button></div>`);
     } else if (view === 'about') {
       body = `<div class="card"><h3>About AGROTRADE</h3>
         <p class="sub">AGROTRADE is a mobile-first, cash-settled price-trading venue for African agricultural commodities \u2014 maize, beans, coffee, rice and soybeans. No goods are delivered; you trade price movements only, against an automated market-making house, in your local currency.</p>
@@ -1618,6 +1630,20 @@ function viewSettings(el, isUpdate) {
     if (phoneInput && phoneInput.value === '' && S.user?.phone) phoneInput.value = S.user.phone;
     const sp = $('#btn-save-phone');
     if (sp) sp.onclick = savePhone;
+    const pcode = $('#btn-phone-code');
+    if (pcode) pcode.onclick = async () => {
+      try { await api('profile/phone/verify-request', 'POST', {}); toast('Verification code sent \u2014 check your SMS or notifications'); }
+      catch (e) { toast(e.message, true); }
+    };
+    const pverify = $('#btn-phone-verify');
+    if (pverify) pverify.onclick = async () => {
+      try {
+        await api('profile/phone/verify', 'POST', { code: $('#phone-code').value.trim() });
+        if (S.user) S.user.phoneVerified = true;
+        toast('Phone verified');
+        renderTab(currentRoute().tab, false);
+      } catch (e) { toast(e.message, true); }
+    };
     const nr = $('#btn-notif-read');
     if (nr) nr.onclick = async () => {
       try { await api('notifications/read', 'POST', {}); S.unreadNotif = 0; updateNotifBadge(); loadNotifications(); toast('All notifications marked as read'); }
@@ -1651,6 +1677,17 @@ function viewSettings(el, isUpdate) {
     btnSo.onclick = async () => {
       try { const r = await api('auth/sessions/signout-all', 'POST', {}); toast(`Signed out ${r.removed} other device(s)`); go('#/account/security'); }
       catch (e) { toast(e.message, true); }
+    };
+  }
+  const cp = $('#btn-changepw');
+  if (cp && !cp.dataset.wired) {
+    cp.dataset.wired = '1';
+    cp.onclick = async () => {
+      try {
+        await api('auth/password', 'POST', { currentPassword: $('#cp-current').value, newPassword: $('#cp-new').value, confirmPassword: $('#cp-new2').value });
+        toast('Password changed \u2014 other devices were signed out');
+        $('#cp-current').value = ''; $('#cp-new').value = ''; $('#cp-new2').value = '';
+      } catch (e) { toast(e.message, true); }
     };
   }
   const faq = $('#faq-box');
