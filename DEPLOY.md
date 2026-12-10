@@ -100,3 +100,36 @@ node scripts/verify-audit.mjs path/to/export.jsonl
 ```
 
 It exits non-zero and names the entry if anything was edited, deleted, or if the state was restored from an older copy (a fork). An attacker who rewrites the in-app log cannot fix the off-box copy.
+
+## Database tables (when `DATABASE_URL` is set)
+
+Besides the `agrotrade_state` snapshot, the server keeps real tables you can query, report on and back up independently:
+
+| Table / view | What it is |
+|---|---|
+| `agrotrade_audit` | Append-only, hash-chained audit trail. The database itself rejects `UPDATE`, `DELETE` and `TRUNCATE` on it. |
+| `agrotrade_ledger` | Every money movement (deposit, trade open/close, transfer, withdrawal, ...), kept forever. The app only keeps the last 200 per user in memory. Also append-only. |
+| `agrotrade_users` | Accounts: balance, locked margin, KYC level, country. No phrases, hashes, tokens or sessions are ever copied here. |
+| `agrotrade_deposits`, `agrotrade_withdrawals` | The money queues with their status. |
+| `agrotrade_ledger_by_type`, `agrotrade_flows_by_status`, `agrotrade_balance_summary` | Reporting views for reconciliation. |
+
+If these tables ever fail to write, trading continues and the writes are retried; the snapshot is unaffected.
+
+**Hardening tip:** the append-only triggers stop the application from rewriting history, but a database *owner* can still drop a trigger. In Neon, create a second role for day-to-day inspection and keep the owner credentials out of the app environment if you can.
+
+### Encrypted backups and restore
+
+With `AGRO_BACKUP_KEY` set, the daily backup in `agrotrade_backups` is AES-256-GCM encrypted (column `enc`, no readable copy). Without the key it cannot be restored, so store the key somewhere other than Render.
+
+```
+DATABASE_URL=... AGRO_BACKUP_KEY=... node scripts/restore-db-backup.mjs list
+DATABASE_URL=... AGRO_BACKUP_KEY=... node scripts/restore-db-backup.mjs export 2026-12-09 restored.json
+```
+
+The tool only writes a file (mode 0600); it never touches the live database. To roll back: stop the app, check the file, then `UPDATE agrotrade_state SET data = '<contents>'::jsonb WHERE id = 'main';`.
+
+### Verifying the audit trail straight from the database
+
+```
+DATABASE_URL=... node scripts/verify-audit.mjs --db
+```
