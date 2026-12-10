@@ -4,6 +4,8 @@ const crypto = require('crypto');
 const { hashPassword, verifyPassword, generatePhrase, hashPhrase } = require('./auth');
 
 const STATE_PATH = process.env.AGROTRADE_STATE || require('path').join(__dirname, '..', 'data', 'state.json');
+const AUDIT_FILE = process.env.AGRO_AUDIT_FILE || null;
+const BACKUP_KEY = process.env.AGRO_BACKUP_KEY || null;
 // Optional Postgres storage (e.g. Neon). When DATABASE_URL is set, the whole
 // state is loaded from and saved to a JSONB row there, so it survives deploys
 // on hosts with ephemeral disks. The local file keeps mirroring as a fallback.
@@ -474,16 +476,31 @@ class Engine {
   }
 
   // Daily backup rotation: one snapshot per day, keep the last 14.
+  // When AGRO_BACKUP_KEY is set, backups are written AES-256-GCM encrypted
+  // (file layout: 12-byte IV || 16-byte auth tag || ciphertext) so a stolen
+  // backup file alone reveals nothing about users or money. The key is the
+  // SHA-256 of the env value; losing the env value loses the backups, so the
+  // operator must store it in the secret manager.
   backupIfNeeded() {
     const fs = require('fs');
     const path = require('path');
+    const crypto = require('crypto');
     try {
       const dir = path.join(path.dirname(STATE_PATH), 'backups');
       fs.mkdirSync(dir, { recursive: true });
       const day = new Date().toISOString().slice(0, 10);
-      const target = path.join(dir, `state-${day}.json`);
+      const ext = BACKUP_KEY ? '.json.enc' : '.json';
+      const target = path.join(dir, `state-${day}${ext}`);
       if (!fs.existsSync(target)) {
-        fs.copyFileSync(STATE_PATH, target);
+        if (BACKUP_KEY) {
+          const key = crypto.createHash('sha256').update(BACKUP_KEY).digest();
+          const iv = crypto.randomBytes(12);
+          const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+          const data = Buffer.concat([cipher.update(fs.readFileSync(STATE_PATH)), cipher.final()]);
+          fs.writeFileSync(target, Buffer.concat([iv, data, cipher.getAuthTag()]));
+        } else {
+          fs.copyFileSync(STATE_PATH, target);
+        }
         const files = fs.readdirSync(dir).filter((f) => f.startsWith('state-')).sort();
         while (files.length > 14) fs.unlinkSync(path.join(dir, files.shift()));
       }
@@ -493,9 +510,21 @@ class Engine {
   }
 
   audit(action, actor, details = '') {
+    const entry = { t: now(), action, actor, details: String(details).slice(0, 200) };
     this.state.auditLog = this.state.auditLog || [];
-    this.state.auditLog.unshift({ t: now(), action, actor, details: String(details).slice(0, 200) });
+    this.state.auditLog.unshift(entry);
     if (this.state.auditLog.length > 500) this.state.auditLog.length = 500;
+    // Off-box mirrors: the in-state log can be rewritten by whoever holds the
+    // state, so security-relevant events also go to the platform log (Render
+    // log drain) and, when AGRO_AUDIT_FILE is set, to an append-only file.
+    try { console.log('[audit]', JSON.stringify(entry)); } catch (_) {}
+    if (AUDIT_FILE) {
+      try {
+        require('fs').appendFileSync(AUDIT_FILE, JSON.stringify(entry) + '\n');
+      } catch (e) {
+        console.error('[engine] audit file write failed:', e.message);
+      }
+    }
   }
 
   referenceUgx(m) {

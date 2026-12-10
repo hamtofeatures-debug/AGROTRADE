@@ -9,7 +9,7 @@ function setHtml(el, html) {
 const fmt = (n, dp = 0) => Number(n).toLocaleString('en-UG', { maximumFractionDigits: dp, minimumFractionDigits: dp });
 const fmtUgx = (n) => `${fmt(n)} UGX`;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const ic = (name, size = 13) => `<svg class="ic" style="width:${size}px;height:${size}px;vertical-align:-2px" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+const ic = (name, size = 13) => `<svg class="ic ic-s${size}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
 const S = {
   token: localStorage.getItem('agro_token') || null,
@@ -581,10 +581,10 @@ function viewMarkets(el, isUpdate) {
         <button class="chip2" data-mf="dn">Losers</button>
       </div>
       <div class="h2">Top movers \u2014 24h</div>
-      <div class="movers" id="movers-strip">${S.markets.length ? '' : '<div class="sk" style="width:150px;border-radius:16px"></div><div class="sk" style="width:150px;border-radius:16px"></div><div class="sk" style="width:150px;border-radius:16px"></div>'}</div>
+      <div class="movers" id="movers-strip">${S.markets.length ? '' : '<div class="sk u1" ></div><div class="sk u1" ></div><div class="sk u1" ></div>'}</div>
       <div class="h2">Watchlist</div>
       <div class="sec" id="market-list">${S.markets.length ? '' : '<div class="sk"></div><div class="sk"></div><div class="sk"></div><div class="sk"></div><div class="sk"></div>'}</div>
-      <div class="chips" style="margin-top:2px">
+      <div class="chips u2" >
         <button class="chip2" data-mk-nav="#/markets/leaderboard">${ic('trophy', 14)} Top traders</button>
         <button class="chip2" data-mk-nav="#/markets/alerts">${ic('bell', 14)} My price alerts</button>
       </div>
@@ -643,7 +643,7 @@ function viewLeaderboard(el, isUpdate) {
   if (!isUpdate || !el.dataset.tabMatch || el.dataset.mview !== 'lb') {
     el.dataset.tabMatch = '1';
     el.dataset.mview = 'lb';
-    el.innerHTML = '<div class="sec" id="leader-list"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div><p class="muted" style="font-size:12px;text-align:center">Ranked by total profit across closed trades.</p>';
+    el.innerHTML = '<div class="sec" id="leader-list"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div><p class="muted u3" >Ranked by total profit across closed trades.</p>';
   }
   const lb = $('#leader-list');
   if (lb && Date.now() - (S._lbAt || 0) > 10000) {
@@ -663,10 +663,10 @@ function viewAlerts(el, isUpdate) {
     el.dataset.mview = 'al';
     el.innerHTML = `
       <div class="sec" id="alerts-sec">
-        <div class="arow" style="cursor:default"><div class="g"><b>My price alerts</b><small>We notify you here when a price crosses your level.</small></div></div>
+        <div class="arow u4" ><div class="g"><b>My price alerts</b><small>We notify you here when a price crosses your level.</small></div></div>
         <div id="alerts-list"></div>
       </div>
-      <p class="muted" style="font-size:12px;text-align:center">To add an alert, open a market on the Markets tab and tap the ${ic('bell', 12)} button.</p>`;
+      <p class="muted u3" >To add an alert, open a market on the Markets tab and tap the ${ic('bell', 12)} button.</p>`;
   }
   const al = $('#alerts-list');
   if (al) {
@@ -699,21 +699,21 @@ function viewTrade(el, isUpdate) {
       <div class="card">
         <div class="row">
           <select id="pair-select"></select>
-          <div style="display:flex;gap:6px">
+          <div class="u5">
             <button id="btn-trade-alert" class="btn sm ghost" aria-label="Set a price alert">${ic('bell', 15)}</button>
             <button id="btn-go-swap" class="btn sm ghost">${ic('swap', 15)} Swap</button>
           </div>
         </div>
-        <div class="row" style="margin-top:10px;align-items:baseline">
-          <div><span id="trade-price" class="bold" style="font-size:28px">\u2013</span> <span class="muted">UGX</span></div>
+        <div class="row u6" >
+          <div><span id="trade-price" class="bold u7" >\u2013</span> <span class="muted">UGX</span></div>
           <div id="trade-chg"></div>
         </div>
-        <div id="trade-meta" class="muted" style="font-size:12px;margin-top:2px"></div>
-        <div class="seg" id="tf-seg" style="margin-top:10px">
+        <div id="trade-meta" class="muted u8" ></div>
+        <div class="seg u9" id="tf-seg" >
           <button data-tf="15M">15M</button><button data-tf="1H">1H</button><button data-tf="4H">4H</button><button data-tf="1D">1D</button><button data-tf="1W">1W</button><button data-tf="1M">1M</button><button data-ind="1" id="btn-ind">RSI/MACD</button>
         </div>
         <canvas id="main-chart" class="chart" width="900" height="360"></canvas>
-        <div class="muted" style="font-size:11px;margin-top:4px" id="chart-caption"></div>
+        <div class="muted u10"  id="chart-caption"></div>
       </div>
       <div class="card"><h3 id="pos-list-title">Open positions</h3><div id="pos-list"></div></div>
       <div class="card"><h3>Pending orders</h3><div id="order-list"></div></div>
@@ -776,11 +776,11 @@ function viewTrade(el, isUpdate) {
           <span><b>${p.side === 'long' ? ic('arrow-up') + ' LONG' : ic('arrow-down') + ' SHORT'}</b> ${esc(p.pair)}${p.tag === 'swap' ? '<span class="tag swap">swap</span>' : ''}${p.tag === 'paper' ? " <span class=\"muted\">${ic('flask')}</span>" : ''}</span>
           <span class="${pnl >= 0 ? 'green' : 'red'} bold">${pnl >= 0 ? '+' : ''}${fmt(pnl)} (${pct.toFixed(1)}%)</span>
         </div>
-        <div class="row muted" style="font-size:12px">
+        <div class="row muted u11" >
           <span>qty ${fmt(p.qtyBase, 2)} \u2022 entry ${fmt(p.entryUgx, 2)} UGX \u2022 ${p.leverage}x</span>
           <span>SL ${p.stopLoss ?? '\u2013'} / TP ${p.takeProfit ?? '\u2013'}</span>
         </div>
-        ${p.tag !== 'swap' ? `<button class="btn small primary" data-close="${p.id}" data-paper="${p.tag === 'paper' ? 1 : 0}" style="margin-top:8px">Close position</button>` : ''}
+        ${p.tag !== 'swap' ? `<button class="btn small primary u12" data-close="${p.id}" data-paper="${p.tag === 'paper' ? 1 : 0}" >Close position</button>` : ''}
       </div>`;
     }).join(''));
     posList.querySelectorAll('[data-close]').forEach((b) => {
@@ -1018,15 +1018,15 @@ function openOrderSheet(side) {
       <button class="chip2 ${S.orderType === 'market' ? 'on' : ''}" data-ot="market">Market</button>
       <button class="chip2 ${S.orderType === 'limit' ? 'on' : ''}" data-ot="limit">Limit</button>
     </div>
-    <div class="field"><label>Amount (${esc(cur())})</label><input class="in" id="os-amount" type="number" inputmode="numeric" placeholder="200000" /><div class="muted" style="font-size:12px;margin-top:4px;min-height:15px" id="os-amt-hint"></div></div>
+    <div class="field"><label>Amount (${esc(cur())})</label><input class="in" id="os-amount" type="number" inputmode="numeric" placeholder="200000" /><div class="muted u13"  id="os-amt-hint"></div></div>
     <div class="field"><label>Leverage \u2014 higher leverage means faster liquidation</label><div class="chips" id="os-lev">${[1, 2, 5, 10, 20, 50].map((l) => `<button class="chip2 ${l === lev ? 'on' : ''}" data-lev="${l}">${l}x</button>`).join('')}</div></div>
     <div class="field ${S.orderType === 'limit' ? '' : 'hidden'}" id="os-limit-field"><label>Limit price (UGX)</label><input class="in" id="os-limit" type="number" step="any" inputmode="decimal" placeholder="${fmt(m.priceUgx)}" /></div>
     <div class="field"><label>Take profit (UGX, optional)</label><input id="os-tp" type="number" step="any" inputmode="decimal" placeholder="optional" /></div>
     <div class="field"><label>Stop loss (UGX, optional)</label><input id="os-sl" type="number" step="any" inputmode="decimal" placeholder="optional" /></div>
     <div class="sum" id="os-sum"></div>
-    <p class="muted" style="font-size:12px;margin:8px 0 0">When the market is strongly one-sided, the house can adjust its quote by up to 2.5% in its favour \u2014 <a href="#/account/prices">How prices work</a></p>
+    <p class="muted u14" >When the market is strongly one-sided, the house can adjust its quote by up to 2.5% in its favour \u2014 <a href="#/account/prices">How prices work</a></p>
     <button id="os-submit" class="btn ${side === 'long' ? '' : 'sell'}"></button>
-    <button id="os-cancel" class="btn ghost" style="margin-top:8px">Cancel</button>
+    <button id="os-cancel" class="btn ghost u12" >Cancel</button>
   `);
   const sheet = $('#sheet');
   sheet.querySelectorAll('#os-ot .chip2').forEach((b) => {
@@ -1053,8 +1053,8 @@ function sheetReceipt(ok, line) {
   const m = S.markets.find((x) => x.id === S.selectedPair);
   openSheet(`
     ${ok ? '<div class="ok"><svg aria-hidden="true"><use href="#i-check"/></svg></div>' : ''}
-    <h2 style="text-align:center">${ok ? 'Confirmed' : 'Failed'}</h2>
-    <p class="muted" style="text-align:center;font-size:13px">${esc(line)}</p>
+    <h2 class="u15">${ok ? 'Confirmed' : 'Failed'}</h2>
+    <p class="muted u16" >${esc(line)}</p>
     <div class="sum">
       <div><span>Market</span><b>${m ? `${m.base} / ${m.quote}` : '\u2014'}</b></div>
       <div><span>Status</span><b class="green">Confirmed</b></div>
@@ -1121,12 +1121,12 @@ function viewSwap(el, isUpdate) {
       <div class="card">
         <h3>Simple Swap</h3>
         <p class="sub">One tap to exchange value. Turn UGX into commodity exposure instantly, or swap it back. Cash-settled, nothing is delivered.</p>
-        <div class="field" style="margin-top:12px"><label>Market</label><select id="swap-pair"></select></div>
-        <div class="field"><label id="swap-amt-label">You pay (UGX)</label><input id="swap-amount" type="number" inputmode="numeric" placeholder="50000" /><div class="muted" style="font-size:11px;margin-top:4px" id="swap-amt-hint"></div></div>
-        <div id="swap-quote" class="muted" style="font-size:12px;margin-top:6px"></div>
+        <div class="field u17" ><label>Market</label><select id="swap-pair"></select></div>
+        <div class="field"><label id="swap-amt-label">You pay (UGX)</label><input id="swap-amount" type="number" inputmode="numeric" placeholder="50000" /><div class="muted u10"  id="swap-amt-hint"></div></div>
+        <div id="swap-quote" class="muted u18" ></div>
         <div class="row">
-          <button id="btn-swap-buy" class="btn primary" style="margin-top:0">UGX → Commodity</button>
-          <button id="btn-swap-sell" class="btn ghost" style="margin-top:0">Commodity → UGX</button>
+          <button id="btn-swap-buy" class="btn primary u19" >UGX → Commodity</button>
+          <button id="btn-swap-sell" class="btn ghost u19" >Commodity → UGX</button>
         </div>
       </div>
       <div class="card"><h3>My commodity balances (swaps)</h3><div id="swap-holdings"></div></div>`;
@@ -1162,7 +1162,7 @@ function viewSwap(el, isUpdate) {
       const value = p.qtyBase * (mm ? mm.priceUgx : p.entryUgx);
       return `
       <div class="pos-row row">
-        <span><b>${fmt(p.qtyBase, 2)} ${p.pair.split('-')[0]}</b><br><span class="muted" style="font-size:12px">≈ ${fmt(value)} UGX</span></span>
+        <span><b>${fmt(p.qtyBase, 2)} ${p.pair.split('-')[0]}</b><br><span class="muted u11" >≈ ${fmt(value)} UGX</span></span>
         <button class="btn small ghost" data-swapback="${p.id}">Swap back → UGX</button>
       </div>`;
     }).join(''));
@@ -1231,12 +1231,12 @@ function viewEarn(el, isUpdate) {
       el.innerHTML = `
       <div class="tile-grid">
         <button class="tile" data-ev="liquidity">
-          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-drop"/></svg>
+          <svg class="ic u20"  aria-hidden="true"><use href="#i-drop"/></svg>
           <b>Liquidity</b>
           <span class="muted">Stake in pools &amp; vaults — earn trading fees</span>
         </button>
         <button class="tile" data-ev="protect">
-          <svg class="ic" style="margin:0" aria-hidden="true"><use href="#i-shield"/></svg>
+          <svg class="ic u20"  aria-hidden="true"><use href="#i-shield"/></svg>
           <b>Price protection</b>
           <span class="muted">Insure a floor or cap on any market</span>
         </button>
@@ -1246,7 +1246,7 @@ function viewEarn(el, isUpdate) {
       });
       return;
     }
-    el.innerHTML = `<button id="btn-earn-back" class="btn small ghost">← Back</button><div id="earn-sub" style="margin-top:10px"></div>`;
+    el.innerHTML = `<button id="btn-earn-back" class="btn small ghost">← Back</button><div id="earn-sub" class="u9"></div>`;
     $('#btn-earn-back').onclick = () => go('#/earn');
   }
   const sub = $('#earn-sub');
@@ -1289,10 +1289,10 @@ function renderLiquidityView(body, isUpdate) {
       const locked = p.myLockedUntil && Date.now() < p.myLockedUntil;
       return `
       <div class="pos-row">
-        <div class="row"><b>${p.pair}</b><span class="muted" style="font-size:12px">pool ${fmt(p.totalUgx)} UGX • fees accrued ${fmt(p.accruedUgx)}</span></div>
-        <div class="row muted" style="font-size:12px"><span>my stake ${fmt(p.mySharesUgx)} UGX (value ≈ ${fmt(p.myValueUgx)})${locked ? ` • <span class="red"><svg class="ic" style="width:12px;height:12px;vertical-align:-2px" aria-hidden="true"><use href="#i-lock"/></svg> locked until ${new Date(p.myLockedUntil).toLocaleDateString()}</span>` : ''}</span></div>
-        <div class="row" style="margin-top:8px">
-          <input id="lp-amt-${p.pair}" type="number" inputmode="numeric" placeholder="Amount ${cur()}" style="flex:2" />
+        <div class="row"><b>${p.pair}</b><span class="muted u11" >pool ${fmt(p.totalUgx)} UGX • fees accrued ${fmt(p.accruedUgx)}</span></div>
+        <div class="row muted u11" ><span>my stake ${fmt(p.mySharesUgx)} UGX (value ≈ ${fmt(p.myValueUgx)})${locked ? ` • <span class="red"><svg class="ic u21"  aria-hidden="true"><use href="#i-lock"/></svg> locked until ${new Date(p.myLockedUntil).toLocaleDateString()}</span>` : ''}</span></div>
+        <div class="row u12" >
+          <input id="lp-amt-${p.pair}" type="number" inputmode="numeric" placeholder="Amount ${cur()}" class="u22" />
           <button class="btn small primary" data-lp-add="${p.pair}">Add ${S.lpMonths}mo</button>
           <button class="btn small ghost" data-lp-remove="${p.pair}" ${locked ? 'disabled title="Stake is locked"' : ''}>Exit</button>
         </div>
@@ -1320,10 +1320,10 @@ function renderLiquidityView(body, isUpdate) {
     setHtml(el2, r.vaults.map((v) => `
       <div class="pos-row">
         <div class="row"><b>${esc(v.name)}</b><span class="muted">~${v.apyHint}% APY target</span></div>
-        <p class="muted" style="font-size:12px;margin-top:4px">${esc(v.desc)}</p>
-        <div class="row muted" style="font-size:12px"><span>TVL ${fmt(v.tvlUgx)} UGX</span><span>my stake ${fmt(v.myStakeUgx)} UGX</span></div>
-        <div class="row" style="margin-top:8px">
-          <input id="vault-amt-${v.id}" type="number" inputmode="numeric" placeholder="Amount ${cur()}" style="flex:2" />
+        <p class="muted u23" >${esc(v.desc)}</p>
+        <div class="row muted u11" ><span>TVL ${fmt(v.tvlUgx)} UGX</span><span>my stake ${fmt(v.myStakeUgx)} UGX</span></div>
+        <div class="row u12" >
+          <input id="vault-amt-${v.id}" type="number" inputmode="numeric" placeholder="Amount ${cur()}" class="u22" />
           <button class="btn small primary" data-vault-join="${v.id}">Join</button>
           ${v.myStakeUgx > 0 ? `<button class="btn small ghost" data-vault-leave="${v.id}">Leave</button>` : ''}
         </div>
@@ -1356,9 +1356,9 @@ function renderProtectView(body, isUpdate) {
         <h3>Price protection</h3>
         <p class="sub">Insure your price. A <b>floor</b> pays you if the market ends <b>below</b> your strike; a <b>cap</b> pays if it ends <b>above</b>. Settled automatically on the expiry day and paid from the Admin Treasury.</p>
         ${demo ? `<p class="risk-note">${ic('flask')} Demo account — protection needs real funds. Log out and create a real account.</p>` : ''}
-        <div class="field" style="margin-top:10px"><label>Market</label><select id="prot-pair"></select></div>
+        <div class="field u9" ><label>Market</label><select id="prot-pair"></select></div>
         <div class="field"><label>Type</label>
-          <div class="seg" id="prot-kind"><button data-pk="floor" class="active"><svg class="ic" style="width:14px;height:14px;vertical-align:-3px" aria-hidden="true"><use href="#i-shield"/></svg> Floor</button><button data-pk="cap"><svg class="ic" style="width:14px;height:14px;vertical-align:-3px" aria-hidden="true"><use href="#i-lock"/></svg> Cap</button></div>
+          <div class="seg" id="prot-kind"><button data-pk="floor" class="active"><svg class="ic u24"  aria-hidden="true"><use href="#i-shield"/></svg> Floor</button><button data-pk="cap"><svg class="ic u24"  aria-hidden="true"><use href="#i-lock"/></svg> Cap</button></div>
         </div>
         <div class="field"><label>Amount (UGX)</label><input id="prot-amt" type="number" inputmode="numeric" placeholder="500000" /></div>
         <div class="field"><label>Strike (% of today's price)</label><input id="prot-strike" type="number" inputmode="numeric" value="90" /></div>
@@ -1368,8 +1368,8 @@ function renderProtectView(body, isUpdate) {
         <div class="field"><label>Payout depth (max % of amount paid out)</label>
           <div class="seg" id="prot-depth"><button data-pd="10">10%</button><button data-pd="25" class="active">25%</button><button data-pd="50">50%</button></div>
         </div>
-        <div id="prot-quote" class="muted" style="font-size:12px;min-height:18px"></div>
-        <button id="btn-prot-buy" class="btn primary" style="margin-top:8px" ${demo ? 'disabled' : ''}>Buy protection</button>
+        <div id="prot-quote" class="muted u25" ></div>
+        <button id="btn-prot-buy" class="btn primary u12"  ${demo ? 'disabled' : ''}>Buy protection</button>
       </div>
       <div class="card"><h3>My protections</h3><div id="prot-list" class="muted">…</div></div>`;
   const sel = $('#prot-pair');
@@ -1468,7 +1468,7 @@ function refreshProtectList() {
     if (!r.protections.length) { setHtml(list, '<div class="empty">No protections yet</div>'); return; }
     setHtml(list, r.protections.map((p) => `
       <div class="row">
-        <span><b>${p.kind === 'floor' ? '<svg class="ic" style="width:14px;height:14px;vertical-align:-3px" aria-hidden="true"><use href="#i-shield"/></svg> Floor' : '<svg class="ic" style="width:14px;height:14px;vertical-align:-3px" aria-hidden="true"><use href="#i-lock"/></svg> Cap'} ${esc(p.marketId)}</b><br><span class="muted" style="font-size:12px">strike ${fmt(p.strikeUgx)} UGX • up to ${fmt(p.maxPayoutUgx)} UGX • ${p.months || Math.round((p.expiryAt - p.openedAt) / 86_400_000 / 30)} months • ends ${new Date(p.expiryAt).toLocaleDateString()}</span></span>
+        <span><b>${p.kind === 'floor' ? '<svg class="ic u24"  aria-hidden="true"><use href="#i-shield"/></svg> Floor' : '<svg class="ic u24"  aria-hidden="true"><use href="#i-lock"/></svg> Cap'} ${esc(p.marketId)}</b><br><span class="muted u11" >strike ${fmt(p.strikeUgx)} UGX • up to ${fmt(p.maxPayoutUgx)} UGX • ${p.months || Math.round((p.expiryAt - p.openedAt) / 86_400_000 / 30)} months • ends ${new Date(p.expiryAt).toLocaleDateString()}</span></span>
         <span class="badge ${p.status}">${p.status}${p.status === 'settled' && p.payoutUgx > 0 ? ` +${fmt(p.payoutUgx)}` : ''}</span>
       </div>`).join('<hr class="divider"/>'));
   }).catch(() => {});
@@ -1507,11 +1507,11 @@ function viewSettings(el, isUpdate) {
       const kycDone = kycStepsDone();
       const kycText = kycDone >= 3 ? 'Verified \u2014 higher limits active' : kycDone > 0 ? `${kycDone} of 3 steps done` : 'Not started \u2014 verify for higher limits';
       el.innerHTML = `
-      <div class="hero" style="display:flex;align-items:center;gap:14px">
-        <span class="asset-ic" style="width:48px;height:48px">${ic('user', 22)}</span>
-        <div style="flex:1;min-width:0">
-          <b style="font-size:17px">@${esc(u.username || '')}</b>
-          <div class="muted" style="font-size:12px">${esc(u.country || '')} \u2022 ${esc(u.currency || '')} \u2022 ${demo ? 'Practice account' : 'Real account'}</div>
+      <div class="hero u26" >
+        <span class="asset-ic u27" >${ic('user', 22)}</span>
+        <div class="u28">
+          <b class="u29">@${esc(u.username || '')}</b>
+          <div class="muted u11" >${esc(u.country || '')} \u2022 ${esc(u.currency || '')} \u2022 ${demo ? 'Practice account' : 'Real account'}</div>
         </div>
       </div>
       <div class="sec-h">Account &amp; security</div>
@@ -1535,7 +1535,7 @@ function viewSettings(el, isUpdate) {
       <div class="sec">
         <button class="arow danger" id="btn-logout">${ic('x', 20)}<div class="g"><b>Log out</b></div></button>
       </div>
-      <p class="muted" style="font-size:12px;text-align:center;margin:12px 0">AGROTRADE \u2022 cash-settled commodity price trading</p>`;
+      <p class="muted u30" >AGROTRADE \u2022 cash-settled commodity price trading</p>`;
       $('#btn-logout').onclick = logout;
       el.querySelectorAll('[data-sv]').forEach((b) => {
         b.onclick = () => go(`#/account/${b.dataset.sv}`);
@@ -1550,35 +1550,35 @@ function viewSettings(el, isUpdate) {
         ? `<div class="card"><h3>ID verification</h3><p class="sub">${ic('flask')} Demo account \u2014 verification is disabled. Log out and create a real account to verify your ID and unlock higher limits.</p></div>`
         : '<div class="card"><h3>Verify your ID \u2014 higher limits</h3><div id="kyc-box" class="muted">\u2026</div></div>';
     } else if (view === 'community') {
-      body = `<div class="card"><h3>${ic('chat')} Trading community</h3><p class="sub">Ask questions and share ideas with other traders.</p><div id="community-list" class="muted" style="max-height:380px;overflow-y:auto">\u2026</div>
-        <div class="row" style="margin-top:8px;gap:6px"><input id="chat-input" placeholder="Write a message\u2026" style="flex:1" maxlength="500" /><button id="btn-chat-send" class="btn small primary">Send</button></div>
+      body = `<div class="card"><h3>${ic('chat')} Trading community</h3><p class="sub">Ask questions and share ideas with other traders.</p><div id="community-list" class="muted u31" >\u2026</div>
+        <div class="row u32" ><input id="chat-input" placeholder="Write a message\u2026" class="u33" maxlength="500" /><button id="btn-chat-send" class="btn small primary">Send</button></div>
       </div>`;
     } else if (view === 'support') {
       body = `<div class="card"><h3>${ic('phone')} Support</h3><p class="sub">Create a support request \u2014 the operator answers you here in the app and closes it when resolved.</p><div id="support-box" class="muted">\u2026</div></div>
       <div class="card"><h3>Help &amp; support</h3><div id="faq-box"></div></div>`;
     } else if (view === 'notifications') {
-      body = `<div class="card"><h3>Notifications</h3><p class="sub">Deposits, withdrawals, transfers, price alerts and market events \u2014 all in one place.</p><div id="notif-list" class="muted" style="max-height:340px;overflow-y:auto">\u2026</div><button id="btn-notif-read" class="btn small ghost" style="margin-top:8px">Mark all as read</button></div>
-      <div class="card" style="margin-top:10px">
+      body = `<div class="card"><h3>Notifications</h3><p class="sub">Deposits, withdrawals, transfers, price alerts and market events \u2014 all in one place.</p><div id="notif-list" class="muted u34" >\u2026</div><button id="btn-notif-read" class="btn small ghost u12" >Mark all as read</button></div>
+      <div class="card u9" >
         <h3>SMS notifications</h3>
         <p class="sub">Also get alerts, deposit and withdrawal updates by SMS.</p>
-        <div class="field" style="margin-top:8px"><label>Phone (with country code)</label><input id="profile-phone" inputmode="tel" placeholder="25677xxxxxxx" /></div>
+        <div class="field u12" ><label>Phone (with country code)</label><input id="profile-phone" inputmode="tel" placeholder="25677xxxxxxx" /></div>
         <button id="btn-save-phone" class="btn small primary">Save phone</button>
         ${S.user?.phone && !S.user?.phoneVerified ? `
-        <div class="field" style="margin-top:10px"><label>Verify this phone \u2014 6-digit code</label><input id="phone-code" inputmode="numeric" maxlength="6" placeholder="123456" /></div>
-        <div class="row" style="gap:6px">
+        <div class="field u9" ><label>Verify this phone \u2014 6-digit code</label><input id="phone-code" inputmode="numeric" maxlength="6" placeholder="123456" /></div>
+        <div class="row u35" >
           <button id="btn-phone-code" class="btn small ghost">Send code</button>
           <button id="btn-phone-verify" class="btn small primary">Verify</button>
-        </div>` : S.user?.phoneVerified ? '<p class="sub green" style="margin-top:8px">Phone verified \u2014 SMS alerts active</p>' : ''}
+        </div>` : S.user?.phoneVerified ? '<p class="sub green u12" >Phone verified \u2014 SMS alerts active</p>' : ''}
       </div>`;
     } else if (view === 'referral') {
       body = `<div class="card">
         <h3>${ic('gift')} Invite &amp; earn XP</h3>
         <p class="sub">Share your code. When a friend signs up with it, you earn <b>+100 XP</b> and they start with <b>+50 XP</b>. Invites pay points, never cash \u2014 points unlock rewards.</p>
-        <div class="row"><span>Your code</span><b id="ref-code" style="font-size:16px;letter-spacing:1px">\u2026</b></div>
-        <div class="row muted" style="font-size:12px"><span>Share link</span><code id="ref-link" style="font-size:11px;word-break:break-all">\u2026</code></div>
+        <div class="row"><span>Your code</span><b id="ref-code" class="u36">\u2026</b></div>
+        <div class="row muted u11" ><span>Share link</span><code id="ref-link" class="u37">\u2026</code></div>
         <div class="row"><span>XP points</span><b class="green" id="ref-xp">\u2026</b></div>
         <div class="row"><span>Friends invited</span><b id="ref-count">\u2026</b></div>
-        <button id="btn-share-ref" class="btn small ghost" style="margin-top:8px">Share invite</button>
+        <button id="btn-share-ref" class="btn small ghost u12" >Share invite</button>
       </div>
       <div class="card">
         <h3>${ic('trophy')} XP leaderboard</h3>
@@ -1587,17 +1587,17 @@ function viewSettings(el, isUpdate) {
       <div class="card">
         <h3>${ic('layers')} NFT rewards \u2014 coming soon</h3>
         <p class="sub">Soon you will redeem your XP points for limited AGROTRADE NFTs, displayed in the market. Points never expire \u2014 keep collecting.</p>
-        <button class="btn small ghost" disabled style="margin-top:4px">Redeem points \u2014 coming soon</button>
+        <button class="btn small ghost u38" disabled >Redeem points \u2014 coming soon</button>
       </div>`;
     } else if (view === 'prices') {
       body = `<div class="card"><h3>${ic('bolt')} How prices work</h3>
         <p class="sub">Prices move only through supply and demand: when more traders buy, the price rises; when more sell, it falls. Every trade is against the house, which quotes both sides and keeps the market liquid.</p>
         <p class="sub"><b>House price adjustments.</b> When the market is strongly one-sided, the house can adjust its quote by up to <b>2.5%</b> \u2014 always in the house's favour, never against it \u2014 and positions that have lost <b>10% or more</b> of their margin can be closed at the adjusted price. Adjustments ride the normal price rule, are capped, and every one is published below as it happens.</p>
-        <div id="adjust-list" class="muted" style="max-height:300px;overflow-y:auto">\u2026</div>
+        <div id="adjust-list" class="muted u39" >\u2026</div>
       </div>`;
     } else if (view === 'security') {
-      body = '<div class="card"><h3>Security \u2014 signed-in devices</h3><div id="sessions-box" class="muted">\u2026</div><button id="btn-signout-all" class="btn small ghost" style="margin-top:10px">Sign out all other devices</button></div>'
-        + (S.user?.demo ? '' : `<div class="card" style="margin-top:10px"><h3>Change password</h3>
+      body = '<div class="card"><h3>Security \u2014 signed-in devices</h3><div id="sessions-box" class="muted">\u2026</div><button id="btn-signout-all" class="btn small ghost u9" >Sign out all other devices</button></div>'
+        + (S.user?.demo ? '' : `<div class="card u9" ><h3>Change password</h3>
         <p class="sub">Changing your password signs out all other devices and holds withdrawals for 24 hours \u2014 a protection against stolen accounts.</p>
         <div class="field"><label>Current password</label><input id="cp-current" type="password" autocomplete="current-password" /></div>
         <div class="field"><label>New password</label><input id="cp-new" type="password" autocomplete="new-password" placeholder="8+ characters, letters and numbers" /></div>
@@ -1606,8 +1606,8 @@ function viewSettings(el, isUpdate) {
     } else if (view === 'about') {
       body = `<div class="card"><h3>About AGROTRADE</h3>
         <p class="sub">AGROTRADE is a mobile-first, cash-settled price-trading venue for African agricultural commodities \u2014 maize, beans, coffee, rice and soybeans. No goods are delivered; you trade price movements only, against an automated market-making house, in your local currency.</p>
-        <p class="muted" style="font-size:11px">Market hours: Monday 00:00 \u2192 Saturday 00:00 (East Africa Time). Support: open a ticket in the Support tile.</p>
-        <p class="muted" style="font-size:12px">build ${esc(((document.querySelector('script[src*="app.js"]') || {}).src || '').split('?')[1] || 'dev')}</p>
+        <p class="muted u40" >Market hours: Monday 00:00 \u2192 Saturday 00:00 (East Africa Time). Support: open a ticket in the Support tile.</p>
+        <p class="muted u11" >build ${esc(((document.querySelector('script[src*="app.js"]') || {}).src || '').split('?')[1] || 'dev')}</p>
       </div>`;
     }
     el.innerHTML = `<button id="btn-settings-back" class="btn small ghost">\u2190 Back</button>${body}`;
@@ -1666,7 +1666,7 @@ function viewSettings(el, isUpdate) {
       const bx = $('#sessions-box');
       if (!bx) return;
       setHtml(bx, r.sessions.map((s) => `
-        <div class="row" style="font-size:12px">
+        <div class="row u11" >
           <span>${esc(String(s.ua || 'device').slice(0, 44))}<br><span class="muted">${esc(s.ip || 'unknown IP')} \u2022 ${new Date(s.createdAt).toLocaleString()}${s.current ? ' \u2022 <b class="green">this device</b>' : ''}</span></span>
         </div>`).join('<hr class="divider"/>'));
     }).catch(() => { sessBox.textContent = '\u2014'; });
@@ -1693,7 +1693,7 @@ function viewSettings(el, isUpdate) {
   const faq = $('#faq-box');
   if (faq && !faq.dataset.wired) {
     faq.dataset.wired = '1';
-    faq.innerHTML = FAQ_ITEMS.map((f) => `<div style="margin-bottom:10px"><b style="font-size:13px">${f[0]}</b><div class="muted" style="font-size:12px;margin-top:2px">${f[1]}</div></div>`).join('');
+    faq.innerHTML = FAQ_ITEMS.map((f) => `<div class="u41"><b class="u42">${f[0]}</b><div class="muted u8" >${f[1]}</div></div>`).join('');
   }
 }
 
@@ -1709,7 +1709,7 @@ function viewWallet(el, isUpdate) {
       <div class="card">
         <h3>Practice balance</h3>
         <div class="stat-grid"><div class="stat"><div class="v">${fmt(S.user?.paper?.balance || 0)} UGX</div><div class="k">paper money</div></div><div class="stat"><div class="v">${(S.user?.paper?.positions || []).length}</div><div class="k">practice positions</div></div></div>
-        <p class="sub" style="margin-top:8px">Your demo trades and PnL are saved \u2014 come back any time with the same nickname.</p>
+        <p class="sub u12" >Your demo trades and PnL are saved \u2014 come back any time with the same nickname.</p>
       </div>
       <div class="card"><h3>My performance</h3><div id="perf-box" class="muted">\u2026</div></div>
       <div class="card"><h3>Portfolio allocation</h3><div id="alloc-box" class="muted">\u2026</div></div>
@@ -1717,7 +1717,7 @@ function viewWallet(el, isUpdate) {
     } else if (view === 'root') {
       el.innerHTML = `
       <div class="bank-card" id="bank-card">
-        <div class="row" style="justify-content:space-between;align-items:flex-start">
+        <div class="row u43" >
           <div class="emv-chip" aria-hidden="true"></div>
           <span class="bank-card-brand">AGROTRADE</span>
         </div>
@@ -1736,8 +1736,8 @@ function viewWallet(el, isUpdate) {
         <button class="act" data-wv="withdraw"><svg aria-hidden="true"><use href="#i-withdraw"/></svg>Withdraw</button>
         <button class="act" data-wv="swap"><svg aria-hidden="true"><use href="#i-swap"/></svg>Swap</button>
       </div>
-      <div id="pending-deps" style="margin-top:10px"></div>
-      <div class="card" style="margin-top:10px">
+      <div id="pending-deps" class="u9"></div>
+      <div class="card u9" >
         <h3>Assets</h3>
         <div id="assets-box" class="muted">\u2026</div>
       </div>
@@ -1768,7 +1768,7 @@ function viewWallet(el, isUpdate) {
         <div class="card">
           <h3>Add funds</h3>
           <p class="sub">Choose how you want to deposit.</p>
-          <div class="tile-grid" style="margin-top:10px">
+          <div class="tile-grid u9" >
             <button class="tile" data-dep="internal">
               <b>In-app deposit</b>
               <span class="muted">Receive from another AGROTRADE user \u2014 share your wallet address or QR</span>
@@ -1784,14 +1784,14 @@ function viewWallet(el, isUpdate) {
         <div class="card">
           <h3>Deposit from an external exchange</h3>
           <p class="sub">Send USDT from Binance, OKX or any wallet to one of the addresses below, then paste the transaction hash (TxID). The watcher verifies it on the blockchain and your account is credited automatically.</p>
-          <div id="dep-addr-list" style="margin-top:10px"></div>
-          <div class="muted" id="dep-limit-note" style="font-size:11px;margin-top:8px"></div>
-          <div class="field" style="margin-top:10px"><label>Which network did you send on?</label><div class="seg" id="dep-asset-seg"></div></div>
+          <div id="dep-addr-list" class="u9"></div>
+          <div class="muted u44" id="dep-limit-note" ></div>
+          <div class="field u9" ><label>Which network did you send on?</label><div class="seg" id="dep-asset-seg"></div></div>
           <div class="field"><label>Amount you sent (USD)</label><input id="dep-usd" type="number" step="any" inputmode="decimal" placeholder="50" /></div>
-          <div class="field"><label>Transaction hash (TxID)</label><input id="dep-hash" placeholder="paste the full TxID" /><div class="muted" style="font-size:11px;margin-top:4px">Transfers inside an exchange (by UID or Pay ID) have no TxID \u2014 withdraw on-chain first, then submit the on-chain hash.</div></div>
-          <div class="muted" id="dep-crypto-note" style="font-size:11px"></div>
+          <div class="field"><label>Transaction hash (TxID)</label><input id="dep-hash" placeholder="paste the full TxID" /><div class="muted u10" >Transfers inside an exchange (by UID or Pay ID) have no TxID \u2014 withdraw on-chain first, then submit the on-chain hash.</div></div>
+          <div class="muted u40" id="dep-crypto-note" ></div>
           <button id="btn-deposit" class="btn primary">Submit deposit</button>
-          <div id="my-deposits" style="margin-top:10px"></div>
+          <div id="my-deposits" class="u9"></div>
         </div>`;
       } else if (view === 'receive') {
         const w0 = (S.user?.wallets || [])[0] || {};
@@ -1799,7 +1799,7 @@ function viewWallet(el, isUpdate) {
         <div class="card">
           <h3>Receive money</h3>
           <p class="sub">Share your AGROTRADE wallet address with another user \u2014 they tap Send, enter this address and the amount, and the money lands in your wallet instantly.</p>
-          <div class="field" style="margin-top:10px"><label>Your AGROTRADE wallet address</label><div class="row"><code id="agt-addr" style="font-size:13px;letter-spacing:1px;flex:1">${esc(w0.address || '\u2014')}</code><button id="btn-copy-agt" class="btn small ghost">Copy</button></div></div>
+          <div class="field u9" ><label>Your AGROTRADE wallet address</label><div class="row"><code id="agt-addr" class="u45">${esc(w0.address || '\u2014')}</code><button id="btn-copy-agt" class="btn small ghost">Copy</button></div></div>
           <div class="field"><label>Scan the QR from another AGROTRADE phone</label><div id="agt-qr" class="qr-box"></div></div>
         </div>`;
       } else if (view === 'withdraw') {
@@ -1807,19 +1807,19 @@ function viewWallet(el, isUpdate) {
         <div class="card">
           <h3>Withdraw</h3>
           <p class="sub">For your security, sending money is confirmed with words from your secret phrase. The operator then pays your USDT on-chain from the Admin Treasury.</p>
-          <div class="field" style="margin-top:10px"><label>Asset</label><div class="seg" id="wd-asset-seg"></div></div>
-          <div class="field"><label>Your wallet address (must match the network)</label><input id="wd-addr" placeholder="paste your address" style="font-size:12px" /></div>
-          <div class="field"><label>Amount (USD)</label><input id="wd-usd" type="number" step="any" inputmode="decimal" placeholder="50" /><div class="muted" style="font-size:11px;margin-top:4px" id="wd-crypto-note"></div></div>
+          <div class="field u9" ><label>Asset</label><div class="seg" id="wd-asset-seg"></div></div>
+          <div class="field"><label>Your wallet address (must match the network)</label><input id="wd-addr" placeholder="paste your address" class="u11" /></div>
+          <div class="field"><label>Amount (USD)</label><input id="wd-usd" type="number" step="any" inputmode="decimal" placeholder="50" /><div class="muted u10"  id="wd-crypto-note"></div></div>
           <button id="btn-withdraw-crypto" class="btn ghost">Continue \u2014 verify with phrase</button>
           <div id="wd-confirm" class="hidden"></div>
-          <div id="my-withdrawals" style="margin-top:10px"></div>
+          <div id="my-withdrawals" class="u9"></div>
         </div>`;
       } else if (view === 'send' && S.sendMode !== 'app') {
         body = `
         <div class="card">
           <h3>Send funds</h3>
           <p class="sub">Choose where the money should go.</p>
-          <div class="tile-grid" style="margin-top:10px">
+          <div class="tile-grid u9" >
             <button class="tile" data-send="app">
               <b>In-app send</b>
               <span class="muted">Send money to another AGROTRADE user by username, email or AGT address</span>
@@ -1835,8 +1835,8 @@ function viewWallet(el, isUpdate) {
         <div class="card">
           <h3>Send to another user</h3>
           <p class="sub">Send money instantly to any AGROTRADE account \u2014 confirmed with words from your connected wallet's phrase.</p>
-          <div class="field" style="margin-top:10px"><label>Recipient username, email or AGT address</label><input id="tr-to" placeholder="@username, their email or AGT\u2026" autocapitalize="none" /></div>
-          <div class="field"><label>Amount (${esc(S.user?.currency || 'UGX')})</label><input id="tr-amount" type="number" step="any" inputmode="decimal" placeholder="5000" /><div class="muted" style="font-size:11px;margin-top:4px" id="tr-note"></div></div>
+          <div class="field u9" ><label>Recipient username, email or AGT address</label><input id="tr-to" placeholder="@username, their email or AGT\u2026" autocapitalize="none" /></div>
+          <div class="field"><label>Amount (${esc(S.user?.currency || 'UGX')})</label><input id="tr-amount" type="number" step="any" inputmode="decimal" placeholder="5000" /><div class="muted u10"  id="tr-note"></div></div>
           <button id="btn-transfer" class="btn ghost">Continue \u2014 verify with phrase</button>
           <div id="tr-confirm" class="hidden"></div>
         </div>`;
@@ -1868,7 +1868,7 @@ function viewWallet(el, isUpdate) {
           qr.addData(agtAddr);
           qr.make();
           aq.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2 });
-        } catch (_) { aq.innerHTML = '<span class="muted" style="font-size:11px">QR unavailable \u2014 share the address instead</span>'; }
+        } catch (_) { aq.innerHTML = '<span class="muted u40" >QR unavailable \u2014 share the address instead</span>'; }
       }
       if (view === 'deposit') { renderExternalAddresses(); loadCryptoAssets(); }
       if (view === 'withdraw') loadWdCryptoAssets();
@@ -1881,8 +1881,8 @@ function viewWallet(el, isUpdate) {
     const ab = $('#assets-box');
     if (ab) {
       const cash = S.user?.balance || 0;
-      const rows = [`<div class="asset-row"><span class="asset-ic cash">\u20a6</span><span class="asset-name"><b>Cash</b><br><span class="muted" style="font-size:11px">UGX \u2022 trading balance</span></span><span class="asset-amt"><b>${fmt(cash)}</b> ${esc(S.user?.currency || 'UGX')}</span></div>`];
-      (S.cryptoAssets || []).forEach((a) => rows.push(`<div class="asset-row"><span class="asset-ic">\u20bf</span><span class="asset-name"><b>USDT ${esc(a.network.split(' ')[0] || a.id.replace('USDT-', ''))}</b><br><span class="muted" style="font-size:11px">${esc(a.network)}</span></span></div>`));
+      const rows = [`<div class="asset-row"><span class="asset-ic cash">\u20a6</span><span class="asset-name"><b>Cash</b><br><span class="muted u40" >UGX \u2022 trading balance</span></span><span class="asset-amt"><b>${fmt(cash)}</b> ${esc(S.user?.currency || 'UGX')}</span></div>`];
+      (S.cryptoAssets || []).forEach((a) => rows.push(`<div class="asset-row"><span class="asset-ic">\u20bf</span><span class="asset-name"><b>USDT ${esc(a.network.split(' ')[0] || a.id.replace('USDT-', ''))}</b><br><span class="muted u40" >${esc(a.network)}</span></span></div>`));
       setHtml(ab, rows.join('') || '<div class="empty">Loading assets\u2026</div>');
     }
     const w0 = (S.user?.wallets || [])[0];
@@ -1932,10 +1932,13 @@ function viewWallet(el, isUpdate) {
         return seg;
       }).join('');
       setHtml(alloc, `
-        <div class="row" style="align-items:center;gap:14px">
-          <svg width="120" height="120" viewBox="0 0 120 120" style="flex:none">${segs}</svg>
-          <div style="flex:1;font-size:13px">${parts.map((x) => `<div class="row"><span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${x.color};margin-right:6px"></span>${esc(x.label)}</span><span>${((x.value / total) * 100).toFixed(1)}% \u2022 ${fmt(x.value)}</span></div>`).join('')}</div>
+        <div class="row alloc-row">
+          <svg width="120" height="120" viewBox="0 0 120 120" class="alloc-svg">${segs}</svg>
+          <div class="alloc-legend">${parts.map((x) => `<div class="row"><span><span class="lg-chip" data-c="${x.color}"></span>${esc(x.label)}</span><span>${((x.value / total) * 100).toFixed(1)}% \u2022 ${fmt(x.value)}</span></div>`).join('')}</div>
         </div>`);
+      // Colors are applied via CSSOM (not inline style attributes) so the
+      // strict CSP (style-src 'self') holds.
+      alloc.querySelectorAll('.lg-chip').forEach((el) => { el.style.background = el.dataset.c || 'var(--muted)'; });
     }
   }
   const tx = $('#tx-list');
@@ -1965,7 +1968,7 @@ function viewWallet(el, isUpdate) {
       </div>`;
         }).join('');
       }
-      setHtml(tx, `<div class="sec" style="margin-bottom:0">${rows}</div>`);
+      setHtml(tx, `<div class="sec u46" >${rows}</div>`);
       tx.querySelectorAll('[data-txi]').forEach((row) => {
         row.onclick = () => txReceipt(txs[Number(row.dataset.txi)]);
       });
@@ -1975,7 +1978,7 @@ function viewWallet(el, isUpdate) {
   if (deps) {
     api('deposits').then((r) => {
       setHtml(deps, r.deposits.slice(0, 5).map((d) => `
-        <div class="row" style="font-size:13px">
+        <div class="row u42" >
           <span>${money(d.amount)} \u2022 ${esc(assetNetwork(d.asset))} \u2022 <code>${esc(d.txId)}</code></span>
           <span class="badge ${d.status}">${d.status}</span>
         </div>`).join(''));
@@ -1985,8 +1988,8 @@ function viewWallet(el, isUpdate) {
   if (wds) {
     api('withdrawals').then((r) => {
       setHtml(wds, r.withdrawals.slice(0, 5).map((w) => `
-        <div class="row" style="font-size:13px">
-          <span>${w.method === 'crypto' ? `\u20bf ${w.asset} ($${w.amountUsd}) \u2192 <code style="font-size:11px">${esc(String(w.address).slice(0, 12))}\u2026</code>${w.txId ? ` <a class="link" href="${esc(w.explorer || '#')}" target="_blank" rel="noopener">tx \u2197</a>` : ''}` : `${money(w.amount)} \u2192 ${esc(w.phone)}`}</span>
+        <div class="row u42" >
+          <span>${w.method === 'crypto' ? `\u20bf ${w.asset} ($${w.amountUsd}) \u2192 <code class="u40">${esc(String(w.address).slice(0, 12))}\u2026</code>${w.txId ? ` <a class="link" href="${esc(w.explorer || '#')}" target="_blank" rel="noopener">tx \u2197</a>` : ''}` : `${money(w.amount)} \u2192 ${esc(w.phone)}`}</span>
           <span class="badge ${w.status}">${w.status}</span>
         </div>`).join(''));
     }).catch(() => {});
@@ -2007,8 +2010,8 @@ async function loadCommunity() {
     const r = await api('community');
     if (!$('#community-list')) return;
     setHtml(list, r.messages.length ? r.messages.map((m) => `
-      <div class="row" style="font-size:12px;align-items:flex-start">
-        <span><b>@${esc(m.username)}</b> <span class="muted" style="font-size:10px">${new Date(m.t).toLocaleString()}</span><br>${esc(m.text)}</span>
+      <div class="row u47" >
+        <span><b>@${esc(m.username)}</b> <span class="muted u48" >${new Date(m.t).toLocaleString()}</span><br>${esc(m.text)}</span>
         ${S.user?.role === 'admin' ? `<button class="btn small ghost" data-delmsg="${esc(m.id)}" title="Delete message">${ic('x')}</button>` : ''}
       </div>`).join('<hr class="divider"/>') : '<p class="sub muted">No messages yet — start the conversation.</p>');
     list.onclick = async (e) => {
@@ -2042,8 +2045,8 @@ async function loadSupport() {
       setHtml(box, r.tickets.map((t) => {
         const last = t.messages[t.messages.length - 1] || {};
         return `
-        <div class="row" style="font-size:13px;align-items:flex-start;cursor:pointer" data-ticket="${esc(t.id)}">
-          <span><b>${esc(t.subject)}</b>${r.isAdmin ? ` <span class="muted" style="font-size:11px">from @${esc(t.username)}</span>` : ''}<br><span class="muted" style="font-size:11px">${last.by === 'admin' ? ic('phone') : ic('user')} ${esc(String(last.text || '').slice(0, 60))}${String(last.text || '').length > 60 ? '…' : ''}</span></span>
+        <div class="row u49"  data-ticket="${esc(t.id)}">
+          <span><b>${esc(t.subject)}</b>${r.isAdmin ? ` <span class="muted u40" >from @${esc(t.username)}</span>` : ''}<br><span class="muted u40" >${last.by === 'admin' ? ic('phone') : ic('user')} ${esc(String(last.text || '').slice(0, 60))}${String(last.text || '').length > 60 ? '…' : ''}</span></span>
           <span class="badge ${t.status === 'open' ? 'pending' : ''}">${t.status}</span>
         </div>`;
       }).join('<hr class="divider"/>'));
@@ -2076,7 +2079,7 @@ function renderSupportNew() {
     <div class="field"><label>Subject</label><input id="sup-subject" placeholder="e.g. My deposit was not credited" maxlength="120" /></div>
     <div class="field"><label>Describe the problem</label><input id="sup-text" placeholder="what happened, when, amounts involved" maxlength="1000" /></div>
     <div id="sup-error" class="error"></div>
-    <div class="row" style="gap:6px;margin-top:6px"><button id="btn-sup-send" class="btn small primary">Send request</button><button id="btn-sup-back" class="btn small ghost">Back</button></div>`);
+    <div class="row u50" ><button id="btn-sup-send" class="btn small primary">Send request</button><button id="btn-sup-back" class="btn small ghost">Back</button></div>`);
   $('#btn-sup-back').onclick = () => loadSupport();
   $('#btn-sup-send').onclick = async () => {
     const se = $('#sup-error');
@@ -2094,12 +2097,12 @@ function renderSupportThread(t, isAdmin) {
   if (!box) return;
   setHtml(box, `
     <button id="btn-sup-back" class="back-choice">← All requests</button>
-    <div class="row" style="font-size:13px;margin-top:8px"><b>${esc(t.subject)}</b><span class="badge ${t.status === 'open' ? 'pending' : ''}">${t.status}</span></div>
-    <div style="margin-top:8px">${t.messages.map((m) => `
-      <div class="row" style="font-size:12px;align-items:flex-start"><span>${m.by === 'admin' ? `${ic('phone')} <b>Support</b>` : `${ic('user')} <b>@${esc(t.username)}</b>`} <span class="muted" style="font-size:10px">${new Date(m.t).toLocaleString()}</span><br>${esc(m.text)}</span></div>`).join('<hr class="divider"/>')}</div>
-    ${t.status === 'closed' ? '<p class="sub muted" style="margin-top:8px">This request is closed. Open a new one if you still need help.</p>' : `
-    <div class="field" style="margin-top:8px"><input id="sup-reply" placeholder="Write a reply…" maxlength="1000" /></div>
-    <div class="row" style="gap:6px">${isAdmin ? '<button id="btn-sup-close" class="btn small ghost">Close request</button>' : ''}<button id="btn-sup-reply" class="btn small primary">Reply</button></div>`}
+    <div class="row u51" ><b>${esc(t.subject)}</b><span class="badge ${t.status === 'open' ? 'pending' : ''}">${t.status}</span></div>
+    <div class="u12">${t.messages.map((m) => `
+      <div class="row u47" ><span>${m.by === 'admin' ? `${ic('phone')} <b>Support</b>` : `${ic('user')} <b>@${esc(t.username)}</b>`} <span class="muted u48" >${new Date(m.t).toLocaleString()}</span><br>${esc(m.text)}</span></div>`).join('<hr class="divider"/>')}</div>
+    ${t.status === 'closed' ? '<p class="sub muted u12" >This request is closed. Open a new one if you still need help.</p>' : `
+    <div class="field u12" ><input id="sup-reply" placeholder="Write a reply…" maxlength="1000" /></div>
+    <div class="row u35" >${isAdmin ? '<button id="btn-sup-close" class="btn small ghost">Close request</button>' : ''}<button id="btn-sup-reply" class="btn small primary">Reply</button></div>`}
   `);
   $('#btn-sup-back').onclick = () => loadSupport();
   const replyBtn = $('#btn-sup-reply');
@@ -2129,11 +2132,11 @@ function renderKycBox() {
     const limits = info.kycLevel ? '5,000,000 UGX/day deposits • 5,000,000 UGX/day withdrawals' : '50,000 UGX/day deposits • 20,000 UGX/day withdrawals';
     const k = info.kyc || {};
     if (info.kycLevel >= 1 && k.status === 'approved') {
-      setHtml(box, `<p class="sub green"><svg class="ic" style="width:14px;height:14px;vertical-align:-3px" aria-hidden="true"><use href="#i-check"/></svg> Verified — ${esc(limits)}${k.botNotes ? `<br><span class="muted" style="font-size:11px">${ic('bot')} ${esc(k.botNotes.join(' • '))}</span>` : ''}</p>`);
+      setHtml(box, `<p class="sub green"><svg class="ic u24"  aria-hidden="true"><use href="#i-check"/></svg> Verified — ${esc(limits)}${k.botNotes ? `<br><span class="muted u40" >${ic('bot')} ${esc(k.botNotes.join(' • '))}</span>` : ''}</p>`);
       return;
     }
     if (info.requirePayment) {
-      setHtml(box, `<p class="sub red"><svg class="ic" style="width:14px;height:14px;vertical-align:-3px" aria-hidden="true"><use href="#i-x"/></svg> Liveness failed ${info.maxAttempts} times — the verification bots rejected your attempts.</p>
+      setHtml(box, `<p class="sub red"><svg class="ic u24"  aria-hidden="true"><use href="#i-x"/></svg> Liveness failed ${info.maxAttempts} times — the verification bots rejected your attempts.</p>
         <p class="sub">Pay the <b>${fmt(info.retryFeeUgx)} UGX</b> re-verification fee from your balance if you want to verify again.</p>
         <button id="btn-kyc-pay" class="btn small primary">Pay ${fmt(info.retryFeeUgx)} UGX &amp; retry verification</button>`);
       $('#btn-kyc-pay').onclick = payKycRetry;
@@ -2145,22 +2148,22 @@ function renderKycBox() {
     }
     if (k.status === 'pending' && info.challenge) {
       setHtml(box, `<p class="sub">${ic('bot')} <b>Bot liveness check</b> — into the camera, please: <b>${esc(info.challenge.action)}</b>, then capture your selfie.</p>
-        <div class="field" style="margin-top:8px"><label>Selfie (front camera)</label><input id="kyc-selfie" type="file" accept="image/*" capture="user" /></div>
+        <div class="field u12" ><label>Selfie (front camera)</label><input id="kyc-selfie" type="file" accept="image/*" capture="user" /></div>
         <button id="btn-kyc-selfie" class="btn small primary">Run liveness check</button>
-        <div class="muted" style="font-size:11px;margin-top:4px">Attempt ${(info.attempts || 0) + 1} of ${info.maxAttempts} — failed attempts count toward the limit.</div>`);
+        <div class="muted u10" >Attempt ${(info.attempts || 0) + 1} of ${info.maxAttempts} — failed attempts count toward the limit.</div>`);
       $('#btn-kyc-selfie').onclick = submitSelfie;
       return;
     }
     const docSeg = `
-      <div class="field" style="margin-top:8px"><label>Document type</label>
+      <div class="field u12" ><label>Document type</label>
         <div class="seg" id="kyc-doc-seg"><button data-doc="national_id" class="${(S.kycDoc || 'national_id') === 'national_id' ? 'active' : ''}">${ic('id')} National ID</button><button data-doc="passport" class="${S.kycDoc === 'passport' ? 'active' : ''}">${ic('globe')} Passport</button></div>
       </div>`;
     const failNote = k.status === 'rejected' && k.liveness === 'failed'
-      ? `<p class="sub red"><svg class="ic" style="width:14px;height:14px;vertical-align:-3px" aria-hidden="true"><use href="#i-x"/></svg> Liveness failed: ${esc(k.livenessReason || 'rejected by the bots')}. ${Math.max(0, info.maxAttempts - info.attempts)} free attempts left.</p>`
+      ? `<p class="sub red"><svg class="ic u24"  aria-hidden="true"><use href="#i-x"/></svg> Liveness failed: ${esc(k.livenessReason || 'rejected by the bots')}. ${Math.max(0, info.maxAttempts - info.attempts)} free attempts left.</p>`
       : `<p class="sub">Current limits: ${esc(limits)}. Verify to raise them — the bots run a live face check against your document.</p>`;
     setHtml(box, `${failNote}
       ${docSeg}
-      <div class="field" style="margin-top:8px"><label>Full name (as on document)</label><input id="kyc-name" /></div>
+      <div class="field u12" ><label>Full name (as on document)</label><input id="kyc-name" /></div>
       <div class="field"><label>${S.kycDoc === 'passport' ? 'Passport' : 'National ID'} number</label><input id="kyc-id" /></div>
       <div class="field"><label>Phone for SMS (with country code)</label><input id="kyc-phone" inputmode="tel" placeholder="25677xxxxxxx" /></div>
       <button id="btn-kyc" class="btn small primary">Submit document → liveness check</button>`);
@@ -2231,7 +2234,7 @@ async function loadReferral() {
   try {
     const r = await api('referral/leaderboard');
     setHtml(lb, r.leaders.length
-      ? r.leaders.map((l, i) => `<div class="row" style="font-size:13px"><span><span class="rank${i === 0 ? ' rank-gold' : ''}">${i + 1}</span> ${esc(l.username)}${l.refCount ? ` <span class="muted" style="font-size:11px">\u2022 ${l.refCount} invited</span>` : ''}</span><b class="green">${fmt(l.xp)} XP</b></div>`).join('<hr class="divider"/>')
+      ? r.leaders.map((l, i) => `<div class="row u42" ><span><span class="rank${i === 0 ? ' rank-gold' : ''}">${i + 1}</span> ${esc(l.username)}${l.refCount ? ` <span class="muted u40" >\u2022 ${l.refCount} invited</span>` : ''}</span><b class="green">${fmt(l.xp)} XP</b></div>`).join('<hr class="divider"/>')
       : '<div class="empty">No XP earned yet \u2014 invite a friend to top the board</div>');
   } catch (_) { lb.textContent = '\u2014'; }
 }
@@ -2259,8 +2262,8 @@ async function loadAdjustments() {
     const r = await api('adjustments');
     const list = r.adjustments || [];
     if (!list.length) { setHtml(box, '<div class="empty">No adjustments have happened yet \u2014 they only occur when the market is strongly one-sided.</div>'); return; }
-    setHtml(box, `<p class="sub" style="margin-bottom:6px">Last ${list.length} adjustment${list.length === 1 ? '' : 's'} \u2014 always in the house's favour:</p>` + list.map((a) => `
-      <div class="row" style="font-size:13px">
+    setHtml(box, `<p class="sub u52" >Last ${list.length} adjustment${list.length === 1 ? '' : 's'} \u2014 always in the house's favour:</p>` + list.map((a) => `
+      <div class="row u42" >
         <span>${esc(a.pair)}</span>
         <span class="${a.pct > 0 ? 'green' : 'red'}">${ic('bolt')} ${a.pct > 0 ? '+' : ''}${a.pct}%</span>
         <span class="muted">${a.closed ? `${a.closed} position${a.closed === 1 ? '' : 's'} closed` : 'no positions closed'} \u2022 ${new Date(a.t).toLocaleString()}</span>
@@ -2280,7 +2283,7 @@ async function loadNotifications() {
       return;
     }
     setHtml(box, r.notifications.map((n) => `
-      <div class="row" style="font-size:12px;align-items:flex-start">
+      <div class="row u47" >
         <span>${n.t ? new Date(n.t).toLocaleString() : ''}<br><span class="muted">${esc(n.message)}</span></span>
       </div>`).join('<hr class="divider"/>'));
   } catch (_) { /* notifications endpoint not available */ }
@@ -2291,21 +2294,21 @@ function renderExternalAddresses() {
   if (!list) return;
   const assets = S.cryptoAssets || [];
   if (!assets.length) {
-    list.innerHTML = '<button id="dep-addr-retry" class="btn small ghost">Load deposit addresses</button><span class="muted" style="font-size:11px;margin-left:8px">Fetching the AGROTRADE addresses\u2026</span>';
+    list.innerHTML = '<button id="dep-addr-retry" class="btn small ghost">Load deposit addresses</button><span class="muted u53" >Fetching the AGROTRADE addresses\u2026</span>';
     const rb = $('#dep-addr-retry');
     if (rb) rb.onclick = () => loadCryptoAssets();
     return;
   }
   list.innerHTML = assets.map((a) => `
-    <div class="dep-net" style="border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:8px">
-      <div class="row" style="justify-content:space-between;align-items:center">
-        <b style="font-size:13px">USDT \u2022 ${esc(a.network)}</b>
+    <div class="dep-net u54" >
+      <div class="row u55" >
+        <b class="u42">USDT \u2022 ${esc(a.network)}</b>
         <button class="btn small ghost" data-copy="${a.id}">Copy</button>
       </div>
-      <code style="display:block;font-size:11px;word-break:break-all;margin-top:6px">${esc(a.address)}</code>
-      <div class="qr-box" data-qrbox="${a.id}" style="margin-top:8px"></div>
-      <button class="btn small ghost" data-qr="${a.id}" style="margin-top:6px">\u2b07 Download QR code</button>
-      <div class="muted" style="font-size:11px;margin-top:4px">${a.auto ? 'Auto-verified on-chain by the watcher' : 'Verified by the operator'}</div>
+      <code class="u56">${esc(a.address)}</code>
+      <div class="qr-box u12" data-qrbox="${a.id}" ></div>
+      <button class="btn small ghost u57" data-qr="${a.id}" >\u2b07 Download QR code</button>
+      <div class="muted u10" >${a.auto ? 'Auto-verified on-chain by the watcher' : 'Verified by the operator'}</div>
     </div>`).join('');
   assets.forEach((a) => {
     const cb = list.querySelector(`[data-copy="${a.id}"]`);
@@ -2316,7 +2319,7 @@ function renderExternalAddresses() {
     const btn = list.querySelector(`[data-qr="${a.id}"]`);
     let qr = null;
     try { qr = window.qrcode(0, 'M'); qr.addData(a.address); qr.make(); } catch (_) {}
-    if (box) box.innerHTML = qr ? qr.createSvgTag({ cellSize: 3, margin: 2 }) : '<span class="muted" style="font-size:11px">QR unavailable \u2014 copy the address instead</span>';
+    if (box) box.innerHTML = qr ? qr.createSvgTag({ cellSize: 3, margin: 2 }) : '<span class="muted u40" >QR unavailable \u2014 copy the address instead</span>';
     if (btn) btn.onclick = qr ? () => {
       const link = document.createElement('a');
       link.href = qr.createDataURL(10, 4);
@@ -2344,9 +2347,9 @@ async function loadPendingDeps() {
     const r = await api('deposits');
     if (!$('#pending-deps')) return;
     const pend = (r.deposits || []).filter((d) => d.status === 'pending').slice(0, 3);
-    setHtml(el, pend.length ? `<div class="muted" style="font-size:12px;margin-bottom:4px">Pending deposits</div>` + pend.map((d) => `
-      <div class="row" style="font-size:13px">
-        <span>${money(d.amount)} \u2022 ${esc(assetNetwork(d.asset))} \u2022 <code style="font-size:11px">${esc(String(d.txId || '').slice(0, 14))}\u2026</code></span>
+    setHtml(el, pend.length ? `<div class="muted u58" >Pending deposits</div>` + pend.map((d) => `
+      <div class="row u42" >
+        <span>${money(d.amount)} \u2022 ${esc(assetNetwork(d.asset))} \u2022 <code class="u40">${esc(String(d.txId || '').slice(0, 14))}\u2026</code></span>
         <span class="badge ${d.status}">${d.status}</span>
       </div>`).join('') : '');
   } catch (_) { /* stay quiet */ }
@@ -2445,10 +2448,10 @@ async function prepareTransfer() {
     if (!conf) return;
     conf.classList.remove('hidden');
     setHtml(conf, `
-      <div class="risk-note" style="margin-top:8px">${ic('lock')} Sending <b>${fmt(amountUgx)} UGX</b> to <b>${esc(to)}</b>. Enter these ${r.positions.length} words from your <b>${esc(r.walletName)}</b> phrase to confirm:</div>
+      <div class="risk-note u12" >${ic('lock')} Sending <b>${fmt(amountUgx)} UGX</b> to <b>${esc(to)}</b>. Enter these ${r.positions.length} words from your <b>${esc(r.walletName)}</b> phrase to confirm:</div>
       ${r.positions.map((p, i) => `<div class="field"><label>Word #${p}</label><input id="tr-word-${i}" autocomplete="off" autocapitalize="none" placeholder="word ${p} of your phrase" /></div>`).join('')}
       <div id="tr-error" class="error"></div>
-      <button id="btn-tr-confirm" class="btn primary" style="margin-top:0">Confirm &amp; send</button>`);
+      <button id="btn-tr-confirm" class="btn primary u19" >Confirm &amp; send</button>`);
     $('#btn-tr-confirm').onclick = async () => {
       const words = r.positions.map((_, i) => $(`#tr-word-${i}`).value);
       const te = $('#tr-error');
@@ -2477,7 +2480,7 @@ async function prepareWithdrawal() {
   try {
     const r = await api('withdrawals/prepare', 'POST', { method: 'crypto', asset, address, amountUsd });
     S.wdTxn = { txnId: r.txnId, crypto: true };
-    showWdConfirm(r, `sending ${amountUsd} USD in ${asset} to <code style="font-size:11px">${esc(address)}</code>`);
+    showWdConfirm(r, `sending ${amountUsd} USD in ${asset} to <code class="u40">${esc(address)}</code>`);
   } catch (e) { toast(e.message, true); }
 }
 
@@ -2486,13 +2489,13 @@ function showWdConfirm(r, descHtml) {
   conf.classList.remove('hidden');
   conf.innerHTML = `
     <hr class="divider" />
-    <h3 style="font-size:14px">Confirm ${descHtml}</h3>
-    <p class="muted" style="font-size:12px;margin:6px 0 10px">Enter these words from your secret phrase, in this order:</p>
+    <h3 class="u59">Confirm ${descHtml}</h3>
+    <p class="muted u60" >Enter these words from your secret phrase, in this order:</p>
     ${r.positions.map((p, i) => `<div class="field"><label>Word #${p}</label><input id="wd-word-${i}" autocomplete="off" autocapitalize="none" placeholder="word ${p}" /></div>`).join('')}
     <div id="wd-error" class="error"></div>
     <div class="row">
-      <button id="btn-wd-confirm" class="btn primary" style="margin-top:0">Confirm &amp; submit</button>
-      <button id="btn-wd-cancel" class="btn ghost" style="margin-top:0">Cancel</button>
+      <button id="btn-wd-confirm" class="btn primary u19" >Confirm &amp; submit</button>
+      <button id="btn-wd-cancel" class="btn ghost u19" >Cancel</button>
     </div>`;
   $('#btn-wd-confirm').onclick = confirmWithdrawal;
   $('#btn-wd-cancel').onclick = () => { conf.classList.add('hidden'); conf.innerHTML = ''; };
@@ -2526,31 +2529,31 @@ async function confirmWithdrawal() {
 function viewAdmin(el, isUpdate) {
   if (!isUpdate || !el.dataset.tabMatch) {
     el.innerHTML = `
-      <div class="card"><h3><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg> Watchtower</h3><div id="wt-stats" class="stat-grid"></div><div id="wt-markets" style="margin-top:12px"></div></div>
+      <div class="card"><h3><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg> Watchtower</h3><div id="wt-stats" class="stat-grid"></div><div id="wt-markets" class="u17"></div></div>
       <div class="card"><h3>Market control</h3>
         <div class="row"><span>Market status</span><button id="btn-pause" class="btn small ghost">…</button></div>
-        <div class="row" style="margin-top:8px"><span>Market-making bots</span><button id="btn-bots" class="btn small ghost">…</button></div>
-        <div class="row" style="margin-top:8px"><span>Fund bots (UGX)</span>
-          <span><input id="bot-fund" type="number" placeholder="5000000" style="width:130px" /><button id="btn-fund-bots" class="btn small primary">Fund</button></span>
+        <div class="row u12" ><span>Market-making bots</span><button id="btn-bots" class="btn small ghost">…</button></div>
+        <div class="row u12" ><span>Fund bots (UGX)</span>
+          <span><input id="bot-fund" type="number" placeholder="5000000" class="u61" /><button id="btn-fund-bots" class="btn small primary">Fund</button></span>
         </div>
-        <div class="row" style="margin-top:8px"><span>Fund treasury (UGX)</span>
-          <span><input id="trs-fund" type="number" placeholder="10000000" style="width:130px" /><button id="btn-fund-treasury" class="btn small primary">Fund</button></span>
+        <div class="row u12" ><span>Fund treasury (UGX)</span>
+          <span><input id="trs-fund" type="number" placeholder="10000000" class="u61" /><button id="btn-fund-treasury" class="btn small primary">Fund</button></span>
         </div>
-        <div class="row" style="margin-top:8px"><span>Trading hours — Mon 00:00 → Sat 00:00 EAT</span><button id="btn-hours" class="btn small ghost">…</button></div>
+        <div class="row u12" ><span>Trading hours — Mon 00:00 → Sat 00:00 EAT</span><button id="btn-hours" class="btn small ghost">…</button></div>
       </div>
       <div class="card"><h3>Money switches</h3><p class="sub">Stop money movement in one tap without touching the market. The daily payout cap is set by environment variable.</p>
-        <div class="row" style="margin-top:8px"><span>Deposits</span><button id="btn-dep-switch" class="btn small ghost">…</button></div>
-        <div class="row" style="margin-top:8px"><span>Withdrawals</span><button id="btn-wd-switch" class="btn small ghost">…</button></div>
-        <div id="payout-cap" class="muted" style="font-size:12px;margin-top:8px"></div>
+        <div class="row u12" ><span>Deposits</span><button id="btn-dep-switch" class="btn small ghost">…</button></div>
+        <div class="row u12" ><span>Withdrawals</span><button id="btn-wd-switch" class="btn small ghost">…</button></div>
+        <div id="payout-cap" class="muted u62" ></div>
       </div>
       <div class="card"><h3>Reference prices — oracle (UGX)</h3><p class="sub">The house may drift max ±15% around these operator-set reference prices.</p><div id="seed-list"></div><button id="btn-seed" class="btn primary">Apply reference prices</button></div>
-      <div class="card"><h3>${ic('globe')} World price feed</h3><p class="sub">Reference prices update automatically from real world futures (corn, coffee, soybeans, rice) converted to UGX. A local calibration factor keeps Ugandan farmgate levels, and the demand/supply engine still moves prices inside ±15% of the reference.</p><div id="feed-status" class="muted" style="font-size:13px"></div>
-        <div class="row" style="margin-top:8px"><span>Automatic updates</span><button id="btn-feed-toggle" class="btn small ghost">…</button></div>
-        <div class="row" style="margin-top:8px"><span>Poll interval (ms, min 2000)</span>
-          <span><input id="feed-poll" type="number" min="2000" step="500" style="width:110px" /><button id="btn-feed-poll" class="btn small primary">Set</button></span>
+      <div class="card"><h3>${ic('globe')} World price feed</h3><p class="sub">Reference prices update automatically from real world futures (corn, coffee, soybeans, rice) converted to UGX. A local calibration factor keeps Ugandan farmgate levels, and the demand/supply engine still moves prices inside ±15% of the reference.</p><div id="feed-status" class="muted u42" ></div>
+        <div class="row u12" ><span>Automatic updates</span><button id="btn-feed-toggle" class="btn small ghost">…</button></div>
+        <div class="row u12" ><span>Poll interval (ms, min 2000)</span>
+          <span><input id="feed-poll" type="number" min="2000" step="500" class="u63" /><button id="btn-feed-poll" class="btn small primary">Set</button></span>
         </div>
       </div>
-      <div class="card"><h3>₿ Crypto deposit wallets</h3><p class="sub">Receiving addresses for BNB Chain (BEP20), X Layer and Solana are built in — users send USDT here and submit the TxID; you verify and approve each deposit in Watchtower.</p><div id="admin-wallets"></div><button id="btn-save-wallets" class="btn primary" style="margin-top:8px">Save addresses</button><div id="autopay-status" class="muted" style="font-size:11px;margin-top:8px"></div></div>
+      <div class="card"><h3>₿ Crypto deposit wallets</h3><p class="sub">Receiving addresses for BNB Chain (BEP20), X Layer and Solana are built in — users send USDT here and submit the TxID; you verify and approve each deposit in Watchtower.</p><div id="admin-wallets"></div><button id="btn-save-wallets" class="btn primary u12" >Save addresses</button><div id="autopay-status" class="muted u44" ></div></div>
       <div class="card"><h3>Pending deposits</h3><div id="admin-deposits"></div></div>
       <div class="card"><h3>Pending withdrawals</h3><div id="admin-withdrawals"></div></div>
       <div class="card"><h3>ID verifications (KYC)</h3><div id="admin-kyc"></div></div>
@@ -2630,7 +2633,7 @@ api('admin/watchtower').then((r) => { S.moneyFlags = r.moneyFlags || S.moneyFlag
       <div class="stat"><div class="v">${fmt(w.treasury.feesUgx)}</div><div class="k">Fees earned</div></div>
       <div class="stat"><div class="v">${fmt(w.stats.vaultTvlUgx)}</div><div class="k">Vault TVL</div></div>`);
     setHtml($('#wt-markets'), w.markets.map((m) => `
-      <div class="row" style="font-size:13px">
+      <div class="row u42" >
         <span><b>${m.id}</b></span>
         <span class="muted">${fmt(m.priceUgx)} UGX (θ ${fmt(m.thetaUgx)}) • spr ${m.spreadBps}bps • inv ${fmt(m.houseInventoryUgx)} • vol ${fmt(m.volume24h)} • LP ${fmt(m.lpUgx)}${m.lastHouseFlow ? ` • <span class="green">house ${m.lastHouseFlow.side === 'long' ? 'bought' : 'sold'} ${fmt(m.lastHouseFlow.notionalUgx)} ${m.lastHouseFlow.agoSec}s ago</span>` : ''}</span>
       </div>`).join('<hr class="divider"/>'));
@@ -2638,7 +2641,7 @@ api('admin/watchtower').then((r) => { S.moneyFlags = r.moneyFlags || S.moneyFlag
     if (wtUsers) {
       const badge = { verified: 'badge approved', overridden: 'badge pending', unknown: 'badge pending', mismatch: 'badge rejected' };
       setHtml(wtUsers, (w.recentUsers || []).slice(0, 10).map((u) => `
-        <div class="row" style="font-size:13px">
+        <div class="row u42" >
           <span><b>${esc(u.username)}</b> <span class="muted">${esc(u.country)}</span></span>
           <span class="muted">${fmt(u.balance)} ${esc(u.currency)} • loc <span class="${badge[u.locStatus] || 'badge pending'}">${esc(u.locStatus)}</span></span>
         </div>`).join('<hr class="divider"/>') || '<div class="empty">No users yet</div>');
@@ -2647,7 +2650,7 @@ api('admin/watchtower').then((r) => { S.moneyFlags = r.moneyFlags || S.moneyFlag
     if (wtAudit) {
       setHtml(wtAudit, (w.auditLog || []).length
         ? w.auditLog.map((a) => `
-          <div class="row" style="font-size:12px">
+          <div class="row u11" >
             <span><b>${esc(a.action)}</b> <span class="muted">by ${esc(a.actor)}</span>${a.details ? ` — ${esc(a.details)}` : ''}</span>
             <span class="muted">${new Date(a.t).toLocaleTimeString()}</span>
           </div>`).join('<hr class="divider"/>')
@@ -2657,7 +2660,7 @@ api('admin/watchtower').then((r) => { S.moneyFlags = r.moneyFlags || S.moneyFlag
     if (wtNotifs) {
       setHtml(wtNotifs, (w.notifications || []).length
         ? w.notifications.map((n) => `
-          <div class="row" style="font-size:12px">
+          <div class="row u11" >
             <span>${esc(n.message)}</span>
             <span class="muted">${esc(n.status)}</span>
           </div>`).join('<hr class="divider"/>')
@@ -2669,7 +2672,7 @@ api('admin/watchtower').then((r) => { S.moneyFlags = r.moneyFlags || S.moneyFlag
     const seed = $('#seed-list');
     if (seed && !seed.children.length) {
       seed.innerHTML = S.commodities.map((c) => `
-        <div class="row" style="margin-top:6px"><span>${c.name}</span><input data-seed="${c.symbol}" type="number" value="${c.ugx}" style="width:120px" /></div>`).join('');
+        <div class="row u57" ><span>${c.name}</span><input data-seed="${c.symbol}" type="number" value="${c.ugx}" class="u64" /></div>`).join('');
     }
     const feedEl = $('#feed-status');
     if (feedEl) {
@@ -2679,13 +2682,13 @@ api('admin/watchtower').then((r) => { S.moneyFlags = r.moneyFlags || S.moneyFlag
       const health = f.lastError ? `<span class="badge rejected">error: ${esc(f.lastError)}</span>` : f.lastOkAt ? '<span class="badge approved">healthy</span>' : '<span class="badge pending">waiting for first fetch</span>';
       const worldRows = Object.entries(f.world || {}).map(([sym, v]) => {
         const c = S.commodities.find((x) => x.symbol === sym);
-        return `<div class="row" style="font-size:12px"><span>${c ? c.name : sym} <span class="muted">(world ${fmt(v.usdPerKg)} USD/kg)</span></span><span class="muted">${fmt(v.ugxPerKg)} UGX/kg × factor ${Number(f.factors[sym] || 1).toFixed(3)} → ref ${c ? fmt(c.ugx) : '—'}</span></div>`;
+        return `<div class="row u11" ><span>${c ? c.name : sym} <span class="muted">(world ${fmt(v.usdPerKg)} USD/kg)</span></span><span class="muted">${fmt(v.ugxPerKg)} UGX/kg × factor ${Number(f.factors[sym] || 1).toFixed(3)} → ref ${c ? fmt(c.ugx) : '—'}</span></div>`;
       }).join('<hr class="divider"/>');
       feedEl.innerHTML = `
-        <div class="row" style="font-size:13px"><span>Status</span><span>${status} ${health}</span></div>
-        <div class="row" style="font-size:13px"><span>USD/UGX (fx)</span><span>${f.usdUgx ? Number(f.usdUgx).toFixed(2) : '—'}</span></div>
-        <div class="row" style="font-size:13px"><span>Poll interval</span><span>${f.pollMs} ms</span></div>
-        <div class="row" style="font-size:13px"><span>Last successful fetch</span><span>${f.lastOkAt ? new Date(f.lastOkAt).toLocaleTimeString() : '—'}</span></div>
+        <div class="row u42" ><span>Status</span><span>${status} ${health}</span></div>
+        <div class="row u42" ><span>USD/UGX (fx)</span><span>${f.usdUgx ? Number(f.usdUgx).toFixed(2) : '—'}</span></div>
+        <div class="row u42" ><span>Poll interval</span><span>${f.pollMs} ms</span></div>
+        <div class="row u42" ><span>Last successful fetch</span><span>${f.lastOkAt ? new Date(f.lastOkAt).toLocaleTimeString() : '—'}</span></div>
         ${worldRows ? `<hr class="divider"/>${worldRows}` : ''}`;
       $('#btn-feed-toggle').textContent = f.enabled ? 'Auto: ON (turn off)' : 'Auto: OFF (turn on)';
       const pollInput = $('#feed-poll');
@@ -2700,7 +2703,7 @@ api('admin/watchtower').then((r) => { S.moneyFlags = r.moneyFlags || S.moneyFlag
     setHtml(el2, r.pending.map((k) => `
       <div class="pos-row">
         <div class="row"><b>${esc(k.username)}</b><span class="muted">${esc(k.kyc.fullName)} • ${esc(k.kyc.docLabel || 'document')} ${esc(k.kyc.idNumber)} • ${ic('bot')} liveness: ${esc(k.kyc.liveness || 'pending')}</span></div>
-        <div class="row" style="margin-top:8px">
+        <div class="row u12" >
           <button class="btn small primary" data-kyc-approve="${k.userId}">${ic('check')} Approve</button>
           <button class="btn small sell" data-kyc-reject="${k.userId}">${ic('x')} Reject</button>
         </div>
@@ -2717,7 +2720,7 @@ api('admin/watchtower').then((r) => { S.moneyFlags = r.moneyFlags || S.moneyFlag
     const box = $('#admin-wallets');
     if (!box) return;
     if (!box.children.length) {
-      box.innerHTML = r.assets.map((a) => `<div class="row" style="margin-top:6px"><span>${esc(a.id)}</span><input data-wallet="${esc(a.id)}" value="${esc(a.address || '')}" placeholder="your ${esc(a.network)} address" style="width:240px" /></div>`).join('');
+      box.innerHTML = r.assets.map((a) => `<div class="row u57" ><span>${esc(a.id)}</span><input data-wallet="${esc(a.id)}" value="${esc(a.address || '')}" placeholder="your ${esc(a.network)} address" class="u65" /></div>`).join('');
     }
     $('#btn-save-wallets').onclick = async () => {
       const wallets = {};
@@ -2734,9 +2737,9 @@ api('admin/watchtower').then((r) => { S.moneyFlags = r.moneyFlags || S.moneyFlag
     setHtml(el2, pend.map((d) => `
       <div class="pos-row">
         <div class="row"><b>${esc(d.username)}</b><span>${fmt(d.amount)} UGX • ${d.method === 'crypto' ? `₿ ${esc(d.asset)} ($${Number(d.amountUsd).toFixed(2)})` : esc(d.network)}</span></div>
-        <div class="row muted" style="font-size:12px"><span>tx: <code>${esc(d.txId)}</code>${d.explorer ? ` <a class="link" href="${esc(d.explorer)}" target="_blank" rel="noopener">view on chain ↗</a>` : ''}</span></div>
-        ${d.autoNote ? `<div class="row muted" style="font-size:11px"><span>${esc(d.autoNote)}</span></div>` : ''}
-        <div class="row" style="margin-top:8px">
+        <div class="row muted u11" ><span>tx: <code>${esc(d.txId)}</code>${d.explorer ? ` <a class="link" href="${esc(d.explorer)}" target="_blank" rel="noopener">view on chain ↗</a>` : ''}</span></div>
+        ${d.autoNote ? `<div class="row muted u40" ><span>${esc(d.autoNote)}</span></div>` : ''}
+        <div class="row u12" >
           <button class="btn small primary" data-approve-dep="${d.id}">${ic('check')} Approve</button>
           <button class="btn small sell" data-reject-dep="${d.id}">${ic('x')} Reject</button>
         </div>
@@ -2752,9 +2755,9 @@ api('admin/watchtower').then((r) => { S.moneyFlags = r.moneyFlags || S.moneyFlag
     if (!pend.length) { setHtml(el2, '<div class="empty">No pending withdrawals</div>'); return; }
     setHtml(el2, pend.map((x) => `
       <div class="pos-row">
-        <div class="row"><b>${esc(x.username)}</b><span>${x.method === 'crypto' ? `₿ ${x.asset} — $${x.amountUsd} (net ${fmt(x.netUgx)} UGX after fee) → <code style="font-size:11px">${esc(x.address)}</code>` : `${fmt(x.amount)} UGX → ${esc(x.phone)}`}</span></div>
-        ${x.method === 'crypto' ? `<div class="row muted" style="font-size:11px">Send ${x.amountUsd} USD in ${x.asset} to this address, then paste the payout TxID when approving.</div>` : ''}
-        <div class="row" style="margin-top:8px">
+        <div class="row"><b>${esc(x.username)}</b><span>${x.method === 'crypto' ? `₿ ${x.asset} — $${x.amountUsd} (net ${fmt(x.netUgx)} UGX after fee) → <code class="u40">${esc(x.address)}</code>` : `${fmt(x.amount)} UGX → ${esc(x.phone)}`}</span></div>
+        ${x.method === 'crypto' ? `<div class="row muted u40" >Send ${x.amountUsd} USD in ${x.asset} to this address, then paste the payout TxID when approving.</div>` : ''}
+        <div class="row u12" >
           ${x.method === 'crypto' && S.autopay?.configured ? `<button class="btn small" data-autopay-wd="${x.id}">${ic('bolt')} Auto-pay via Binance</button>` : ''}
           <button class="btn small primary" data-pay-wd="${x.id}">${ic('check')} Paid &amp; approve</button>
           <button class="btn small sell" data-reject-wd="${x.id}">${ic('x')} Reject</button>
@@ -2908,7 +2911,7 @@ function txReceipt(t) {
   const icon = isPaper ? 'flask' : (TX_ICONS[t.type] || 'clock');
   openSheet(`
     <div class="ok"><svg aria-hidden="true"><use href="#i-${icon}"/></svg></div>
-    <h2 style="text-align:center">${esc(t.note || t.type)}</h2>
+    <h2 class="u15">${esc(t.note || t.type)}</h2>
     <div class="sum">
       <div><span>Amount</span><b class="${t.amount >= 0 ? 'green' : 'red'}">${t.amount >= 0 ? '+' : ''}${money(t.amount)}</b></div>
       <div><span>Date</span><b>${new Date(t.t).toLocaleString()}</b></div>
