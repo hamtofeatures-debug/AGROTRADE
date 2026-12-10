@@ -225,6 +225,8 @@ function freshState() {
       tickHistory: [],
       lastUgxPrice: s.thetaSeedUgx,
       dayOpenUgx: s.thetaSeedUgx,
+      dayHighUgx: s.thetaSeedUgx,
+      dayLowUgx: s.thetaSeedUgx,
       dayOpenAt: now(),
       volumeUgx24h: 0,
     };
@@ -312,6 +314,8 @@ class Engine {
             m.nextHouseFlow = m.nextHouseFlow ?? 0;
             m.lastHouseFlow = m.lastHouseFlow ?? null;
             m.effectiveSpreadBps = m.effectiveSpreadBps ?? s.spreadBps;
+            m.dayHighUgx = m.dayHighUgx ?? m.lastUgxPrice ?? s.thetaSeedUgx;
+            m.dayLowUgx = m.dayLowUgx ?? m.lastUgxPrice ?? s.thetaSeedUgx;
             m.lp = m.lp || { totalUgx: LP_SEED_UGX, accruedUgx: 0, shares: { house_seed: LP_SEED_UGX } };
           }
           this.state = raw;
@@ -2397,6 +2401,8 @@ class Engine {
       }
       const p = round(this.midUgx(m), 2);
       m.lastUgxPrice = p;
+      m.dayHighUgx = Math.max(m.dayHighUgx || p, p);
+      m.dayLowUgx = Math.min(m.dayLowUgx || p, p);
       m.tickHistory.push({ t, p });
       if (m.tickHistory.length > MAX_TICKS_KEPT) m.tickHistory.shift();
 
@@ -2422,6 +2428,8 @@ class Engine {
       if (!m.dayOpenAt || t - m.dayOpenAt > 24 * 3600 * 1000) {
         m.dayOpenAt = t;
         m.dayOpenUgx = p;
+        m.dayHighUgx = p;
+        m.dayLowUgx = p;
         m.volumeUgx24h = 0;
       }
       if (!m.houseDayStartAt || t - m.houseDayStartAt > 24 * 3600 * 1000) {

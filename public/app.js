@@ -801,7 +801,34 @@ function viewTrade(el, isUpdate) {
         <canvas id="main-chart" class="chart" width="900" height="320"></canvas>
         <div class="muted u10" id="chart-caption"></div>
       </div>
-      <div class="card"><h3 id="pos-list-title">Open positions</h3><div id="pos-list"></div></div>
+      <div class="card" id="ticket-card">
+        <div class="seg" id="tk-ot">
+          <button data-ot="market">Market</button><button data-ot="limit">Limit</button>
+        </div>
+        <div class="field"><label id="tk-lots-label">Amount (lots)</label><input class="in" id="tk-lots" type="number" inputmode="decimal" min="0" step="any" placeholder="10" /><div class="muted u13" id="tk-amt-hint"></div></div>
+        <div class="field hidden" id="tk-limit-field"><label>Limit price (UGX)</label><input class="in" id="tk-limit" type="number" step="any" inputmode="decimal" /></div>
+        <div class="field"><label>Leverage \u2014 higher leverage means faster liquidation</label><div class="chips" id="tk-lev"></div></div>
+        <div class="tk-two">
+          <div class="field"><label>Stop loss (UGX, optional)</label><input class="in" id="tk-sl" type="number" step="any" inputmode="decimal" placeholder="optional" /></div>
+          <div class="field"><label>Take profit (UGX, optional)</label><input class="in" id="tk-tp" type="number" step="any" inputmode="decimal" placeholder="optional" /></div>
+        </div>
+        <div class="sum" id="tk-sum"></div>
+        <div class="tk-actions">
+          <button id="tk-buy" class="btn tk-btn">BUY LONG <span class="tk-sub" id="tk-buy-sub"></span></button>
+          <button id="tk-sell" class="btn sell tk-btn">SELL SHORT <span class="tk-sub" id="tk-sell-sub"></span></button>
+        </div>
+        <p class="muted u14" id="tk-note">When the market is strongly one-sided, the house can adjust its quote by up to 2.5% in its favour, and can extend the day's move towards the day's range edge against the heavier side \u2014 <a href="#/account/prices">How prices work</a></p>
+      </div>
+      <div class="card" id="ob-card">
+        <div class="row">
+          <h3>Order book</h3>
+          <div class="seg-mini" id="ob-tab"><button data-ob="book" class="active">Book</button><button data-ob="trades">My trades</button></div>
+        </div>
+        <div id="ob-book"><div class="empty">Loading\u2026</div></div>
+        <div id="ob-trades" class="hidden"></div>
+        <p class="muted u13" id="ob-hint">The house quotes every level \u2014 tap any row to fill the ticket, or the middle price for a market order.</p>
+      </div>
+      <div class="card"><div class="row"><h3 id="pos-list-title">Open positions</h3><span class="muted u11" id="pos-range"></span></div><div id="pos-list"></div></div>
       <div class="card"><h3>Pending orders</h3><div id="order-list"></div></div>
       <div class="cta">
         <button id="cta-buy" class="btn">Buy</button>
@@ -832,6 +859,44 @@ function viewTrade(el, isUpdate) {
     bindChartGestures($('#main-chart'));
     $('#cta-buy').onclick = () => openOrderSheet('long');
     $('#cta-sell').onclick = () => openOrderSheet('short');
+    // ---- inline order ticket ----
+    $('#tk-ot').querySelectorAll('button[data-ot]').forEach((b) => {
+      b.onclick = () => { S.orderType = b.dataset.ot; syncTicketOt(); updateTicketDom(); };
+    });
+    $('#tk-lots').addEventListener('input', updateTicketDom);
+    $('#tk-limit').addEventListener('input', updateTicketDom);
+    $('#tk-sl').addEventListener('input', updateTicketDom);
+    $('#tk-tp').addEventListener('input', updateTicketDom);
+    $('#tk-buy').onclick = () => submitTicket('long');
+    $('#tk-sell').onclick = () => submitTicket('short');
+    // ---- order book ----
+    $('#ob-tab').querySelectorAll('button[data-ob]').forEach((b) => {
+      b.onclick = () => {
+        $('#ob-tab').querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
+        const book = b.dataset.ob === 'book';
+        $('#ob-book').classList.toggle('hidden', !book);
+        $('#ob-trades').classList.toggle('hidden', book);
+        $('#ob-hint').classList.toggle('hidden', !book);
+        if (!book) renderMyTrades();
+      };
+    });
+    $('#ob-book').onclick = (e) => {
+      const row = e.target.closest('[data-price]');
+      if (!row) return;
+      const price = Number(row.dataset.price), lots = Number(row.dataset.lots);
+      if (row.dataset.kind === 'mid') { S.orderType = 'market'; }
+      else {
+        S.orderType = 'limit';
+        const inp = $('#tk-limit');
+        if (inp) inp.value = String(price);
+        if (lots) $('#tk-lots').value = String(lots);
+      }
+      syncTicketOt();
+      updateTicketDom();
+      toast(`Ticket filled: ${S.orderType === 'limit' ? 'limit ' + fmt(price, 2) + ' UGX' : 'market order'}${lots ? ' \u2022 ' + lots + ' lots' : ''}`);
+    };
+    syncTicketOt();
+    renderTicketLev();
   }
 
   const sel = $('#pair-select');
@@ -841,6 +906,9 @@ function viewTrade(el, isUpdate) {
   }
 
   updateTradeHeader();
+  updatePosRange();
+  updateTicketDom();
+  updateOrderBookDom();
   drawMainChart();
 
   if (S.user?.demo) S.practice = true;
@@ -850,7 +918,7 @@ function viewTrade(el, isUpdate) {
     const real = (S.user?.positions || []).slice().reverse();
     const paper = S.practice ? (S.user?.paper?.positions || []).slice().reverse() : [];
     const positions = S.practice ? paper : real;
-    $('#pos-list-title').textContent = S.practice ? 'Practice positions (paper)' : 'Open positions';
+    $('#pos-list-title').textContent = S.practice ? `Practice positions (${positions.length})` : `My positions (${positions.length})`;
     if (!positions.length) setHtml(posList, `<div class="empty">${S.practice ? 'No practice positions' : 'No open positions'}</div>`);
     else setHtml(posList, positions.map((p) => {
       const mm = S.markets.find((x) => x.id === p.pair);
@@ -860,14 +928,14 @@ function viewTrade(el, isUpdate) {
       return `
       <div class="pos-row">
         <div class="row">
-          <span><b>${p.side === 'long' ? ic('arrow-up') + ' LONG' : ic('arrow-down') + ' SHORT'}</b> ${esc(p.pair)}${p.tag === 'swap' ? '<span class="tag swap">swap</span>' : ''}${p.tag === 'paper' ? " <span class=\"muted\">${ic('flask')}</span>" : ''}</span>
+          <span class="pos-pair"><b>${mm ? `${esc(mm.base)} / ${esc(mm.quote)}` : esc(p.pair)}</b> <span class="pos-badge ${p.side === 'long' ? 'up' : 'dn'}">${p.side === 'long' ? ic('arrow-up', 11) + ' LONG' : ic('arrow-down', 11) + ' SHORT'} ${p.leverage}x</span>${p.tag === 'swap' ? '<span class="tag swap">swap</span>' : ''}${p.tag === 'paper' ? " <span class=\"muted\">${ic('flask')}</span>" : ''}</span>
           <span class="${pnl >= 0 ? 'green' : 'red'} bold">${pnl >= 0 ? '+' : ''}${fmt(pnl)} (${pct.toFixed(1)}%)</span>
         </div>
         <div class="row muted u11" >
-          <span>qty ${fmt(p.qtyBase, 2)} \u2022 entry ${fmt(p.entryUgx, 2)} UGX \u2022 ${p.leverage}x</span>
+          <span>${fmt(p.qtyBase, 2)} lots @ ${fmt(p.entryUgx, 2)} UGX</span>
           <span>SL ${p.stopLoss ?? '\u2013'} / TP ${p.takeProfit ?? '\u2013'}</span>
         </div>
-        ${p.tag !== 'swap' ? `<button class="btn small primary u12" data-close="${p.id}" data-paper="${p.tag === 'paper' ? 1 : 0}" >Close position</button>` : ''}
+        ${p.tag !== 'swap' ? `<button class="btn small sell u12" data-close="${p.id}" data-paper="${p.tag === 'paper' ? 1 : 0}" >Close</button>` : ''}
       </div>`;
     }).join(''));
     posList.querySelectorAll('[data-close]').forEach((b) => {
@@ -1303,6 +1371,182 @@ function updateOrderSheetSummary() {
   if (btn) btn.textContent = amtLocal > 0
     ? `${side === 'long' ? 'Buy' : 'Sell'} ${fmt(amtLocal)} ${cur()} of ${m.base} / ${m.quote}`
     : `Enter an amount to ${side === 'long' ? 'buy' : 'sell'} ${m.base} / ${m.quote}`;
+}
+
+/* ================= INLINE ORDER TICKET + ORDER BOOK (Trade tab) ================= */
+
+const TK_LEVS = [1, 2, 3, 5];
+
+function ticketLev() {
+  return Number(document.querySelector('#tk-lev .chip2.on')?.dataset.lev || 1);
+}
+
+function renderTicketLev() {
+  const wrap = $('#tk-lev');
+  if (!wrap) return;
+  const maxLev = Math.max(1, Math.min(5, Number(S.risk?.maxLeverage) || TK_LEVS[TK_LEVS.length - 1]));
+  const levs = TK_LEVS.filter((l) => l <= maxLev);
+  const cur = ticketLev();
+  const eff = levs.includes(cur) ? cur : levs[levs.length - 1];
+  S.tkLev = eff;
+  wrap.innerHTML = levs.map((l) => `<button class="chip2 ${l === eff ? 'on' : ''}" data-lev="${l}">${l}x</button>`).join('')
+    + (maxLev < 5 ? ` <span class="muted u13">new accounts trade at max ${maxLev}x for the grace period</span>` : '');
+  wrap.querySelectorAll('.chip2').forEach((b) => {
+    b.onclick = () => {
+      S.tkLev = Number(b.dataset.lev);
+      wrap.querySelectorAll('.chip2').forEach((x) => x.classList.toggle('on', x === b));
+      updateTicketDom();
+    };
+  });
+}
+
+function syncTicketOt() {
+  const seg = $('#tk-ot');
+  if (!seg) return;
+  S.orderType = S.orderType === 'limit' ? 'limit' : 'market';
+  seg.querySelectorAll('button[data-ot]').forEach((b) => b.classList.toggle('active', b.dataset.ot === S.orderType));
+  $('#tk-limit-field').classList.toggle('hidden', S.orderType !== 'limit');
+}
+
+// The all-in price the house quotes for `lots` at `side`, spread + market impact included
+// (same rule the engine uses when the order actually fills).
+function ticketEntryUgx(side, lots, m) {
+  const spread = (m.spreadBps || 0) / 10_000;
+  const depth = m.depthUgx || 20_000_000;
+  const impact = (m.impactK || 0.15) * Math.min(1, (lots * m.priceUgx) / depth);
+  return side === 'long' ? m.priceUgx * (1 + spread / 2 + impact) : m.priceUgx * (1 - spread / 2 - impact);
+}
+
+function updatePosRange() {
+  const el = $('#pos-range');
+  if (!el) return;
+  const m = S.markets.find((x) => x.id === S.selectedPair);
+  if (!m || !(m.dayLowUgx > 0)) { el.textContent = ''; return; }
+  el.textContent = `24H range ${fmt(m.dayLowUgx)} \u2013 ${fmt(m.dayHighUgx || m.dayLowUgx)}`;
+}
+
+function updateTicketDom() {
+  const m = S.markets.find((x) => x.id === S.selectedPair);
+  if (!m || !$('#tk-sum')) return;
+  const lots = Number($('#tk-lots')?.value || 0);
+  const lev = ticketLev();
+  setHtml($('#tk-buy-sub'), `${m.base} \u2191 vs ${m.quote}`);
+  setHtml($('#tk-sell-sub'), `${m.base} \u2193 vs ${m.quote}`);
+  $('#tk-lots-label').textContent = `Amount (lots of ${m.base})`;
+  const closed = S.paused || (S.marketHours && S.marketHours.open === false);
+  const notional = lots > 0 ? lots * m.priceUgx : 0;
+  const maxNotional = Number(S.risk?.maxNotionalUgx) || 20_000_000;
+  const margin = notional / lev;
+  const hint = $('#tk-amt-hint');
+  if (hint) hint.textContent = lots > 0 ? `\u2248 ${money(notional)} notional at the current price` : '1 lot = 1 unit of the base commodity';
+  const sum = $('#tk-sum');
+  if (sum) setHtml(sum, `
+    <div><span>Price now</span><b>${fmt(m.priceUgx)} UGX</b></div>
+    <div><span>Bid / Ask</span><b><span class="green">${fmt(m.bidUgx || m.priceUgx, 2)}</span> / <span class="red">${fmt(m.askUgx || m.priceUgx, 2)}</span></b></div>
+    <div><span>Notional (${fmt(lots || 0)} lots)</span><b>${money(notional)}</b></div>
+    <div><span>Est. margin required (${lev}x)</span><b>${money(margin)}</b></div>
+    <div><span>Most you can lose</span><b class="red">${money(margin * 0.9)}</b></div>
+    ${notional > maxNotional ? `<div><span class="red">Above the max position size (${money(maxNotional)}) \u2014 reduce lots or leverage</span></div>` : ''}
+  `);
+  const blockMsg = closed ? 'Market is closed \u2014 Monday 00:00 to Saturday 00:00 EAT' : (!lots || lots <= 0 ? 'Enter an amount in lots' : '');
+  for (const id of ['tk-buy', 'tk-sell']) {
+    const b = $(`#${id}`);
+    if (b) b.disabled = !!blockMsg || notional > maxNotional;
+  }
+}
+
+async function submitTicket(side) {
+  const m = S.markets.find((x) => x.id === S.selectedPair);
+  if (!m) return;
+  const lots = Number($('#tk-lots')?.value || 0);
+  if (!(lots > 0)) return toast('Enter an amount in lots first', true);
+  const lev = ticketLev();
+  const sl = Number($('#tk-sl')?.value) || null;
+  const tp = Number($('#tk-tp')?.value) || null;
+  const btn = $(side === 'long' ? '#tk-buy' : '#tk-sell');
+  btn.disabled = true;
+  const label = btn.innerHTML;
+  try {
+    if (S.orderType === 'limit') {
+      const trigger = Number($('#tk-limit')?.value);
+      if (!trigger) { toast('Enter a limit price', true); return; }
+      if (S.practice) throw new Error('Practice accounts place market orders only');
+      await api('orders', 'POST', { pair: S.selectedPair, side, type: 'limit', triggerPrice: trigger, notionalUgx: Math.round(lots * trigger), leverage: lev, stopLoss: sl || undefined, takeProfit: tp || undefined });
+      toast(`Limit order placed \u2014 ${side === 'long' ? 'buys' : 'sells'} ${fmt(lots)} lots at ${fmt(trigger)} UGX`);
+    } else {
+      const notional = Math.round(ticketEntryUgx(side, lots, m) * lots);
+      if (S.practice) {
+        const r = await api('paper/order', 'POST', { pair: S.selectedPair, side, notionalUgx: notional, leverage: lev, stopLoss: sl, takeProfit: tp });
+        toast(`Practice: ${side === 'long' ? 'bought' : 'sold'} ${fmt(r.position.qtyBase, 2)} lots at ${fmt(r.position.entryUgx, 2)} UGX`);
+      } else {
+        const r = await api('positions', 'POST', { pair: S.selectedPair, side, notionalUgx: notional, leverage: lev, stopLoss: sl, takeProfit: tp });
+        toast(`${side === 'long' ? 'Bought' : 'Sold'} ${fmt(r.position.qtyBase, 2)} lots at ${fmt(r.position.entryUgx, 2)} UGX`);
+      }
+    }
+    refreshMe();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = label;
+    updateTicketDom();
+  }
+}
+
+// The book is the house's own quote ladder: each level is a slice of the market's
+// depth quoted at the engine's real spread + impact rule, so what you see is what fills.
+const OB_FRACS = [0.0025, 0.005, 0.01, 0.02];
+
+function obLevels(m) {
+  const spread = (m.spreadBps || 0) / 10_000;
+  const depth = m.depthUgx || 20_000_000;
+  return OB_FRACS.map((f) => {
+    const notional = depth * f;
+    const impact = (m.impactK || 0.15) * f;
+    const bid = m.priceUgx * (1 - spread / 2 - impact);
+    const ask = m.priceUgx * (1 + spread / 2 + impact);
+    return { notional, bid, ask, lots: Math.round(notional / ((bid + ask) / 2)) };
+  });
+}
+
+function updateOrderBookDom() {
+  const wrap = $('#ob-book');
+  if (!wrap || wrap.classList.contains('hidden')) return;
+  const m = S.markets.find((x) => x.id === S.selectedPair);
+  if (!m || !(m.priceUgx > 0)) return;
+  const lv = obLevels(m);
+  const maxLots = Math.max(...lv.map((l) => l.lots), 1);
+  const row = (kind, price, lots, f) => `
+    <button class="ob-row ${kind}" data-kind="${kind}" data-price="${(Math.round(price * 100) / 100).toFixed(2)}" data-lots="${lots}">
+      <i class="ob-bar" data-w="${Math.round((f / OB_FRACS[OB_FRACS.length - 1]) * 100)}"></i>
+      <span class="px">${fmt(price, 2)}</span>
+      <span class="sz">${fmt(lots, 0)}</span>
+    </button>`;
+  const asks = lv.slice().reverse().map((l, i) => row('ask', l.ask, l.lots, OB_FRACS[OB_FRACS.length - 1 - i])).join('');
+  const bids = lv.map((l, i) => row('bid', l.bid, l.lots, OB_FRACS[i])).join('');
+  setHtml(wrap, `
+    <div class="ob-cols ob-head muted u11"><span>You sell at (bid)</span><span>You buy at (ask)</span></div>
+    <div class="ob-cols">${asks}</div>
+    <button class="ob-mid" data-kind="mid" data-lots="0">
+      <span class="u11 muted">spread ${(m.spreadBps || 0).toFixed(0)} bps</span>
+      <b>${fmt(m.priceUgx, 2)} UGX</b>
+      <span class="u11 muted">tap = market</span>
+    </button>
+    <div class="ob-cols">${bids}</div>
+  `);
+  wrap.querySelectorAll('.ob-bar').forEach((el) => { el.style.width = (el.dataset.w || 0) + '%'; });
+}
+
+function renderMyTrades() {
+  const wrap = $('#ob-trades');
+  if (!wrap) return;
+  const txs = (S.user?.txs || []).filter((t) => ['trade_open', 'trade_close', 'order_filled', 'auto_close'].includes(t.type)).slice(0, 12);
+  if (!txs.length) { setHtml(wrap, '<div class="empty">No trades yet \u2014 your fills will appear here</div>'); return; }
+  setHtml(wrap, txs.map((t) => `
+    <div class="pos-row row">
+      <span class="u12">${esc(t.note || t.type)}</span>
+      <span class="muted u11">${new Date(t.t).toLocaleString()}</span>
+    </div>`).join(''));
 }
 
 function openOrderSheet(side) {
@@ -3334,6 +3578,10 @@ function applyStreamTick(d) {
     }
     if (t.change24h != null) m.change24h = t.change24h;
     if (t.spreadBps != null) m.spreadBps = t.spreadBps;
+    if (t.bidUgx != null) m.bidUgx = t.bidUgx;
+    if (t.askUgx != null) m.askUgx = t.askUgx;
+    if (t.dayHighUgx != null) m.dayHighUgx = t.dayHighUgx;
+    if (t.dayLowUgx != null) m.dayLowUgx = t.dayLowUgx;
     if (t.volume24h != null) m.volume24h = t.volume24h;
     if (t.shock !== undefined) m.shock = t.shock;
     if (Array.isArray(t.spark) && t.spark.length) m.sparkline = t.spark;
@@ -3342,6 +3590,8 @@ function applyStreamTick(d) {
   if (route.tab === 'markets') updateMarketsDom();
   else if (route.tab === 'trade') {
     updateTradeHeader();
+    updateTicketDom();
+    updateOrderBookDom();
     if (route.sub[0] !== 'swap') drawMainChart();
   }
   if (Date.now() - (S._snapAt || 0) > 30000) {

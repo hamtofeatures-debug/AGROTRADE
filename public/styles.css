@@ -711,3 +711,32 @@ canvas.chart { height: 320px; touch-action: pan-y; user-select: none; -webkit-us
 .tbl-wrap { overflow-x: auto; }
 .faq-q { font-size: 14px; }
 .faq-a { margin-top: 3px; font-size: 13px; line-height: 1.5; }
+
+/* ---- Trade tab: inline order ticket ---- */
+.tk-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.tk-actions { display: grid; gap: 8px; margin-top: 12px; }
+.tk-btn { display: flex; flex-direction: column; align-items: center; gap: 1px; min-height: 52px; font-size: 15px; font-weight: 700; letter-spacing: 0.02em; }
+.tk-btn .tk-sub { font-size: 11.5px; font-weight: 500; opacity: 0.85; letter-spacing: 0; }
+.tk-btn:disabled { opacity: 0.45; }
+
+/* ---- Trade tab: order book ladder (house quote depth) ---- */
+.ob-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin-bottom: 3px; }
+.ob-head { display: flex; justify-content: space-between; margin: 2px 2px 6px; }
+.ob-row { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 34px; padding: 5px 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; overflow: hidden; font-size: 13px; }
+.ob-row .px { position: relative; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ob-row .sz { position: relative; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ob-row .ob-bar { position: absolute; top: 0; bottom: 0; left: 0; width: 0; opacity: 0.16; }
+.ob-row.ask .px { color: var(--red); }
+.ob-row.ask .ob-bar { background: var(--red); }
+.ob-row.ask { flex-direction: row-reverse; }
+.ob-row.bid .px { color: var(--green); }
+.ob-row.bid .ob-bar { background: var(--green); }
+.ob-row:active { border-color: var(--strong); }
+.ob-mid { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; margin: 6px 0; padding: 9px 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; font-size: 15px; }
+.ob-mid b { font-variant-numeric: tabular-nums; }
+
+/* ---- Trade tab: positions card ---- */
+.pos-pair { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pos-badge { display: inline-flex; align-items: center; gap: 3px; padding: 2px 8px; border-radius: 99px; font-size: 11.5px; font-weight: 700; }
+.pos-badge.up { background: var(--ok-bg); color: var(--ok-fg); }
+.pos-badge.dn { background: var(--bad-bg); color: var(--bad-fg); }

@@ -143,11 +143,16 @@ function marketTickPayload() {
       const price = engine.midUgx(m);
       const change24h = m.dayOpenUgx ? ((price - m.dayOpenUgx) / m.dayOpenUgx) * 100 : 0;
       const shock = engine.freshShock(m);
+      const halfSpread = ((m.effectiveSpreadBps || m.spreadBps) / 10_000) / 2;
       return {
         id: m.id,
         priceUgx: Math.round(price * 100) / 100,
         change24h: Math.round(change24h * 100) / 100,
         spreadBps: m.effectiveSpreadBps,
+        bidUgx: Math.round(price * (1 - halfSpread) * 100) / 100,
+        askUgx: Math.round(price * (1 + halfSpread) * 100) / 100,
+        dayHighUgx: Math.round((m.dayHighUgx ?? price) * 100) / 100,
+        dayLowUgx: Math.round((m.dayLowUgx ?? price) * 100) / 100,
         volume24h: Math.round(m.volumeUgx24h),
         shock: shock ? { pct: shock.pct } : null,
         spark: (m.tickHistory || []).slice(-40).map((p) => p.p),
