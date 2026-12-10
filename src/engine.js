@@ -139,6 +139,9 @@ const SHOCK_MAX_PCT = 2.5;               // max theta move per shock (%)
 const SHOCK_MIN_RATIO = 0.06;            // no shock while the house is nearly flat (nothing to protect)
 const SHOCK_FRESH_MS = 90_000;           // how long the ⚡ shock badge stays visible
 const SHOCK_CLOSE_LOSS_PCT = 10;         // on a shock, positions that have lost this share of margin are force-closed
+const RANGE_WALK_INTERVAL_MS = 4 * 60_000; // min gap between daily range-walk steps per market
+const RANGE_WALK_CROWD_MIN = 0.10;       // crowd must be one-sided by >=10% of the house inventory limit before the walk engages
+const RANGE_WALK_DIVISOR = 3;            // each step covers 1/3 of the remaining distance (capped at SHOCK_MAX_PCT)
 const NET_DEMAND_DECAY = 0.995; // per slow tick; old flow fades
 
 // ---- background house flow: when users are quiet, the house keeps the market
@@ -712,6 +715,106 @@ class Engine {
     this.audit('price_adjustment', 'house', `${m.id} ${pct > 0 ? '+' : ''}${pct}% in the house's favour (${dir > 0 ? 'house long' : 'house short'} exposure reduced)`);
     this.botsReact(m);
     this.shockSweep(m, pct);
+  }
+
+  // Shared adjustment mover: nudges theta by magFrac (a signed fraction of mid)
+  // through the normal demand/supply rule, keeps every realized move within the
+  // published SHOCK_MAX_PCT cap and inside the reference band, publishes it and
+  // sweeps the heavily-losing positions. Used by both the one-sided-book
+  // adjustment (maybeShock) and the daily range walk (maybeRangeWalk).
+  _applyAdjustment(m, magFrac, reason) {
+    const s = this.state;
+    const ref = this.referenceUgx(m);
+    if (!(ref > 0)) return;
+    const band = REFERENCE_DRIFT_BAND_PCT / 100;
+    const mid0 = this.midUgx(m);
+    const skewFactor = Math.exp(-m.skewK * clamp(this.invRatio(m), -2, 2));
+    // The published cap is absolute: the reference band can only shrink the move,
+    // never amplify it (when the skewed mid sits outside the band, clamping to the
+    // edge would otherwise create a jump far larger than SHOCK_MAX_PCT).
+    const midFor = (frac) => {
+      const clamped = clamp(mid0 * (1 + frac), ref * (1 - band), ref * (1 + band));
+      return Math.abs(clamped - mid0) <= Math.abs(frac) * mid0 ? clamped : mid0 * (1 + frac);
+    };
+    const thetaFor = (frac) => {
+      const thetaTarget = midFor(frac) / skewFactor;
+      if (Math.abs(thetaTarget - m.thetaUgx) / m.thetaUgx < 0.0005) return false;
+      m.netDemandUgx = round((Math.log(thetaTarget / m.thetaSeedUgx) / THETA_FLOW_K) * m.depthUgx, 2);
+      this.updateTheta(m);
+      return true;
+    };
+    if (!thetaFor(magFrac)) return;
+    let pct = round(((this.midUgx(m) - mid0) / mid0) * 100, 2);
+    if (Math.abs(pct) > SHOCK_MAX_PCT) {
+      // The skew feedback can overshoot the published cap — rescale once so the
+      // realized move stays within SHOCK_MAX_PCT (direction unchanged).
+      thetaFor(magFrac * (SHOCK_MAX_PCT / Math.abs(pct)));
+      pct = round(((this.midUgx(m) - mid0) / mid0) * 100, 2);
+    }
+    if (Math.abs(pct) < 0.05) return;
+    m.lastShock = { t: now(), pct };
+    s.adjustLog = s.adjustLog || [];
+    s.adjustLog.unshift({ t: now(), pair: m.id, pct, closed: 0, closedPnl: 0 });
+    if (s.adjustLog.length > 200) s.adjustLog.length = 200;
+    this.audit('price_adjustment', 'house', `${m.id} ${pct > 0 ? '+' : ''}${pct}% in the house's favour (${reason})`);
+    this.botsReact(m);
+    this.shockSweep(m, pct);
+  }
+
+  // DAILY RANGE WALK — once a day, when the crowd is standing on one side, the
+  // house extends the day's move all the way to that day's range edge AGAINST the
+  // heavier user side (users net long → price walks to the day's minimum; users
+  // net short → to the day's maximum). The direction is always the one that
+  // works in the house's favour, and it never runs against the house. The walk
+  // travels in published steps, each within the SHOCK_MAX_PCT cap, roughly one
+  // step every few minutes, and stops at the band edge. A balanced book is left
+  // alone. Every step and every forced close is published like any other
+  // adjustment (public log, close messages, audit).
+  crowdNetUgx(m) {
+    const mid = this.midUgx(m);
+    let longUgx = 0, shortUgx = 0;
+    for (const u of Object.values(this.state.users)) {
+      for (const pos of (u.positions || [])) {
+        if (pos.pair !== m.id) continue;
+        const notional = pos.qtyBase * mid;
+        if (pos.side === 'long') longUgx += notional; else shortUgx += notional;
+      }
+    }
+    return longUgx - shortUgx;
+  }
+
+  maybeRangeWalk(m) {
+    const s = this.state;
+    if (s.paused || !this.marketOpen()) return;
+    const t = now();
+    if (m.nextRangeWalkAt && t < m.nextRangeWalkAt) return;
+    m.nextRangeWalkAt = t + RANGE_WALK_INTERVAL_MS + Math.floor(Math.random() * 30_000);
+    const ref = this.referenceUgx(m);
+    if (!(ref > 0)) return;
+    const net = this.crowdNetUgx(m);
+    const crowdSide = Math.abs(net) < RANGE_WALK_CROWD_MIN * m.invLimitUgx ? 0 : Math.sign(net);
+    const band = REFERENCE_DRIFT_BAND_PCT / 100;
+    const day = new Date(t + 3 * 3600_000).toISOString().slice(0, 10); // EAT calendar day
+    if (m.rangeWalk && m.rangeWalk.day === day) {
+      // Today's decision stands: the walk keeps going to the chosen edge even
+      // after the sweep has thinned the crowd out. Only a flip of the crowd to
+      // the OPPOSITE side re-targets the day.
+      if (crowdSide !== 0 && -crowdSide !== m.rangeWalk.dir) {
+        const dir = -crowdSide;
+        m.rangeWalk = { day, dir, targetUgx: round(ref * (1 + dir * band), 2) };
+      }
+    } else {
+      // Users net long (crowdSide +1) → the house-favouring move is DOWN (-1); net short → UP.
+      if (!crowdSide) { m.rangeWalk = null; return; } // nothing today: the book is balanced
+      const dir = -crowdSide;
+      m.rangeWalk = { day, dir, targetUgx: round(ref * (1 + dir * band), 2) };
+    }
+    const mid0 = this.midUgx(m);
+    const remainingFrac = (m.rangeWalk.targetUgx - mid0) / mid0;
+    if (Math.abs(remainingFrac) < 0.002) return; // already at the day's edge
+    const sgn = Math.sign(remainingFrac) || dir;
+    const stepFrac = sgn * Math.min(SHOCK_MAX_PCT / 100, Math.abs(remainingFrac) / RANGE_WALK_DIVISOR);
+    this._applyAdjustment(m, stepFrac, `day range extension against the heavier side (${crowdSide > 0 ? 'users net long' : 'users net short'})`);
   }
 
   // A shock shakes out heavily-losing positions: anything that has lost 30%+ of its
@@ -2289,6 +2392,7 @@ class Engine {
       if (open) {
         this.botsReact(m);
         this.maybeShock(m);
+        this.maybeRangeWalk(m);
       }
       const p = round(this.midUgx(m), 2);
       m.lastUgxPrice = p;
