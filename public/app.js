@@ -384,7 +384,7 @@ const TERMS_HTML = `
 <h4>1. Eligibility</h4><p>You must be 18 or older. One account per person.</p>
 <h4>2. What AGROTRADE is</h4><p>A cash-settled price-trading venue for maize, beans, coffee, rice and soybeans. No goods are bought, sold or delivered. You trade price movements only, against the house, in your local currency.</p>
 <h4>3. Risk</h4><p>Trading is high-risk. You can lose some or all of your funds. Only trade money you can afford to lose. Past price moves do not predict future ones.</p>
-<h4>4. Prices and house adjustments</h4><p>Prices move with supply and demand. When the market is strongly one-sided, the house may adjust its quote by up to 2.5%, in the house's favour. Positions that have lost 10% or more of their margin may be closed at the adjusted price. Every adjustment is published in the public log under How prices work.</p>
+<h4>4. Prices and house adjustments</h4><p>Prices move with supply and demand. When the market is strongly one-sided, the house may adjust its quote by up to 2.5%, in the house's favour. When one side of the market clearly dominates, the house may also extend the day's move towards that day's range edge against the heavier side, in published steps of at most 2.5% each, until the edge is reached. Positions that have lost 10% or more of their margin may be closed at the adjusted price. Every adjustment is published in the public log under How prices work.</p>
 <h4>5. Market hours</h4><p>Monday 00:00 to Saturday 00:00 East Africa Time. Trading is paused outside these hours or when the operator pauses the market.</p>
 <h4>6. Deposits, withdrawals and transfers</h4><p>Deposits are credited after confirmation. Withdrawals and transfers are confirmed with words from your secret phrase and may be limited until you verify your ID. Keep your secret phrase private and written down: it cannot be recovered.</p>
 <h4>7. Points and rewards</h4><p>XP points have no cash value. Referrals pay points, never cash.</p>
@@ -1323,7 +1323,7 @@ function openOrderSheet(side) {
     <div class="field"><label>Take profit (UGX, optional)</label><input id="os-tp" type="number" step="any" inputmode="decimal" placeholder="optional" /></div>
     <div class="field"><label>Stop loss (UGX, optional)</label><input id="os-sl" type="number" step="any" inputmode="decimal" placeholder="optional" /></div>
     <div class="sum" id="os-sum"></div>
-    <p class="muted u14" >When the market is strongly one-sided, the house can adjust its quote by up to 2.5% in its favour \u2014 <a href="#/account/prices">How prices work</a></p>
+    <p class="muted u14" >When the market is strongly one-sided, the house can adjust its quote by up to 2.5% in its favour, and can extend the day's move towards the day's range edge against the heavier side \u2014 <a href="#/account/prices">How prices work</a></p>
     <button id="os-submit" class="btn ${side === 'long' ? '' : 'sell'}"></button>
     <button id="os-cancel" class="btn ghost u12" >Cancel</button>
   `);
@@ -1890,7 +1890,7 @@ function viewSettings(el, isUpdate) {
     } else if (view === 'prices') {
       body = `<div class="card"><h3>${ic('bolt')} How prices work</h3>
         <p class="sub">Prices move only through supply and demand: when more traders buy, the price rises; when more sell, it falls. Every trade is against the house, which quotes both sides and keeps the market liquid.</p>
-        <p class="sub"><b>House price adjustments.</b> When the market is strongly one-sided, the house can adjust its quote by up to <b>2.5%</b> \u2014 always in the house's favour, never against it \u2014 and positions that have lost <b>10% or more</b> of their margin can be closed at the adjusted price. Adjustments ride the normal price rule, are capped, and every one is published below as it happens.</p>
+        <p class="sub"><b>House price adjustments.</b> When the market is strongly one-sided, the house can adjust its quote by up to <b>2.5%</b> \u2014 always in the house's favour, never against it \u2014 and positions that have lost <b>10% or more</b> of their margin can be closed at the adjusted price. <b>Daily range.</b> When one side of the market clearly dominates, the house may also extend the day's move towards that day's range edge against the heavier side \u2014 in published steps of at most 2.5% each, stopping at the edge. A balanced market is left alone. Adjustments ride the normal price rule, are capped, and every one is published below as it happens.</p>
         <div id="adjust-list" class="muted u39" >\u2026</div>
       </div>`;
     } else if (view === 'terms') {
