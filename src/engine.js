@@ -32,11 +32,11 @@ const LP_FEE_BPS = 30;                   // LP pool fee on notional
 const LP_SEED_UGX = 25_000_000;          // every pool is seeded with 25M UGX in code
 
 // ---- risk, trust and growth parameters (all hardcoded) ----
-const REFERENCE_DRIFT_BAND_PCT = 15;     // house price may drift max ±15% from the operator reference price
+const REFERENCE_DRIFT_BAND_PCT = Math.min(50, Math.max(10, Number(process.env.AGRO_REFERENCE_BAND_PCT) || 40)); // house price may drift max ±band% from the operator reference price (env-tunable, default ±40%)
 const DAILY_LOSS_LIMIT_PCT = 30;         // a user may lose at most 30% of day-start equity per day
 const MAX_POSITION_NOTIONAL_UGX = 20_000_000;
 const NEW_ACCOUNT_MAX_LEVERAGE = 2;      // accounts younger than the grace period trade at max 2x
-const MAX_LEVERAGE = 50;                 // house-wide ceiling; wipe-out move ≈ 90% / leverage
+const MAX_LEVERAGE = 5;                  // house-wide ceiling; wipe-out move ≈ 90% / leverage (≈18% at 5x)
 const MAX_WALLETS = 1;                   // one wallet per account, always connected to trading
 const LEVERAGE_GRACE_HOURS = 72;
 const KYC_LIMITS_UGX = {
@@ -124,9 +124,9 @@ const COMMODITIES = {
 //   skewK        — how hard the house skews price to work off its inventory
 //   invLimitUgx  — house inventory (UGX) at which skew saturates
 const MARKET_SEEDS = [
-  { id: 'MAIZE-BEANS',   base: 'MAIZE',    quote: 'BEANS',    thetaSeedUgx: 1200,  depthUgx: 20_000_000, spreadBps: 40, impactK: 0.15, skewK: 0.35, invLimitUgx: 50_000_000 },
-  { id: 'COFFEE-RICE',   base: 'COFFEE',   quote: 'RICE',     thetaSeedUgx: 12000, depthUgx: 15_000_000, spreadBps: 60, impactK: 0.20, skewK: 0.40, invLimitUgx: 40_000_000 },
-  { id: 'SOYBEANS-RICE', base: 'SOYBEANS', quote: 'RICE',     thetaSeedUgx: 4200,  depthUgx: 15_000_000, spreadBps: 50, impactK: 0.18, skewK: 0.40, invLimitUgx: 40_000_000 },
+  { id: 'MAIZE-BEANS',   base: 'MAIZE',    quote: 'BEANS',    thetaSeedUgx: 1200,  depthUgx: 20_000_000, spreadBps: 80, impactK: 0.15, skewK: 0.35, invLimitUgx: 50_000_000 },
+  { id: 'COFFEE-RICE',   base: 'COFFEE',   quote: 'RICE',     thetaSeedUgx: 12000, depthUgx: 15_000_000, spreadBps: 120, impactK: 0.20, skewK: 0.40, invLimitUgx: 40_000_000 },
+  { id: 'SOYBEANS-RICE', base: 'SOYBEANS', quote: 'RICE',     thetaSeedUgx: 4200,  depthUgx: 15_000_000, spreadBps: 100, impactK: 0.18, skewK: 0.40, invLimitUgx: 40_000_000 },
 ];
 
 const THETA_MIN_FACTOR = 0.5;  // theta can fall to half the seed
@@ -659,7 +659,7 @@ class Engine {
   // it is always resolved in the house's favour (against the crowd's open exposure)
   // and can never work against the house. Adjustments ride through the normal
   // demand/supply rule, are capped at SHOCK_MAX_PCT, and can never push theta
-  // outside the ±15% reference band. Every adjustment is published on
+  // outside the ±REFERENCE_DRIFT_BAND_PCT reference band. Every adjustment is published on
   // GET /api/adjustments and in Account → How prices work.
   // --------------------------------------------------------------------------
   maybeShock(m) {
@@ -840,7 +840,8 @@ class Engine {
     if (m.nextHouseFlow && t < m.nextHouseFlow) return;
     m.nextHouseFlow = t + HOUSE_FLOW_MIN_GAP_MS + Math.floor(Math.random() * (HOUSE_FLOW_MAX_GAP_MS - HOUSE_FLOW_MIN_GAP_MS));
     const ref = this.referenceUgx(m);
-    const dev = ref > 0 ? clamp(this.midUgx(m) / ref - 1, -0.15, 0.15) : 0;
+    const wander = REFERENCE_DRIFT_BAND_PCT / 200; // bot flow mean-reverts inside half the band, so the wander never runs to the band edges
+    const dev = ref > 0 ? clamp(this.midUgx(m) / ref - 1, -wander, wander) : 0;
     const ratio = clamp(this.invRatio(m), -1, 1);
     let pLong = 0.5 + 0.9 * ratio - 3.5 * dev;
     pLong = clamp(pLong, 0.12, 0.88);

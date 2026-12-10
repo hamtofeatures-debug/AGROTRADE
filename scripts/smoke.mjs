@@ -332,7 +332,8 @@ console.log('re-login ok');
 // ---- reference (oracle) prices + drift band ----
 {
   const mk = (await j('/markets')).markets.find((x) => x.id === 'MAIZE-BEANS');
-  if (mk.referenceUgx !== 1200 || mk.referenceBandPct !== 15) throw new Error('reference missing: ' + JSON.stringify({ ref: mk.referenceUgx, band: mk.referenceBandPct }));
+  const bandPct = Math.min(50, Math.max(10, Number(process.env.AGRO_REFERENCE_BAND_PCT) || 40));
+  if (mk.referenceUgx !== 1200 || mk.referenceBandPct !== bandPct) throw new Error('reference missing: ' + JSON.stringify({ ref: mk.referenceUgx, band: mk.referenceBandPct }));
   await j('/admin/seed', 'POST', { prices: { MAIZE: 1300 } }, A);
   const mk2 = (await j('/markets')).markets.find((x) => x.id === 'MAIZE-BEANS');
   if (mk2.referenceUgx !== 1300) throw new Error('seed must update reference, got ' + mk2.referenceUgx);
