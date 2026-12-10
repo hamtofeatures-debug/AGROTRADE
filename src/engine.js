@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const { hashPassword, verifyPassword, generatePhrase, hashPhrase } = require('./auth');
 
 const STATE_PATH = process.env.AGROTRADE_STATE || require('path').join(__dirname, '..', 'data', 'state.json');
+const dbmodel = require('./dbmodel');
 const AUDIT_FILE = process.env.AGRO_AUDIT_FILE || null;
 const AUDIT_WEBHOOK = /^https:\/\//.test(process.env.AGRO_AUDIT_WEBHOOK || '') ? process.env.AGRO_AUDIT_WEBHOOK : null;
 const AUDIT_WEBHOOK_TOKEN = process.env.AGRO_AUDIT_WEBHOOK_TOKEN || '';
@@ -408,16 +409,45 @@ class Engine {
         [JSON.stringify(this.state)]
       );
       await this.dbBackup();
+      await this._relFlush();
     } catch (e) {
       console.error('[engine] database save failed (local file mirror is still written):', e.message);
     }
+  }
+
+  _relPush(kind, row) {
+    if (!this._relOk || !this.db) return;
+    (this._relQ = this._relQ || { audit: [], ledger: [] })[kind].push(row);
+  }
+
+  async _relFlush() {
+    if (!this._relOk || !this.db || this._relBusy) return;
+    this._relBusy = true;
+    const q = this._relQ || { audit: [], ledger: [] };
+    const audit = q.audit.splice(0), ledger = q.ledger.splice(0);
+    try {
+      if (audit.length) await dbmodel.appendAudit(this.db, audit);
+      if (ledger.length) await dbmodel.appendLedger(this.db, ledger);
+      if (Date.now() - (this._projAt || 0) > 20_000) { this._projAt = Date.now(); await dbmodel.projectState(this.db, this.state); }
+    } catch (e) {
+      // put the rows back (in order) so nothing is lost; the next flush retries
+      q.audit.unshift(...audit); q.ledger.unshift(...ledger);
+      this._relQ = q;
+      console.error('[engine] relational write failed (will retry):', e.message);
+    }
+    this._relBusy = false;
   }
 
   async dbBackup() {
     if (this._dbBackupDay === new Date().toISOString().slice(0, 10)) return;
     try {
       const day = new Date().toISOString().slice(0, 10);
-      await this.db.query('INSERT INTO agrotrade_backups (day, data) VALUES ($1, $2::jsonb) ON CONFLICT (day) DO NOTHING', [day, JSON.stringify(this.state)]);
+      if (BACKUP_KEY) {
+        // encrypted at rest: the database copy is as unreadable as the file copy
+        await this.db.query('INSERT INTO agrotrade_backups (day, data, enc) VALUES ($1, NULL, $2) ON CONFLICT (day) DO NOTHING', [day, dbmodel.encryptBackup(BACKUP_KEY, Buffer.from(JSON.stringify(this.state)))]);
+      } else {
+        await this.db.query('INSERT INTO agrotrade_backups (day, data) VALUES ($1, $2::jsonb) ON CONFLICT (day) DO NOTHING', [day, JSON.stringify(this.state)]);
+      }
       await this.db.query('DELETE FROM agrotrade_backups WHERE day IN (SELECT day FROM agrotrade_backups ORDER BY day DESC OFFSET 14)');
       this._dbBackupDay = day;
     } catch (e) {
@@ -437,13 +467,22 @@ class Engine {
     }
     this.db = new pg.Pool({
       connectionString: process.env.DATABASE_URL || process.env.NEON_DATABASE_URL,
-      ssl: { rejectUnauthorized: false },
-      max: 2,
+      ssl: /sslmode=disable|@(localhost|127\.0\.0\.1)[:/]/.test(process.env.DATABASE_URL || process.env.NEON_DATABASE_URL) ? false : { rejectUnauthorized: false },
+      max: 3,
       connectionTimeoutMillis: 10_000,
     });
     try {
       await this.db.query('CREATE TABLE IF NOT EXISTS agrotrade_state (id TEXT PRIMARY KEY, data JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())');
       await this.db.query('CREATE TABLE IF NOT EXISTS agrotrade_backups (day TEXT PRIMARY KEY, data JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())');
+      // Relational tables (append-only audit + ledger, queryable projections). A failure here
+      // must never take trading down, so it is isolated from the state load below.
+      try {
+        await dbmodel.ensureSchema(this.db);
+        this._relOk = true;
+      } catch (e) {
+        this._relOk = false;
+        console.error('[engine] relational schema unavailable (state storage unaffected):', e.message);
+      }
       // Single-instance guard: the whole state is one JSONB row, so two live
       // instances would overwrite each other (last write wins, balances lost).
       // A session-level advisory lock is held on a dedicated connection for the
@@ -464,6 +503,12 @@ class Engine {
         await this.persistDb();
       }
       this.storage = 'postgres';
+      if (this._relOk) {
+        try { await dbmodel.backfill(this.db, this.state); await dbmodel.projectState(this.db, this.state); }
+        catch (e) { console.error('[engine] relational backfill failed:', e.message); }
+        this._relTimer = setInterval(() => this._relFlush().catch(() => {}), 5000);
+        if (this._relTimer.unref) this._relTimer.unref();
+      }
     } catch (e) {
       console.error('[engine] database unreachable (' + e.message + ') — falling back to the local state file');
       try { await this.db.end(); } catch (_) { /* already closed */ }
@@ -539,6 +584,7 @@ class Engine {
       }
     }
     if (AUDIT_WEBHOOK) this._auditEnqueue(entry);
+    this._relPush('audit', entry);
   }
 
   _auditEnqueue(entry) {
@@ -2193,6 +2239,7 @@ class Engine {
     if (meta) tx.meta = meta;
     user.txs.unshift(tx);
     if (user.txs.length > 200) user.txs.length = 200;
+    this._relPush('ledger', { ...tx, userId: user.id });
   }
 
   performanceStats(user) {
@@ -2305,7 +2352,7 @@ class Engine {
           const r = this.executeMarketOrder(user, o.pair, o.side, o.notionalUgx, o.leverage, {});
           if (r.error) remaining.push(o);
           else {
-            user.txs.unshift({ seq: s.txSeq++, type: 'order_filled', amount: 0, note: `LIMIT ${o.side} ${o.pair} filled @ ${price.toFixed(2)} UGX`, t: now() });
+            user.txs.unshift({ seq: s.txSeq++, type: 'order_filled', amount: 0, note: `LIMIT ${o.side} ${o.pair} filled @ ${price.toFixed(2)} UGX`, t: now() }); this._relPush('ledger', { ...user.txs[0], userId: user.id });
           }
         } else {
           remaining.push(o);
@@ -2329,7 +2376,7 @@ class Engine {
         if (liquidated || hitSL || hitTP) {
           this.closePosition(user, pos.id, { bot: false });
           const why = liquidated ? 'Liquidated' : hitSL ? 'Stop-loss hit' : 'Take-profit hit';
-          user.txs.unshift({ seq: s.txSeq++, type: 'auto_close', amount: 0, note: `${why}: ${pos.side} ${pos.pair}`, t: now() });
+          user.txs.unshift({ seq: s.txSeq++, type: 'auto_close', amount: 0, note: `${why}: ${pos.side} ${pos.pair}`, t: now() }); this._relPush('ledger', { ...user.txs[0], userId: user.id });
         }
       }
     }
@@ -2708,6 +2755,7 @@ class Engine {
   }
 
   stop() {
+    if (this._relTimer) { clearInterval(this._relTimer); this._relTimer = null; }
     clearInterval(this.timer);
     clearInterval(this.botTimer);
     if (this.priceTimer) {
