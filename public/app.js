@@ -20,7 +20,8 @@ const S = {
   paused: false,
   tab: 'markets',
   selectedPair: localStorage.getItem('agro_pair') || 'MAIZE-BEANS',
-  chartTf: localStorage.getItem('agro_tf') || '1H',
+  chartTf: localStorage.getItem('agro_tf') || '15m',
+  chartVol: localStorage.getItem('agro_cvol') || '1',
   chartInd: localStorage.getItem('agro_ind') || '',
   chartType: localStorage.getItem('agro_ctype') || 'candle',
   chartMA: localStorage.getItem('agro_cma') || '1',
@@ -776,97 +777,153 @@ function viewTrade(el, isUpdate) {
     el.dataset.tabMatch = '1';
     el.dataset.tview = 'trade';
     el.innerHTML = `
-      <div class="card">
-        <div class="row">
-          <select id="pair-select"></select>
-          <div class="u5">
-            <button id="btn-trade-alert" class="btn sm ghost" aria-label="Set a price alert">${ic('bell', 15)}</button>
-            <button id="btn-go-swap" class="btn sm ghost">${ic('swap', 15)} Swap</button>
+      <section class="tr-head">
+        <div class="pairbar" id="pairbar" role="tablist" aria-label="Markets"></div>
+        <div class="tr-price">
+          <div class="tr-price-top">
+            <span class="tr-lbl">Pair price <button class="info-btn" data-info="price" aria-label="About this price">${ic('info', 14)}</button></span>
+            <span class="tr-quick">
+              <button id="btn-trade-alert" class="icon-chip" aria-label="Set a price alert">${ic('bell', 17)}</button>
+              <button id="btn-go-swap" class="icon-chip wide">${ic('swap', 16)} Swap</button>
+            </span>
           </div>
+          <div class="tr-price-row"><span id="trade-price" class="tr-px">\u2013</span><span class="tr-cur">UGX</span></div>
+          <div class="tr-chg-row"><span id="trade-chg"></span><span id="trade-meta" class="meta-chips"></span></div>
         </div>
-        <div class="row u6" >
-          <div><span id="trade-price" class="bold u7" >\u2013</span> <span class="muted">UGX</span></div>
-          <div id="trade-chg"></div>
+      </section>
+      <div class="card chart-card" id="chart-card">
+        <div class="chart-bar">
+          <span class="chart-name" id="chart-name"></span>
+          <span class="chart-btns">
+            <button class="icon-chip sq" id="btn-ctype" aria-label="Switch candles / line">${ic('candles', 18)}</button>
+            <button class="icon-chip sq" id="btn-ind-menu" aria-label="Indicators">${ic('sliders', 18)}</button>
+            <button class="icon-chip sq" id="btn-full" aria-label="Full screen chart">${ic('expand', 18)}</button>
+          </span>
         </div>
-        <div id="trade-meta" class="meta-chips"></div>
-        <div class="seg tf-seg" id="tf-seg">
-          <button data-tf="15M">15M</button><button data-tf="1H">1H</button><button data-tf="4H">4H</button><button data-tf="1D">1D</button><button data-tf="1W">1W</button><button data-tf="1M">1M</button>
+        <canvas id="main-chart" class="chart" width="900" height="360"></canvas>
+        <div class="tf-row" id="tf-seg">
+          <button data-tf="1m">1m</button><button data-tf="5m">5m</button><button data-tf="15m">15m</button><button data-tf="1H">1H</button><button data-tf="4H">4H</button><button data-tf="1D">1D</button>
+          <button class="tf-reset hidden" id="btn-ch-reset" aria-label="Reset zoom">${ic('refresh', 14)}</button>
         </div>
-        <div class="ch-tools">
-          <div class="seg-mini" id="ch-type"><button data-ct="candle">Candles</button><button data-ct="line">Line</button></div>
-          <button class="tool-chip" id="btn-ma">MA</button>
-          <button class="tool-chip" id="btn-ind"></button>
-          <button class="tool-chip hidden" id="btn-ch-reset" aria-label="Reset zoom">${ic('refresh', 14)} Reset</button>
-        </div>
-        <canvas id="main-chart" class="chart" width="900" height="320"></canvas>
-        <div class="muted u10" id="chart-caption"></div>
+        <div class="muted chart-cap" id="chart-caption"></div>
       </div>
-      <div class="card" id="ticket-card">
-        <div class="seg" id="tk-ot">
-          <button data-ot="market">Market</button><button data-ot="limit">Limit</button>
-        </div>
-        <div class="field"><label id="tk-lots-label">Amount (lots)</label><input class="in" id="tk-lots" type="number" inputmode="decimal" min="0" step="any" placeholder="10" /><div class="muted u13" id="tk-amt-hint"></div></div>
-        <div class="field hidden" id="tk-limit-field"><label>Limit price (UGX)</label><input class="in" id="tk-limit" type="number" step="any" inputmode="decimal" /></div>
-        <div class="field"><label>Leverage \u2014 higher leverage means faster liquidation</label><div class="chips" id="tk-lev"></div></div>
-        <div class="tk-two">
-          <div class="field"><label>Stop loss (UGX, optional)</label><input class="in" id="tk-sl" type="number" step="any" inputmode="decimal" placeholder="optional" /></div>
-          <div class="field"><label>Take profit (UGX, optional)</label><input class="in" id="tk-tp" type="number" step="any" inputmode="decimal" placeholder="optional" /></div>
-        </div>
-        <div class="sum" id="tk-sum"></div>
+      <div class="stats24" id="stats24"></div>
+      <div class="card tk-card" id="ticket-card">
+        <div class="seg-pill" id="tk-ot"><button data-ot="market">Market</button><button data-ot="limit">Limit</button></div>
+        <div class="tk-row"><span class="tk-l"><span id="tk-lots-label">Amount (lots)</span><button class="info-btn" data-info="lots" aria-label="About lots">${ic('info', 14)}</button></span>
+          <span class="stp"><button type="button" data-stp="tk-lots" data-d="-1" aria-label="Decrease">\u2212</button><input id="tk-lots" type="number" inputmode="decimal" min="0" step="any" placeholder="10" /><button type="button" data-stp="tk-lots" data-d="1" aria-label="Increase">+</button></span></div>
+        <div class="muted tk-hint" id="tk-amt-hint"></div>
+        <div class="tk-row hidden" id="tk-limit-field"><span class="tk-l">Limit price (UGX)</span>
+          <span class="stp"><button type="button" data-stp="tk-limit" data-d="-1" aria-label="Decrease">\u2212</button><input id="tk-limit" type="number" step="any" inputmode="decimal" /><button type="button" data-stp="tk-limit" data-d="1" aria-label="Increase">+</button></span></div>
+        <div class="tk-row"><span class="tk-l">Leverage<button class="info-btn" data-info="lev" aria-label="About leverage">${ic('info', 14)}</button></span><div class="lev-seg" id="tk-lev"></div></div>
+        <div class="tk-row"><span class="tk-l">Stop loss (UGX)<button class="info-btn" data-info="sl" aria-label="About stop loss">${ic('info', 14)}</button></span>
+          <span class="stp"><button type="button" data-stp="tk-sl" data-d="-1" aria-label="Decrease">\u2212</button><input id="tk-sl" type="number" step="any" inputmode="decimal" placeholder="optional" /><button type="button" data-stp="tk-sl" data-d="1" aria-label="Increase">+</button></span></div>
+        <div class="tk-row"><span class="tk-l">Take profit (UGX)<button class="info-btn" data-info="tp" aria-label="About take profit">${ic('info', 14)}</button></span>
+          <span class="stp"><button type="button" data-stp="tk-tp" data-d="-1" aria-label="Decrease">\u2212</button><input id="tk-tp" type="number" step="any" inputmode="decimal" placeholder="optional" /><button type="button" data-stp="tk-tp" data-d="1" aria-label="Increase">+</button></span></div>
         <div class="tk-actions">
-          <button id="tk-buy" class="btn tk-btn">BUY LONG <span class="tk-sub" id="tk-buy-sub"></span></button>
-          <button id="tk-sell" class="btn sell tk-btn">SELL SHORT <span class="tk-sub" id="tk-sell-sub"></span></button>
+          <button id="tk-buy" class="tk-btn buy"><span class="tk-t">${ic('trend-up', 20)} BUY LONG</span><span class="tk-sub" id="tk-buy-sub"></span></button>
+          <button id="tk-sell" class="tk-btn sell"><span class="tk-t">${ic('trend-down', 20)} SELL SHORT</span><span class="tk-sub" id="tk-sell-sub"></span></button>
         </div>
-        <p class="muted u14" id="tk-note">When the market is strongly one-sided, the house can adjust its quote by up to 2.5% in its favour, and can extend the day's move towards the day's range edge against the heavier side \u2014 <a href="#/account/prices">How prices work</a></p>
+        <details class="tk-details"><summary>Order summary and risk</summary><div class="sum" id="tk-sum"></div></details>
+        <p class="muted tk-note" id="tk-note">When the market is strongly one-sided, the house can adjust its quote by up to 2.5% in its favour. <a class="link" href="#/account/prices">How prices work</a></p>
       </div>
+      <div class="card pos-card-wrap"><div class="row"><h3 id="pos-list-title">Open positions</h3><span class="muted u11" id="pos-range"></span></div><div id="pos-list"></div></div>
       <div class="card" id="ob-card">
         <div class="row">
-          <h3>Order book</h3>
+          <h3>House order book</h3>
           <div class="seg-mini" id="ob-tab"><button data-ob="book" class="active">Book</button><button data-ob="trades">My trades</button></div>
         </div>
         <div id="ob-book"><div class="empty">Loading\u2026</div></div>
         <div id="ob-trades" class="hidden"></div>
         <p class="muted u13" id="ob-hint">The house quotes every level \u2014 tap any row to fill the ticket, or the middle price for a market order.</p>
       </div>
-      <div class="card"><div class="row"><h3 id="pos-list-title">Open positions</h3><span class="muted u11" id="pos-range"></span></div><div id="pos-list"></div></div>
-      <div class="card"><h3>Pending orders</h3><div id="order-list"></div></div>
-      <div class="cta">
-        <button id="cta-buy" class="btn">Buy</button>
-        <button id="cta-sell" class="btn sell">Sell</button>
-      </div>`;
-    $('#pair-select').onchange = () => { S.selectedPair = $('#pair-select').value; localStorage.setItem('agro_pair', S.selectedPair); go('#/trade/' + S.selectedPair); };
+      <div class="card"><h3>Pending orders</h3><div id="order-list"></div></div>`;
+
+    // ---- pair bar ----
+    $('#pairbar').onclick = (e) => {
+      const b = e.target.closest('[data-pair]');
+      if (!b || b.dataset.pair === S.selectedPair) return;
+      S.selectedPair = b.dataset.pair; localStorage.setItem('agro_pair', S.selectedPair);
+      go('#/trade/' + S.selectedPair);
+    };
     $('#btn-go-swap').onclick = () => go('#/trade/swap');
     $('#btn-trade-alert').onclick = createAlertForPair;
-    $('#tf-seg').querySelectorAll('button[data-tf]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.tf === S.chartTf);
-      b.onclick = () => {
-        S.chartTf = b.dataset.tf;
-        localStorage.setItem('agro_tf', S.chartTf);
-        $('#tf-seg').querySelectorAll('button[data-tf]').forEach((x) => x.classList.toggle('active', x === b));
-        drawMainChart();
-      };
-    });
-    const syncTools = () => {
-      $('#ch-type').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.ct === S.chartType));
-      $('#btn-ma').classList.toggle('on', S.chartMA !== '0');
-      const ib = $('#btn-ind'); ib.textContent = S.chartInd ? S.chartInd : 'Indicator'; ib.classList.toggle('on', !!S.chartInd);
+
+    // ---- info bubbles ----
+    const INFO = {
+      price: 'The price of one lot (one unit of the base commodity) in UGX, quoted by the house.',
+      lots: '1 lot = 1 unit of the base commodity. Position size = lots \u00d7 price.',
+      lev: 'Leverage multiplies your position and your risk. Higher leverage means faster liquidation.',
+      sl: 'Closes the position automatically if the price moves against you to this level.',
+      tp: 'Closes the position automatically to lock in profit at this level.',
     };
-    syncTools();
-    $('#ch-type').onclick = (e) => { const b = e.target.closest('[data-ct]'); if (!b) return; S.chartType = b.dataset.ct; localStorage.setItem('agro_ctype', S.chartType); syncTools(); drawMainChart(); };
-    $('#btn-ma').onclick = () => { S.chartMA = S.chartMA === '0' ? '1' : '0'; localStorage.setItem('agro_cma', S.chartMA); syncTools(); drawMainChart(); };
-    $('#btn-ind').onclick = () => { S.chartInd = S.chartInd === '' ? 'RSI' : S.chartInd === 'RSI' ? 'MACD' : ''; localStorage.setItem('agro_ind', S.chartInd); syncTools(); drawMainChart(); };
+    const infoClick = (e) => {
+      const ib = e.target.closest('.info-btn');
+      if (ib && INFO[ib.dataset.info]) toast(INFO[ib.dataset.info]);
+    };
+    $('.tr-head').addEventListener('click', infoClick);
+    $('#ticket-card').addEventListener('click', infoClick);
+
+    // ---- chart controls ----
+    const syncChartUi = () => {
+      $('#tf-seg').querySelectorAll('button[data-tf]').forEach((b) => b.classList.toggle('active', b.dataset.tf === (TF_DEFS[S.chartTf] ? S.chartTf : '15m')));
+      const bt = $('#btn-ctype'); bt.innerHTML = ic(S.chartType === 'line' ? 'line' : 'candles', 18); bt.classList.toggle('on', S.chartType === 'line');
+      $('#btn-ind-menu').classList.toggle('on', !!S.chartInd || S.chartMA !== '0');
+    };
+    $('#tf-seg').querySelectorAll('button[data-tf]').forEach((b) => {
+      b.onclick = () => { S.chartTf = b.dataset.tf; localStorage.setItem('agro_tf', S.chartTf); syncChartUi(); drawMainChart(); };
+    });
+    $('#btn-ctype').onclick = () => { S.chartType = S.chartType === 'line' ? 'candle' : 'line'; localStorage.setItem('agro_ctype', S.chartType); syncChartUi(); drawMainChart(); };
     $('#btn-ch-reset').onclick = () => { CV.vis = 0; CV.off = 0; CV.cross = null; drawMainChart(); };
+    $('#btn-full').onclick = () => {
+      const card = $('#chart-card'), on = !card.classList.contains('chart-full');
+      card.classList.toggle('chart-full', on);
+      document.body.classList.toggle('chart-fs', on);
+      $('#btn-full').innerHTML = ic(on ? 'collapse' : 'expand', 18);
+      setTimeout(drawMainChart, 30);
+    };
+    if (!window.__chartFsResize) { window.__chartFsResize = true; window.addEventListener('resize', () => { if ($('#chart-card')?.classList.contains('chart-full')) drawMainChart(); }); }
+    $('#btn-ind-menu').onclick = () => {
+      const row = (k, label, sub, on) => `<button class="ind-row ${on ? 'on' : ''}" data-ind="${k}"><span><b>${label}</b><small>${sub}</small></span><span class="ind-tick">${on ? ic('check', 18) : ''}</span></button>`;
+      const draw = () => setHtml($('#ind-list'),
+        row('ma', 'Moving averages', 'SMA(10) orange \u2022 SMA(30) blue', S.chartMA !== '0')
+        + row('vol', 'Volume', 'Real traded value per candle', S.chartVol !== '0')
+        + row('RSI', 'RSI (14)', 'Momentum, 30 / 70 bands', S.chartInd === 'RSI')
+        + row('MACD', 'MACD (12, 26, 9)', 'Trend and momentum', S.chartInd === 'MACD'));
+      openSheet(`<h2>Indicators</h2><div id="ind-list" class="ind-list"></div><button class="btn ghost u9" id="ind-done">Done</button>`);
+      draw();
+      $('#ind-done').onclick = closeSheet;
+      $('#ind-list').onclick = (e) => {
+        const b = e.target.closest('[data-ind]'); if (!b) return;
+        const k = b.dataset.ind;
+        if (k === 'ma') { S.chartMA = S.chartMA === '0' ? '1' : '0'; localStorage.setItem('agro_cma', S.chartMA); }
+        else if (k === 'vol') { S.chartVol = S.chartVol === '0' ? '1' : '0'; localStorage.setItem('agro_cvol', S.chartVol); }
+        else { S.chartInd = S.chartInd === k ? '' : k; localStorage.setItem('agro_ind', S.chartInd); }
+        draw(); syncChartUi(); drawMainChart();
+      };
+    };
+    syncChartUi();
     bindChartGestures($('#main-chart'));
-    $('#cta-buy').onclick = () => openOrderSheet('long');
-    $('#cta-sell').onclick = () => openOrderSheet('short');
+
     // ---- inline order ticket ----
     $('#tk-ot').querySelectorAll('button[data-ot]').forEach((b) => {
       b.onclick = () => { S.orderType = b.dataset.ot; syncTicketOt(); updateTicketDom(); };
     });
-    $('#tk-lots').addEventListener('input', updateTicketDom);
-    $('#tk-limit').addEventListener('input', updateTicketDom);
-    $('#tk-sl').addEventListener('input', updateTicketDom);
-    $('#tk-tp').addEventListener('input', updateTicketDom);
+    for (const id of ['tk-lots', 'tk-limit', 'tk-sl', 'tk-tp']) $('#' + id).addEventListener('input', updateTicketDom);
+    $('#ticket-card').addEventListener('click', (e) => {
+      const sb = e.target.closest('[data-stp]');
+      if (!sb) return;
+      const m = S.markets.find((x) => x.id === S.selectedPair);
+      const inp = $('#' + sb.dataset.stp), d = Number(sb.dataset.d);
+      if (!inp || !m) return;
+      const isLots = sb.dataset.stp === 'tk-lots';
+      const step = isLots ? 1 : tickStep(m.priceUgx);
+      let cur = Number(inp.value);
+      if (!inp.value || !Number.isFinite(cur)) cur = isLots ? 0 : m.priceUgx;
+      const next = Math.max(0, Math.round((cur + d * step) * 100) / 100);
+      inp.value = String(next);
+      inp.dispatchEvent(new Event('input'));
+    });
     $('#tk-buy').onclick = () => submitTicket('long');
     $('#tk-sell').onclick = () => submitTicket('short');
     // ---- order book ----
@@ -899,11 +956,7 @@ function viewTrade(el, isUpdate) {
     renderTicketLev();
   }
 
-  const sel = $('#pair-select');
-  if (sel && sel.options.length !== S.markets.length) {
-    sel.innerHTML = S.markets.map((m) => `<option value="${m.id}">${m.base} / ${m.quote}</option>`).join('');
-    sel.value = S.selectedPair;
-  }
+  renderPairbar();
 
   updateTradeHeader();
   updatePosRange();
@@ -925,17 +978,19 @@ function viewTrade(el, isUpdate) {
       const priceUgx = mm ? mm.priceUgx : p.entryUgx;
       const pnl = p.side === 'long' ? p.qtyBase * (priceUgx - p.entryUgx) : p.qtyBase * (p.entryUgx - priceUgx);
       const pct = p.margin ? (pnl / p.margin) * 100 : 0;
+      const isLong = p.side === 'long';
       return `
-      <div class="pos-row">
-        <div class="row">
-          <span class="pos-pair"><b>${mm ? `${esc(mm.base)} / ${esc(mm.quote)}` : esc(p.pair)}</b> <span class="pos-badge ${p.side === 'long' ? 'up' : 'dn'}">${p.side === 'long' ? ic('arrow-up', 11) + ' LONG' : ic('arrow-down', 11) + ' SHORT'} ${p.leverage}x</span>${p.tag === 'swap' ? '<span class="tag swap">swap</span>' : ''}${p.tag === 'paper' ? " <span class=\"muted\">${ic('flask')}</span>" : ''}</span>
-          <span class="${pnl >= 0 ? 'green' : 'red'} bold">${pnl >= 0 ? '+' : ''}${fmt(pnl)} (${pct.toFixed(1)}%)</span>
+      <div class="pos-card ${isLong ? 'long' : 'short'}">
+        <div class="pos-top">
+          <span class="pos-pair"><b>${mm ? `${esc(mm.base)} / ${esc(mm.quote)}` : esc(p.pair)}</b> <span class="pos-badge ${isLong ? 'up' : 'dn'}">${isLong ? 'LONG' : 'SHORT'}</span></span>
+          ${p.tag !== 'swap' ? `<button class="btn small ghost pos-close" data-close="${p.id}" data-paper="${p.tag === 'paper' ? 1 : 0}">Close</button>` : '<span class="muted u11">Swap</span>'}
         </div>
-        <div class="row muted u11" >
-          <span>${fmt(p.qtyBase, 2)} lots @ ${fmt(p.entryUgx, 2)} UGX</span>
-          <span>SL ${p.stopLoss ?? '\u2013'} / TP ${p.takeProfit ?? '\u2013'}</span>
+        <div class="pos-grid">
+          <div><small>Size</small><b>${fmt(p.qtyBase, 2)} lots</b></div>
+          <div><small>Entry</small><b>${fmt(p.entryUgx, 2)}</b></div>
+          <div class="r"><small>P/L (UGX)</small><b class="${pnl >= 0 ? 'green' : 'red'}">${pnl >= 0 ? '+' : '\u2212'}${fmt(Math.abs(pnl), 2)}</b><em class="${pnl >= 0 ? 'green' : 'red'}">(${pnl >= 0 ? '+' : '\u2212'}${Math.abs(pct).toFixed(2)}%)</em></div>
         </div>
-        ${p.tag !== 'swap' ? `<button class="btn small sell u12" data-close="${p.id}" data-paper="${p.tag === 'paper' ? 1 : 0}" >Close</button>` : ''}
+        <div class="pos-foot muted"><span>SL ${p.stopLoss ? fmt(p.stopLoss, 2) : '\u2013'}</span><span>TP ${p.takeProfit ? fmt(p.takeProfit, 2) : '\u2013'}</span></div>
       </div>`;
     }).join(''));
     posList.querySelectorAll('[data-close]').forEach((b) => {
@@ -967,39 +1022,72 @@ function viewTrade(el, isUpdate) {
   }
 }
 
+function tickStep(price) {
+  const raw = Math.max(1, price * 0.002);
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const n = raw / mag;
+  return (n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10) * mag;
+}
+
+function renderPairbar() {
+  const bar = $('#pairbar');
+  if (!bar || !S.markets.length) return;
+  const sig = S.markets.map((m) => m.id).join(',') + '|' + S.selectedPair;
+  if (bar.dataset.sig === sig) return;
+  bar.dataset.sig = sig;
+  bar.innerHTML = S.markets.map((m) => `<button class="pair-chip ${m.id === S.selectedPair ? 'active' : ''}" data-pair="${esc(m.id)}" role="tab" aria-selected="${m.id === S.selectedPair}">
+      <span class="pair">${cropIcon(m.base)}${cropIcon(m.quote)}</span>
+      <span class="pc-name">${esc(m.base)} / ${esc(m.quote)}</span>
+      ${m.id === S.selectedPair ? ic('chevron-down', 16) : ''}
+    </button>`).join('');
+  const act = bar.querySelector('.active');
+  if (act && act.scrollIntoView) act.scrollIntoView({ block: 'nearest', inline: 'center' });
+}
+
 function updateTradeHeader() {
   const m = S.markets.find((x) => x.id === S.selectedPair);
   if (!m) return;
   const priceEl = $('#trade-price'), chgEl = $('#trade-chg');
   if (!priceEl) return;
-  priceEl.textContent = fmt(m.priceUgx);
+  priceEl.textContent = fmt(m.priceUgx, 2);
+  const nm = $('#chart-name'); if (nm) nm.textContent = `${m.base} / ${m.quote}`;
   const up = m.change24h >= 0;
-  setHtml(chgEl, `<span class="pill ${up ? 'up' : 'dn'}">${ic(up ? 'trend-up' : 'trend-down', 11)} ${up ? '+' : ''}${Math.abs(m.change24h).toFixed(2)}%</span> <span class="muted">24h</span>`);
+  const prevPx = m.change24h > -100 ? m.priceUgx / (1 + m.change24h / 100) : m.priceUgx;
+  const abs = m.priceUgx - prevPx;
+  setHtml(chgEl, `<span class="pill big ${up ? 'up' : 'dn'}">${ic(up ? 'trend-up' : 'trend-down', 13)} ${up ? '+' : '\u2212'}${Math.abs(m.change24h).toFixed(2)}% <span class="pill-abs">(${up ? '+' : '\u2212'}${fmt(Math.abs(abs), 2)})</span></span>`);
   const meta = $('#trade-meta');
   if (meta) {
     const live = S.autoPrices && S.autoPrices.enabled && !S.autoPrices.offline;
-    setHtml(meta, `<span class="mchip">Spread ${m.spreadBps} bps</span>${m.shock ? `<span class="mchip ${m.shock.pct > 0 ? 'up' : 'dn'}">${ic('bolt', 12)} ${m.shock.pct > 0 ? '+' : ''}${m.shock.pct}%</span>` : ''}${live ? '<span class="mchip live"><i class="live-dot"></i>Live feed</span>' : ''}`);
+    setHtml(meta, `${live ? '<span class="mchip live"><i class="live-dot"></i>Live</span>' : ''}<span class="mchip">Spread ${m.spreadBps} bps</span>${m.shock ? `<span class="mchip ${m.shock.pct > 0 ? 'up' : 'dn'}">${ic('bolt', 12)} ${m.shock.pct > 0 ? '+' : ''}${m.shock.pct}%</span>` : ''}`);
   }
+  const st = $('#stats24');
+  if (st) {
+    const hi = m.dayHighUgx || m.priceUgx, lo = m.dayLowUgx || m.priceUgx;
+    const cell = (icon, k, v, cls = '') => `<div class="st24"><span class="st-ic">${ic(icon, 20)}</span><div><small>${k}</small><b class="${cls}">${v}</b></div></div>`;
+    setHtml(st, cell('trend-up', '24H High', fmt(hi, 2)) + cell('trend-down', '24H Low', fmt(lo, 2))
+      + cell('chart', '24H Volume', money(m.volume24h || 0)) + cell(up ? 'trend-up' : 'trend-down', '24H Change', `${up ? '+' : '\u2212'}${Math.abs(m.change24h).toFixed(2)}%`, up ? 'green' : 'red'));
+  }
+  renderPairbar();
   if (m._flash) { flash(priceEl, m._flash); m._flash = null; }
 }
 
 const TF_DEFS = {
-  '15M': { candles: 'candles', caption: '1-minute candles' },
-  '1H': { candles: 'candles', caption: '1-minute candles' },
+  '1m': { candles: 'candles', caption: '1-minute candles' },
+  '5m': { candles: 'candles', aggMs: 5 * 60_000, caption: '5-minute candles' },
+  '15m': { candles: 'candles', aggMs: 15 * 60_000, caption: '15-minute candles' },
+  '1H': { candles: 'hourCandles', caption: 'hourly candles' },
   '4H': { candles: 'hourCandles', aggMs: 4 * 3600_000, caption: '4-hour candles' },
-  '1D': { candles: 'hourCandles', caption: 'hourly candles' },
-  '1W': { candles: 'hourCandles', caption: 'hourly candles' },
-  '1M': { candles: 'dayCandles', caption: 'daily candles' },
+  '1D': { candles: 'dayCandles', caption: 'daily candles' },
 };
-const TF_VIS = { '15M': 15, '1H': 60, '4H': 30, '1D': 24, '1W': 168, '1M': 30 };
+const TF_VIS = { '1m': 60, '5m': 48, '15m': 48, '1H': 48, '4H': 42, '1D': 30 };
 
 function aggCandles(cs, periodMs) {
   const out = [];
   for (const c of cs) {
     const b = Math.floor(c.t / periodMs) * periodMs;
     const last = out[out.length - 1];
-    if (!last || last.t !== b) out.push({ t: b, o: c.o, h: c.h, l: c.l, c: c.c });
-    else { last.h = Math.max(last.h, c.h); last.l = Math.min(last.l, c.l); last.c = c.c; }
+    if (!last || last.t !== b) out.push({ t: b, o: c.o, h: c.h, l: c.l, c: c.c, v: c.v || 0 });
+    else { last.h = Math.max(last.h, c.h); last.l = Math.min(last.l, c.l); last.c = c.c; last.v = (last.v || 0) + (c.v || 0); }
   }
   return out;
 }
@@ -1027,7 +1115,7 @@ function emaSeries(a, n) {
 const CV = { key: '', vis: 0, off: 0, cross: null, ptrs: new Map(), gesture: null, tap: null };
 
 function chartSeries(m) {
-  const tf = TF_DEFS[S.chartTf] ? S.chartTf : '1H';
+  const tf = TF_DEFS[S.chartTf] ? S.chartTf : '15m';
   const def = TF_DEFS[tf];
   let cs = (m[def.candles] || []).slice();
   if (def.aggMs) cs = aggCandles(cs, def.aggMs);
@@ -1041,11 +1129,14 @@ function niceStep(range, target) {
 }
 const chartFmt = (v, step) => (step < 1 ? Number(v).toLocaleString('en-UG', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : fmt(v));
 
-function chartGeom(w, h, ind) {
-  const axisW = 60, padT = 34, padB = 22, padL = 6;
-  const subH = ind ? 70 : 0, gap = ind ? 10 : 0;
-  const mainTop = padT, mainBot = h - padB - subH - gap;
-  return { w, h, axisW, padL, padT, padB, plotR: w - axisW, mainTop, mainBot, subTop: mainBot + gap, subBot: h - padB };
+function chartGeom(w, h, ind, vol) {
+  const axisW = 60, padT = 34, padB = 22, padL = 6, gap = 8;
+  const subH = ind ? 66 : 0, volH = vol ? 54 : 0;
+  const below = (vol ? volH + gap : 0) + (ind ? subH + gap : 0);
+  const mainBot = h - padB - below;
+  const volTop = mainBot + gap, volBot = volTop + volH;
+  const subTop = (vol ? volBot : mainBot) + gap;
+  return { w, h, axisW, padL, padT, padB, plotR: w - axisW, mainTop: padT, mainBot, volTop, volBot, subTop, subBot: h - padB, hasVol: !!vol };
 }
 
 function chartView(cs, g) {
@@ -1068,7 +1159,8 @@ function drawMainChart() {
   const m = S.markets.find((x) => x.id === S.selectedPair);
   const dpr = window.devicePixelRatio || 1;
   const cssW = canvas.clientWidth || canvas.parentElement.clientWidth || 340;
-  const cssH = S.chartInd ? 400 : 320;
+  const full = !!$('#chart-card')?.classList.contains('chart-full');
+  const cssH = full ? Math.max(300, window.innerHeight - 190) : 300 + (S.chartVol !== '0' ? 58 : 0) + (S.chartInd ? 74 : 0);
   if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) { canvas.width = Math.round(cssW * dpr); canvas.height = Math.round(cssH * dpr); canvas.style.height = cssH + 'px'; }
   const ctx = canvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1085,12 +1177,13 @@ function drawMainChart() {
   const { cs, def, tf } = chartSeries(m);
   const key = `${S.selectedPair}|${tf}`;
   if (CV.key !== key) { CV.key = key; CV.vis = 0; CV.off = 0; CV.cross = null; }
-  if (cap) cap.textContent = `${def.caption} • drag to pan, pinch to zoom, tap for details`;
+  if (cap) cap.textContent = `${def.caption} \u2022 drag to pan, pinch to zoom, tap for details`;
   const resetBtn = $('#btn-ch-reset');
   if (resetBtn) resetBtn.classList.toggle('hidden', !(CV.off > 0 || (CV.vis && Math.round(CV.vis) !== Math.min(Math.max(cs.length, 14), TF_VIS[tf] || 60))));
 
   const ind = S.chartInd, type = S.chartType === 'line' ? 'line' : 'candle', showMA = S.chartMA !== '0';
-  const g = chartGeom(w, h, ind);
+  const showVol = S.chartVol !== '0';
+  const g = chartGeom(w, h, ind, showVol);
   const v = chartView(cs, g);
   const vc = cs.slice(v.first, v.last + 1);
   if (!vc.length) return;
@@ -1172,9 +1265,9 @@ function drawMainChart() {
     for (let i = v.first; i <= v.last; i++) { if (arr[i] == null) continue; const x = X(i), y = Y(arr[i]); if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y); }
     ctx.stroke();
   };
-  const smaArr = closesAll.map((_, i) => (i < 19 ? null : closesAll.slice(i - 19, i + 1).reduce((s2, x) => s2 + x, 0) / 20));
-  const emaArr = emaSeries(closesAll, 20);
-  if (showMA) { if (cs.length >= 20) maLine(smaArr, '#3b82f6'); maLine(emaArr, '#f59e0b'); }
+  const smaOf = (n) => closesAll.map((_, i) => (i < n - 1 ? null : closesAll.slice(i - n + 1, i + 1).reduce((s2, x) => s2 + x, 0) / n));
+  const sma10 = smaOf(10), sma30 = smaOf(30);
+  if (showMA) { maLine(sma10, '#f59e0b'); maLine(sma30, '#3b82f6'); }
 
   /* open-position entry lines */
   posLines.forEach((p) => {
@@ -1200,6 +1293,31 @@ function drawMainChart() {
     ctx.setLineDash([4, 4]); ctx.strokeStyle = col; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(g.padL, yy); ctx.lineTo(g.plotR, yy); ctx.stroke(); ctx.setLineDash([]);
     tag(chartFmt(live, step), yy, col, trendUp ? '#04130a' : '#fff');
+  }
+
+  /* volume panel: real traded notional per candle (UGX) */
+  const volFmt = (n) => (n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 1 : 2) + 'K' : String(Math.round(n)));
+  let volLegend = null;
+  if (showVol) {
+    const vt = g.volTop, vb = g.volBot, vh = vb - vt;
+    let vmax = 0;
+    for (let i = v.first; i <= v.last; i++) vmax = Math.max(vmax, cs[i].v || 0);
+    ctx.strokeStyle = cLine; ctx.globalAlpha = 0.5; ctx.beginPath(); ctx.moveTo(g.padL, vt + 0.5); ctx.lineTo(g.plotR, vt + 0.5); ctx.stroke(); ctx.globalAlpha = 1;
+    ctx.save(); ctx.beginPath(); ctx.rect(g.padL, vt, g.plotR - g.padL, vh); ctx.clip();
+    const bwv = Math.max(2, Math.min(14, v.slot * 0.72));
+    for (let i = v.first; i <= v.last; i++) {
+      const vol = cs[i].v || 0;
+      if (!vol) continue;
+      const hh = Math.max(1.5, (vol / vmax) * (vh - 16));
+      ctx.fillStyle = (cs[i].c >= cs[i].o ? cUp : cDn) + 'aa';
+      ctx.fillRect(X(i) - bwv / 2, vb - hh, bwv, hh);
+    }
+    ctx.restore();
+    ctx.font = `11px ${FONT}`; ctx.textBaseline = 'middle'; ctx.fillStyle = cMuted;
+    ctx.fillText(vmax ? volFmt(vmax) : '0', g.plotR + 6, vt + 8);
+    ctx.fillText('0', g.plotR + 6, vb - 6);
+    if (!vmax) { ctx.textAlign = 'center'; ctx.fillText('No trades in this range yet', (g.padL + g.plotR) / 2, vt + vh / 2 + 6); ctx.textAlign = 'left'; }
+    volLegend = true;
   }
 
   /* sub-panel (RSI / MACD) */
@@ -1249,8 +1367,18 @@ function drawMainChart() {
   ctx.fillStyle = up0 ? cUp : cDn; ctx.fillText(`${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%`, lx, 14);
   if (showMA) {
     let mx2 = g.padL + 2; ctx.font = `600 10.5px ${FONT}`;
-    if (smaArr[ci] != null) { ctx.fillStyle = '#3b82f6'; const t = `SMA20 ${chartFmt(smaArr[ci], step)}`; ctx.fillText(t, mx2, 28); mx2 += ctx.measureText(t).width + 12; }
-    ctx.fillStyle = '#f59e0b'; ctx.fillText(`EMA20 ${chartFmt(emaArr[ci], step)}`, mx2, 28);
+    [['SMA(10)', sma10[ci], '#f59e0b'], ['SMA(30)', sma30[ci], '#3b82f6']].forEach(([lab, val, col]) => {
+      if (val == null) return;
+      ctx.fillStyle = col; ctx.fillRect(mx2, 24.5, 10, 2.5); mx2 += 14;
+      ctx.fillStyle = cMuted; ctx.fillText(lab, mx2, 28); mx2 += ctx.measureText(lab).width + 5;
+      ctx.fillStyle = col; const t = chartFmt(val, step); ctx.fillText(t, mx2, 28); mx2 += ctx.measureText(t).width + 12;
+    });
+  }
+
+  if (volLegend) {
+    ctx.font = `600 10.5px ${FONT}`; ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = cMuted; ctx.fillText('Volume', g.padL + 4, g.volTop + 14);
+    ctx.fillStyle = up0 ? cUp : cDn; ctx.fillText(volFmt(c0.v || 0), g.padL + 4 + ctx.measureText('Volume ').width + 2, g.volTop + 14);
   }
 
   /* crosshair */
@@ -1327,7 +1455,7 @@ function bindChartGestures(canvas) {
   canvas.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') { CV.cross = null; redraw(); } });
   canvas.addEventListener('wheel', (e) => { e.preventDefault(); CV.vis = (CV.vis || 60) * (e.deltaY > 0 ? 1.12 : 0.89); redraw(); }, { passive: false });
   canvas.addEventListener('dblclick', () => { CV.vis = 0; CV.off = 0; CV.cross = null; redraw(); });
-  window.addEventListener('resize', redraw);
+  if (!window.__chartResize) { window.__chartResize = true; window.addEventListener('resize', () => requestAnimationFrame(drawMainChart)); }
 }
 
 /* ================= ORDER SHEET ================= */
@@ -1430,9 +1558,9 @@ function updateTicketDom() {
   if (!m || !$('#tk-sum')) return;
   const lots = Number($('#tk-lots')?.value || 0);
   const lev = ticketLev();
-  setHtml($('#tk-buy-sub'), `${m.base} \u2191 vs ${m.quote}`);
-  setHtml($('#tk-sell-sub'), `${m.base} \u2193 vs ${m.quote}`);
-  $('#tk-lots-label').textContent = `Amount (lots of ${m.base})`;
+  setHtml($('#tk-buy-sub'), `Expect ${esc(m.base)} to strengthen vs ${esc(m.quote)}`);
+  setHtml($('#tk-sell-sub'), `Expect ${esc(m.base)} to weaken vs ${esc(m.quote)}`);
+  $('#tk-lots-label').textContent = 'Amount (lots)';
   const closed = S.paused || (S.marketHours && S.marketHours.open === false);
   const notional = lots > 0 ? lots * m.priceUgx : 0;
   const maxNotional = Number(S.risk?.maxNotionalUgx) || 20_000_000;
