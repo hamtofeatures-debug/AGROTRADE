@@ -175,6 +175,7 @@
 
     <!-- Main app -->
     <section id="main-screen" class="screen hidden">
+      <div class="shell-body">
       <div id="practice-strip" class="strip hidden">Practice mode — no real money <a href="#" id="demo-exit" class="link">Exit</a></div>
       <header class="shell-head">
         <div class="bar">
@@ -188,6 +189,7 @@
       <div id="offline-banner" class="paused-banner hidden"></div>
       <div id="stale-banner" class="paused-banner hidden">Prices out of date — reconnecting…</div>
       <main id="view"></main>
+      </div>
       <nav class="tabs" id="tabs" aria-label="Main">
         <button class="tab" data-tab="markets" data-route="#/markets" aria-current="page"><svg class="tab-ic" aria-hidden="true"><use href="#i-chart"/></svg><span>Markets</span></button>
         <button class="tab" data-tab="trade" data-route="#/trade"><svg class="tab-ic" aria-hidden="true"><use href="#i-bolt"/></svg><span>Trade</span></button>
