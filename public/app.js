@@ -3392,238 +3392,282 @@ async function confirmWithdrawal() {
 
 /* ================= ADMIN (Watchtower) ================= */
 
+const ADM_TABS = [
+  ['overview', 'Overview'],
+  ['users', 'Users'],
+  ['positions', 'Positions'],
+  ['money', 'Money'],
+  ['activity', 'Activity'],
+  ['controls', 'Controls'],
+];
+
 function viewAdmin(el, isUpdate) {
   if (!isUpdate || !el.dataset.tabMatch) {
     el.innerHTML = `
-      <div class="card"><h3><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg> Watchtower</h3><div id="wt-stats" class="stat-grid"></div><div id="wt-markets" class="u17"></div></div>
-      <div class="card"><h3>Market control</h3>
-        <div class="row"><span>Market status</span><button id="btn-pause" class="btn small ghost">…</button></div>
-        <div class="row u12" ><span>Market-making bots</span><button id="btn-bots" class="btn small ghost">…</button></div>
-        <div class="row u12" ><span>Fund bots (UGX)</span>
-          <span><input id="bot-fund" type="number" placeholder="5000000" class="u61" /><button id="btn-fund-bots" class="btn small primary">Fund</button></span>
-        </div>
-        <div class="row u12" ><span>Fund treasury (UGX)</span>
-          <span><input id="trs-fund" type="number" placeholder="10000000" class="u61" /><button id="btn-fund-treasury" class="btn small primary">Fund</button></span>
-        </div>
-        <div class="row u12" ><span>Trading hours — Mon 00:00 → Sat 00:00 EAT</span><button id="btn-hours" class="btn small ghost">…</button></div>
+      <div class="card"><h3><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg> Watchtower</h3>
+        <p class="sub">Full oversight of the platform: people, positions, money and every admin action, in one place.</p>
+        <div class="adm-tabs" role="tablist">${ADM_TABS.map(([id, label]) => `<button class="adm-tab" data-admtab="${id}" role="tab">${label}</button>`).join('')}</div>
       </div>
-      <div class="card"><h3>Money switches</h3><p class="sub">Stop money movement in one tap without touching the market. The daily payout cap is set by environment variable.</p>
-        <div class="row u12" ><span>Deposits</span><button id="btn-dep-switch" class="btn small ghost">…</button></div>
-        <div class="row u12" ><span>Withdrawals</span><button id="btn-wd-switch" class="btn small ghost">…</button></div>
-        <div id="payout-cap" class="muted u62" ></div>
-      </div>
-      <div class="card"><h3>Reference prices — oracle (UGX)</h3><p class="sub">The house may drift max ±40% around these operator-set reference prices (tunable via AGRO_REFERENCE_BAND_PCT).</p><div id="seed-list"></div><button id="btn-seed" class="btn primary">Apply reference prices</button></div>
-      <div class="card"><h3>${ic('globe')} World price feed</h3><p class="sub">Reference prices update automatically from real world futures (corn, coffee, soybeans, rice) converted to UGX. A local calibration factor keeps Ugandan farmgate levels, and the demand/supply engine still moves prices inside ±40% of the reference.</p><div id="feed-status" class="muted u42" ></div>
-        <div class="row u12" ><span>Automatic updates</span><button id="btn-feed-toggle" class="btn small ghost">…</button></div>
-        <div class="row u12" ><span>Poll interval (ms, min 2000)</span>
-          <span><input id="feed-poll" type="number" min="2000" step="500" class="u63" /><button id="btn-feed-poll" class="btn small primary">Set</button></span>
-        </div>
-      </div>
-      <div class="card"><h3>₿ Crypto deposit wallets</h3><p class="sub">Receiving addresses for BNB Chain (BEP20), X Layer and Solana are built in — users send USDT here and submit the TxID; you verify and approve each deposit in Watchtower.</p><div id="admin-wallets"></div><button id="btn-save-wallets" class="btn primary u12" >Save addresses</button><div id="autopay-status" class="muted u44" ></div></div>
-      <div class="card"><h3>Pending deposits</h3><div id="admin-deposits"></div></div>
-      <div class="card"><h3>Pending withdrawals</h3><div id="admin-withdrawals"></div></div>
-      <div class="card"><h3>ID verifications (KYC)</h3><div id="admin-kyc"></div></div>
-      <div class="card"><h3>Recent users — country &amp; location check</h3><div id="wt-users"></div></div>
-      <div class="card"><h3>Admin audit log</h3><div id="wt-audit"></div></div>
-      <div class="card"><h3>SMS notifications (recent)</h3><div id="wt-notifs"></div></div>`;
+      <div id="adm-pane"></div>`;
     el.dataset.tabMatch = '1';
-    $('#btn-pause').onclick = async () => {
-      try { const r = await api('admin/pause', 'POST', { paused: !S.paused }); S.paused = r.paused; toast(r.paused ? 'Market paused' : 'Market resumed'); refreshMarkets(); viewAdmin(el, true); }
-      catch (e) { toast(e.message, true); }
-    };
-    $('#btn-bots').onclick = async () => {
-      try { const r = await api('admin/bots', 'POST', { enabled: !S.adminBots?.enabled }); S.adminBots = r.bots; toast(r.bots.enabled ? 'Bots ON' : 'Bots OFF'); viewAdmin(el, true); }
-      catch (e) { toast(e.message, true); }
-    };
-    $('#btn-fund-bots').onclick = async () => {
-      try { const r = await api('admin/bots', 'POST', { fundUgx: Number($('#bot-fund').value) }); S.adminBots = r.bots; toast('Bots funded'); viewAdmin(el, true); }
-      catch (e) { toast(e.message, true); }
-    };
-    $('#btn-fund-treasury').onclick = async () => {
-      try { const r = await api('admin/treasury', 'POST', { fundUgx: Number($('#trs-fund').value) }); S.adminTreasury = r.treasury; toast('Treasury funded'); viewAdmin(el, true); }
-      catch (e) { toast(e.message, true); }
-    };
-    $('#btn-seed').onclick = async () => {
-      const prices = {};
-      el.querySelectorAll('[data-seed]').forEach((i) => { if (Number(i.value) > 0) prices[i.dataset.seed] = Number(i.value); });
-      try { await api('admin/seed', 'POST', { prices }); toast('Prices seeded'); refreshMarkets(); }
-      catch (e) { toast(e.message, true); }
-    };
-    $('#btn-hours').onclick = async () => {
-      const force = (S.marketHours && S.marketHours.force === 'open') ? '' : 'open';
-      try {
-        const r = await api('admin/markethours', 'POST', { force });
-        S.marketHours = r.marketHours;
-        toast(force === 'open' ? 'Market forced open (overrides schedule)' : 'Back to schedule: Mon 00:00 – Sat 00:00 EAT');
-        refreshMarkets();
-      } catch (e) { toast(e.message, true); }
-    };
-    $('#btn-dep-switch').onclick = async () => {
-      try { const r = await api('admin/money-flags', 'POST', { depositsPaused: !(S.moneyFlags && S.moneyFlags.depositsPaused) }); S.moneyFlags = r.moneyFlags; toast(r.moneyFlags.depositsPaused ? 'Deposits paused' : 'Deposits open'); viewAdmin(el, true); } catch (e) { toast(e.message, true); }
-    };
-    $('#btn-wd-switch').onclick = async () => {
-      try { const r = await api('admin/money-flags', 'POST', { withdrawalsPaused: !(S.moneyFlags && S.moneyFlags.withdrawalsPaused) }); S.moneyFlags = r.moneyFlags; toast(r.moneyFlags.withdrawalsPaused ? 'Withdrawals paused' : 'Withdrawals open'); viewAdmin(el, true); } catch (e) { toast(e.message, true); }
-    };
-    $('#btn-feed-toggle').onclick = async () => {
-      try {
-        const r = await api('admin/autoprices', 'POST', { enabled: !(S.feedState && S.feedState.enabled) });
-        S.feedState = r.priceFeed; toast(r.priceFeed.enabled ? 'Auto world prices ON' : 'Auto world prices OFF'); viewAdmin(el, true);
-      } catch (e) { toast(e.message, true); }
-    };
-    $('#btn-feed-poll').onclick = async () => {
-      const ms = Number($('#feed-poll').value);
-      if (!(ms >= 2000)) { toast('Minimum interval is 2000 ms', true); return; }
-      try {
-        const r = await api('admin/autoprices', 'POST', { pollMs: ms });
-        S.feedState = r.priceFeed; toast(`Feed interval set to ${r.priceFeed.pollMs} ms`); viewAdmin(el, true);
-      } catch (e) { toast(e.message, true); }
-    };
+    el.querySelectorAll('[data-admtab]').forEach((b) => {
+      b.onclick = () => { S.adminPane = b.dataset.admtab; renderTab('admin', true); };
+    });
   }
+  if (!S.adminPane) S.adminPane = 'overview';
+  el.querySelectorAll('[data-admtab]').forEach((b) => b.classList.toggle('active', b.dataset.admtab === S.adminPane));
+  const pane = $('#adm-pane');
+  if (!pane) return;
+  const render = { overview: admOverview, users: admUsers, positions: admPositions, money: admMoney, activity: admActivity, controls: admControls }[S.adminPane] || admOverview;
+  render(pane);
+}
 
-api('admin/watchtower').then((r) => { S.moneyFlags = r.moneyFlags || S.moneyFlags; const ds = $('#btn-dep-switch'); const ws = $('#btn-wd-switch'); if (ds) ds.textContent = r.moneyFlags && r.moneyFlags.depositsPaused ? 'Paused — tap to open' : 'Open — tap to pause'; if (ws) ws.textContent = r.moneyFlags && r.moneyFlags.withdrawalsPaused ? 'Paused — tap to open' : 'Open — tap to pause'; const pc = $('#payout-cap'); if (pc) pc.textContent = `Payout cap: ${fmt(r.payoutCapUgx)} UGX/day — paid today: ${fmt(r.paidTodayUgx)} UGX${r.totpRequired ? ' • admin 2FA on' : ''}`; }).catch(() => {});
-    api('admin/watchtower').then((w) => {
-    S.adminBots = w.bots; S.adminTreasury = w.treasury; S.autopay = w.autopay;
-    const ap = $('#autopay-status');
-    if (ap) setHtml(ap, w.autopay?.configured
-      ? `${ic('bolt')} Binance auto-pay: connected — you can submit crypto payouts from pending withdrawals`
-      : 'Binance auto-pay: not connected — set BINANCE_API_KEY and BINANCE_API_SECRET on the server to submit payouts automatically (payouts stay manual until then)');
+function admHealthRow(h) {
+  const badge = h.level === 'ok' ? '<span class="badge approved">OK</span>' : h.level === 'info' ? '<span class="badge pending">note</span>' : '<span class="badge rejected">check</span>';
+  return `<div class="row u11"><span>${badge} ${esc(h.msg)}</span></div>`;
+}
+
+async function admOverview(pane) {
+  pane.innerHTML = `
+    <div class="stat-grid" id="wt-stats"></div>
+    <div class="card"><h3>Needs your attention</h3><div id="adm-health"></div></div>
+    <div class="card"><h3>Markets &mdash; live house view</h3><div id="wt-markets" class="u17"></div></div>
+    <div class="card"><h3>${ic('globe')} World price feed</h3><p class="sub">Reference prices update automatically from real world futures converted to UGX. The demand/supply engine still moves prices inside the published band around the reference.</p><div id="feed-status" class="muted u42"></div>
+      <div class="row u12"><span>Automatic updates</span><button id="btn-feed-toggle" class="btn small ghost">&hellip;</button></div>
+      <div class="row u12"><span>Poll interval (ms, min 2000)</span><span><input id="feed-poll" type="number" min="2000" step="500" class="u63" /><button id="btn-feed-poll" class="btn small primary">Set</button></span></div>
+    </div>`;
+  try {
+    const w = await api('admin/watchtower');
+    S.moneyFlags = w.moneyFlags || S.moneyFlags; S.adminBots = w.bots; S.adminTreasury = w.treasury; S.autopay = w.autopay; S.feedState = w.priceFeed; S.paused = !!w.paused;
     const st = $('#wt-stats');
-    if (!st) return;
-    setHtml(st, `
+    if (st) setHtml(st, `
       <div class="stat"><div class="v">${fmt(w.treasury.balanceUgx)}</div><div class="k">Treasury UGX</div></div>
       <div class="stat"><div class="v">${fmt(w.bots.capitalUgx)}</div><div class="k">House equity</div></div>
-      <div class="stat"><div class="v">${w.stats.users}</div><div class="k">Users</div></div>
+      <div class="stat"><div class="v">${w.stats.users}</div><div class="k">Users (+${w.totals.newUsersToday} today)</div></div>
       <div class="stat"><div class="v">${w.stats.openPositions}</div><div class="k">Open positions</div></div>
       <div class="stat"><div class="v">${fmt(w.stats.openNotionalUgx)}</div><div class="k">Open notional</div></div>
+      <div class="stat"><div class="v">${w.totals.tradesToday}</div><div class="k">Trades today</div></div>
+      <div class="stat"><div class="v">${w.totals.txsToday}</div><div class="k">Ledger entries today</div></div>
       <div class="stat"><div class="v">${fmt(w.stats.lpTotalUgx)}</div><div class="k">Liquidity UGX</div></div>
       <div class="stat"><div class="v">${fmt(w.treasury.feesUgx)}</div><div class="k">Fees earned</div></div>
       <div class="stat"><div class="v">${fmt(w.stats.vaultTvlUgx)}</div><div class="k">Vault TVL</div></div>`);
-    setHtml($('#wt-markets'), w.markets.map((m) => `
-      <div class="row u42" >
+    const health = $('#adm-health');
+    if (health) setHtml(health, (w.health || []).map(admHealthRow).join('<hr class="divider"/>'));
+    const wm = $('#wt-markets');
+    if (wm) setHtml(wm, w.markets.map((m) => `
+      <div class="row u42">
         <span><b>${m.id}</b></span>
-        <span class="muted">${fmt(m.priceUgx)} UGX (θ ${fmt(m.thetaUgx)}) • spr ${m.spreadBps}bps • inv ${fmt(m.houseInventoryUgx)} • vol ${fmt(m.volume24h)} • LP ${fmt(m.lpUgx)}${m.lastHouseFlow ? ` • <span class="green">house ${m.lastHouseFlow.side === 'long' ? 'bought' : 'sold'} ${fmt(m.lastHouseFlow.notionalUgx)} ${m.lastHouseFlow.agoSec}s ago</span>` : ''}</span>
+        <span class="muted">${fmt(m.priceUgx)} UGX (&theta; ${fmt(m.thetaUgx)}) &bull; spr ${m.spreadBps}bps &bull; inv ${fmt(m.houseInventoryUgx)} (${m.invUsagePct}% of limit) &bull; vol ${fmt(m.volume24h)} &bull; LP ${fmt(m.lpUgx)}${m.lastHouseFlow ? ` &bull; <span class="green">house ${m.lastHouseFlow.side === 'long' ? 'bought' : 'sold'} ${fmt(m.lastHouseFlow.notionalUgx)} ${m.lastHouseFlow.agoSec}s ago</span>` : ''}</span>
       </div>`).join('<hr class="divider"/>'));
-    const wtUsers = $('#wt-users');
-    if (wtUsers) {
-      const badge = { verified: 'badge approved', overridden: 'badge pending', unknown: 'badge pending', mismatch: 'badge rejected' };
-      setHtml(wtUsers, (w.recentUsers || []).slice(0, 10).map((u) => `
-        <div class="row u42" >
-          <span><b>${esc(u.username)}</b> <span class="muted">${esc(u.country)}</span></span>
-          <span class="muted">${fmt(u.balance)} ${esc(u.currency)} • loc <span class="${badge[u.locStatus] || 'badge pending'}">${esc(u.locStatus)}</span></span>
-        </div>`).join('<hr class="divider"/>') || '<div class="empty">No users yet</div>');
-    }
-    const wtAudit = $('#wt-audit');
-    if (wtAudit) {
-      setHtml(wtAudit, (w.auditLog || []).length
-        ? w.auditLog.map((a) => `
-          <div class="row u11" >
-            <span><b>${esc(a.action)}</b> <span class="muted">by ${esc(a.actor)}</span>${a.details ? ` — ${esc(a.details)}` : ''}</span>
-            <span class="muted">${new Date(a.t).toLocaleTimeString()}</span>
-          </div>`).join('<hr class="divider"/>')
-        : '<div class="empty">No admin actions yet</div>');
-    }
-    const wtNotifs = $('#wt-notifs');
-    if (wtNotifs) {
-      setHtml(wtNotifs, (w.notifications || []).length
-        ? w.notifications.map((n) => `
-          <div class="row u11" >
-            <span>${esc(n.message)}</span>
-            <span class="muted">${esc(n.status)}</span>
-          </div>`).join('<hr class="divider"/>')
-        : '<div class="empty">No notifications yet</div>');
-    }
-    $('#btn-pause').textContent = w.paused ? '▶ Resume market' : '⏸ Pause market';
-    $('#btn-bots').textContent = w.bots.enabled ? 'Bots: ON (turn off)' : 'Bots: OFF (turn on)';
-    if (S.marketHours) $('#btn-hours').textContent = S.marketHours.force === 'open' ? 'Forced open — back to schedule' : S.marketHours.open ? 'Open now (on schedule)' : 'Closed — force open';
-    const seed = $('#seed-list');
-    if (seed && !seed.children.length) {
-      seed.innerHTML = S.commodities.map((c) => `
-        <div class="row u57" ><span>${c.name}</span><input data-seed="${c.symbol}" type="number" value="${c.ugx}" class="u64" /></div>`).join('');
-    }
     const feedEl = $('#feed-status');
     if (feedEl) {
-      S.feedState = w.priceFeed;
       const f = w.priceFeed;
       const status = f.offline ? '<span class="badge pending">offline mode</span>' : f.enabled ? '<span class="badge approved">ON</span>' : '<span class="badge rejected">OFF</span>';
-      const health = f.lastError ? `<span class="badge rejected">error: ${esc(f.lastError)}</span>` : f.lastOkAt ? '<span class="badge approved">healthy</span>' : '<span class="badge pending">waiting for first fetch</span>';
+      const fh = f.lastError ? `<span class="badge rejected">error: ${esc(f.lastError)}</span>` : f.lastOkAt ? '<span class="badge approved">healthy</span>' : '<span class="badge pending">waiting for first fetch</span>';
       const worldRows = Object.entries(f.world || {}).map(([sym, v]) => {
         const c = S.commodities.find((x) => x.symbol === sym);
-        return `<div class="row u11" ><span>${c ? c.name : sym} <span class="muted">(world ${fmt(v.usdPerKg)} USD/kg)</span></span><span class="muted">${fmt(v.ugxPerKg)} UGX/kg × factor ${Number(f.factors[sym] || 1).toFixed(3)} → ref ${c ? fmt(c.ugx) : '—'}</span></div>`;
+        return `<div class="row u11"><span>${c ? c.name : sym} <span class="muted">(world ${fmt(v.usdPerKg)} USD/kg)</span></span><span class="muted">${fmt(v.ugxPerKg)} UGX/kg &times; factor ${Number(f.factors[sym] || 1).toFixed(3)} &rarr; ref ${c ? fmt(c.ugx) : '-'}</span></div>`;
       }).join('<hr class="divider"/>');
       feedEl.innerHTML = `
-        <div class="row u42" ><span>Status</span><span>${status} ${health}</span></div>
-        <div class="row u42" ><span>USD/UGX (fx)</span><span>${f.usdUgx ? Number(f.usdUgx).toFixed(2) : '—'}</span></div>
-        <div class="row u42" ><span>Poll interval</span><span>${f.pollMs} ms</span></div>
-        <div class="row u42" ><span>Last successful fetch</span><span>${f.lastOkAt ? new Date(f.lastOkAt).toLocaleTimeString() : '—'}</span></div>
+        <div class="row u42"><span>Status</span><span>${status} ${fh}</span></div>
+        <div class="row u42"><span>USD/UGX (fx)</span><span>${f.usdUgx ? Number(f.usdUgx).toFixed(2) : '-'}${f.rateSanityPaused ? ' <span class="badge rejected">sanity pause</span>' : ''}</span></div>
+        <div class="row u42"><span>Poll interval</span><span>${f.pollMs} ms</span></div>
+        <div class="row u42"><span>Last successful fetch</span><span>${f.lastOkAt ? new Date(f.lastOkAt).toLocaleTimeString() : '-'}</span></div>
         ${worldRows ? `<hr class="divider"/>${worldRows}` : ''}`;
-      $('#btn-feed-toggle').textContent = f.enabled ? 'Auto: ON (turn off)' : 'Auto: OFF (turn on)';
-      const pollInput = $('#feed-poll');
-      if (pollInput && !pollInput.value) pollInput.value = f.pollMs;
+      const ft = $('#btn-feed-toggle'); if (ft) ft.textContent = f.enabled ? 'Auto: ON (turn off)' : 'Auto: OFF (turn on)';
+      const pi = $('#feed-poll'); if (pi && !pi.value) pi.value = f.pollMs;
     }
-  }).catch((e) => { if ($('#wt-stats')) $('#wt-stats').innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
+  } catch (e) { const st = $('#wt-stats'); if (st) st.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  const ft = $('#btn-feed-toggle');
+  if (ft) ft.onclick = async () => {
+    try { const r = await api('admin/autoprices', 'POST', { enabled: !(S.feedState && S.feedState.enabled) }); S.feedState = r.priceFeed; toast(r.priceFeed.enabled ? 'Auto world prices ON' : 'Auto world prices OFF'); renderTab('admin', true); }
+    catch (e) { toast(e.message, true); }
+  };
+  const fp = $('#btn-feed-poll');
+  if (fp) fp.onclick = async () => {
+    const ms = Number($('#feed-poll').value);
+    if (!(ms >= 2000)) { toast('Minimum interval is 2000 ms', true); return; }
+    try { const r = await api('admin/autoprices', 'POST', { pollMs: ms }); S.feedState = r.priceFeed; toast(`Feed interval set to ${r.priceFeed.pollMs} ms`); renderTab('admin', true); }
+    catch (e) { toast(e.message, true); }
+  };
+}
 
-  api('admin/kyc').then((r) => {
+async function admUsers(pane) {
+  pane.innerHTML = `
+    <div class="card"><h3>People on the platform</h3>
+      <p class="sub">Every account with balance, open exposure, KYC and location-check status. Tap a row to open the user's full file: positions with live PnL, ledger, deposits and withdrawals.</p>
+      <input id="adm-user-q" placeholder="Search username or email" autocomplete="off" />
+      <div id="adm-users" class="u12"></div>
+    </div>
+    <div class="card"><h3>ID verifications (KYC)</h3><div id="admin-kyc"></div></div>`;
+  let timer = null;
+  const load = async () => {
+    const qEl = $('#adm-user-q');
+    const q = qEl ? qEl.value.trim() : '';
+    try {
+      const r = await api(`admin/users${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+      const box = $('#adm-users');
+      if (!box) return;
+      if (!r.users.length) { setHtml(box, '<div class="empty">No users match</div>'); return; }
+      setHtml(box, r.users.map((u) => `
+        <div class="adm-user" data-user="${esc(u.username)}">
+          <div class="row adm-user-row">
+            <span><b>${esc(u.username)}</b>${u.demo ? ' <span class="badge pending">demo</span>' : ''}<br/><span class="muted u11">${esc(u.country)} &bull; kyc ${esc(u.kycStatus)} &bull; loc ${esc(u.locStatus)} &bull; joined ${u.createdAt ? new Date(u.createdAt).toLocaleDateString() : '-'} &bull; last active ${u.lastActiveAt ? new Date(u.lastActiveAt).toLocaleString() : '-'}</span></span>
+            <span class="muted">${fmt(u.balance)} ${esc(u.currency)} &bull; ${u.positions} pos (${fmt(u.openNotionalUgx)}) &bull; ${u.txs} tx</span>
+          </div>
+        </div>`).join('<hr class="divider"/>'));
+      box.querySelectorAll('[data-user]').forEach((row) => {
+        row.onclick = () => toggleAdmUser(row.dataset.user, row);
+      });
+    } catch (e) { toast(e.message, true); }
+  };
+  const qi = $('#adm-user-q');
+  if (qi) qi.oninput = () => { clearTimeout(timer); timer = setTimeout(load, 300); };
+  load();
+  try {
+    const r = await api('admin/kyc');
     const el2 = $('#admin-kyc');
     if (!el2) return;
     if (!r.pending.length) { setHtml(el2, '<div class="empty">No pending verifications</div>'); return; }
     setHtml(el2, r.pending.map((k) => `
       <div class="pos-row">
-        <div class="row"><b>${esc(k.username)}</b><span class="muted">${esc(k.kyc.fullName)} • ${esc(k.kyc.docLabel || 'document')} ${esc(k.kyc.idNumber)} • ${ic('bot')} liveness: ${esc(k.kyc.liveness || 'pending')}</span></div>
-        <div class="row u12" >
+        <div class="row"><b>${esc(k.username)}</b><span class="muted">${esc(k.kyc.fullName)} &bull; ${esc(k.kyc.docLabel || 'document')} ${esc(k.kyc.idNumber)} &bull; ${ic('bot')} liveness: ${esc(k.kyc.liveness || 'pending')}</span></div>
+        <div class="row u12">
           <button class="btn small primary" data-kyc-approve="${k.userId}">${ic('check')} Approve</button>
           <button class="btn small sell" data-kyc-reject="${k.userId}">${ic('x')} Reject</button>
         </div>
       </div>`).join(''));
     el2.querySelectorAll('[data-kyc-approve]').forEach((b) => {
-      b.onclick = async () => { try { await api(`admin/kyc/${b.dataset.kycApprove}/review`, 'POST', { approve: true }); toast('KYC approved'); viewAdmin(el, true); } catch (e) { toast(e.message, true); } };
+      b.onclick = async () => { try { await api(`admin/kyc/${b.dataset.kycApprove}/review`, 'POST', { approve: true }); toast('KYC approved'); renderTab('admin', true); } catch (e) { toast(e.message, true); } };
     });
     el2.querySelectorAll('[data-kyc-reject]').forEach((b) => {
-      b.onclick = async () => { try { await api(`admin/kyc/${b.dataset.kycReject}/review`, 'POST', { approve: false }); toast('KYC rejected'); viewAdmin(el, true); } catch (e) { toast(e.message, true); } };
+      b.onclick = async () => { try { await api(`admin/kyc/${b.dataset.kycReject}/review`, 'POST', { approve: false }); toast('KYC rejected'); renderTab('admin', true); } catch (e) { toast(e.message, true); } };
     });
-  }).catch(() => {});
+  } catch (e) { /* queue fetch failed */ }
+}
 
-  api('wallets').then((r) => {
+async function toggleAdmUser(username, row) {
+  const open = row.nextElementSibling;
+  if (open && open.classList.contains('adm-detail')) { open.remove(); return; }
+  const detail = document.createElement('div');
+  detail.className = 'adm-detail u12';
+  detail.innerHTML = '<div class="muted">Loading user file&hellip;</div>';
+  row.after(detail);
+  try {
+    const r = await api(`admin/user/${encodeURIComponent(username)}`);
+    const u = r.user;
+    const posRows = r.positions.length ? r.positions.map((p) => `
+      <div class="row u11"><span>${esc(p.pair)} &bull; <b>${p.side.toUpperCase()}</b> ${fmt(p.qtyBase)} @ ${fmt(p.entryUgx)} &bull; ${p.leverage}x &bull; margin ${fmt(p.margin)}</span>
+      <span class="muted">mark ${fmt(p.markUgx)} &bull; <b class="${p.pnlUgx >= 0 ? 'green' : 'red'}">${p.pnlUgx >= 0 ? '+' : ''}${fmt(p.pnlUgx)} UGX (${p.pnlPct}%)</b></span></div>`).join('<hr class="divider"/>') : '<div class="empty">No open positions</div>';
+    const txRows = r.txs.length ? r.txs.map((t) => `
+      <div class="row u11"><span><b>${esc(t.type)}</b> ${esc(t.note || '')}</span><span class="muted">${t.amount >= 0 ? '+' : ''}${fmt(t.amount)} &bull; ${new Date(t.t).toLocaleString()}</span></div>`).join('<hr class="divider"/>') : '<div class="empty">No ledger entries</div>';
+    const depRows = r.deposits.length ? r.deposits.map((d) => `
+      <div class="row u11"><span><b>deposit</b> ${esc(d.method)} ${esc(d.asset || d.network || '')}</span><span class="muted">${fmt(d.amount)} UGX &bull; ${esc(d.status)} &bull; ${d.createdAt || d.t ? new Date(d.createdAt || d.t).toLocaleString() : '-'}</span></div>`).join('<hr class="divider"/>') : '<div class="empty">No deposits</div>';
+    const wdRows = r.withdrawals.length ? r.withdrawals.map((x) => `
+      <div class="row u11"><span><b>withdrawal</b> ${esc(x.method)} &rarr; ${esc(x.address || x.phone || '')}</span><span class="muted">${fmt(x.amount)} UGX &bull; ${esc(x.status)} &bull; ${x.createdAt || x.t ? new Date(x.createdAt || x.t).toLocaleString() : '-'}</span></div>`).join('<hr class="divider"/>') : '<div class="empty">No withdrawals</div>';
+    detail.innerHTML = `
+      <div class="row"><b>${esc(u.username)}</b><span class="muted">${esc(u.email || 'no email')} &bull; balance ${fmt(u.balance)} ${esc(u.currency)} &bull; kyc ${esc(u.kycStatus)}${u.kycFullName ? ` (${esc(u.kycFullName)})` : ''}</span></div>
+      <p class="sub u11">Open positions (live PnL at the house price)</p>${posRows}
+      <p class="sub u11">Recent ledger</p>${txRows}
+      <p class="sub u11">Deposits</p>${depRows}
+      <p class="sub u11">Withdrawals</p>${wdRows}`;
+  } catch (e) {
+    detail.innerHTML = `<span class="red">${esc(e.message)}</span>`;
+  }
+}
+
+async function admPositions(pane) {
+  pane.innerHTML = `
+    <div class="card"><h3>Open positions &mdash; every trader vs the house</h3>
+      <p class="sub">Sorted with the biggest user losses first (those are the house's gains). PnL is live at the current house price.</p>
+      <div id="adm-pos"></div></div>
+    <div class="card"><h3>Crowd per market &mdash; where users are exposed</h3>
+      <p class="sub">The house prices move against the crowd: when one side gets crowded, the published rules (range walk and one-directional adjustments) work in the house's favour.</p>
+      <div id="adm-bymarket"></div></div>`;
+  try {
+    const r = await api('admin/positions');
+    const pos = $('#adm-pos');
+    if (pos) setHtml(pos, r.positions.length
+      ? r.positions.map((p) => `
+        <div class="row u42"><span><b>${esc(p.username)}</b>${p.demo ? ' <span class="badge pending">demo</span>' : ''} &bull; ${esc(p.pair)}</span>
+        <span class="muted"><b>${p.side.toUpperCase()}</b> ${fmt(p.qtyBase)} @ ${fmt(p.entryUgx)} &rarr; ${fmt(p.markUgx)} &bull; ${p.leverage}x &bull; margin ${fmt(p.margin)} &bull; <b class="${p.pnlUgx >= 0 ? 'green' : 'red'}">${p.pnlUgx >= 0 ? '+' : ''}${fmt(p.pnlUgx)} (${p.pnlPct}%)</b> &bull; ${new Date(p.openedAt).toLocaleString()}</span></div>`).join('<hr class="divider"/>')
+      : '<div class="empty">No open positions right now</div>');
+    const bm = $('#adm-bymarket');
+    if (bm) setHtml(bm, r.byMarket.map((m) => `
+      <div class="row u42"><span><b>${esc(m.pair)}</b></span>
+      <span class="muted">users long ${m.longs} (${fmt(m.longNotionalUgx)}) vs short ${m.shorts} (${fmt(m.shortNotionalUgx)}) &bull; house inventory ${fmt(m.houseInventoryUgx)} (${m.invUsagePct}% of limit) &bull; net demand ${fmt(m.netDemandUgx)}</span></div>`).join('<hr class="divider"/>'));
+  } catch (e) { const pos = $('#adm-pos'); if (pos) pos.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+async function admMoney(pane) {
+  pane.innerHTML = `
+    <div class="card"><h3>Money switches</h3><p class="sub">Stop money movement in one tap without touching the market. The daily payout cap is set by environment variable.</p>
+      <div class="row u12"><span>Deposits</span><button id="btn-dep-switch" class="btn small ghost">&hellip;</button></div>
+      <div class="row u12"><span>Withdrawals</span><button id="btn-wd-switch" class="btn small ghost">&hellip;</button></div>
+      <div id="payout-cap" class="muted u62"></div></div>
+    <div class="card"><h3>&#8383; Crypto deposit wallets</h3><p class="sub">Receiving addresses for BNB Chain (BEP20), X Layer and Solana are pinned by environment variables - users send USDT here and submit the TxID; you verify and approve each deposit below.</p><div id="admin-wallets"></div><button id="btn-save-wallets" class="btn primary u12">Save addresses</button><div id="autopay-status" class="muted u44"></div></div>
+    <div class="card"><h3>Pending deposits</h3><div id="admin-deposits"></div></div>
+    <div class="card"><h3>Pending withdrawals</h3><div id="admin-withdrawals"></div></div>`;
+  try {
+    const r = await api('admin/watchtower');
+    S.moneyFlags = r.moneyFlags || S.moneyFlags; S.autopay = r.autopay;
+    const ds = $('#btn-dep-switch'); const ws = $('#btn-wd-switch');
+    if (ds) ds.textContent = r.moneyFlags && r.moneyFlags.depositsPaused ? 'Paused - tap to open' : 'Open - tap to pause';
+    if (ws) ws.textContent = r.moneyFlags && r.moneyFlags.withdrawalsPaused ? 'Paused - tap to open' : 'Open - tap to pause';
+    const pc = $('#payout-cap');
+    if (pc) pc.textContent = `Payout cap: ${fmt(r.payoutCapUgx)} UGX/day - paid today: ${fmt(r.paidTodayUgx)} UGX${r.totpRequired ? ' - admin 2FA on' : ''}`;
+    const ap = $('#autopay-status');
+    if (ap) setHtml(ap, r.autopay?.configured
+      ? `${ic('bolt')} Binance auto-pay: connected - you can submit crypto payouts from pending withdrawals`
+      : 'Binance auto-pay: not connected - set BINANCE_API_KEY and BINANCE_API_SECRET on the server to submit payouts automatically (payouts stay manual until then)');
+  } catch (e) { /* watchtower fetch failed */ }
+  const dsw = $('#btn-dep-switch');
+  if (dsw) dsw.onclick = async () => { try { const r = await api('admin/money-flags', 'POST', { depositsPaused: !(S.moneyFlags && S.moneyFlags.depositsPaused) }); S.moneyFlags = r.moneyFlags; toast(r.moneyFlags.depositsPaused ? 'Deposits paused' : 'Deposits open'); renderTab('admin', true); } catch (e) { toast(e.message, true); } };
+  const wsw = $('#btn-wd-switch');
+  if (wsw) wsw.onclick = async () => { try { const r = await api('admin/money-flags', 'POST', { withdrawalsPaused: !(S.moneyFlags && S.moneyFlags.withdrawalsPaused) }); S.moneyFlags = r.moneyFlags; toast(r.moneyFlags.withdrawalsPaused ? 'Withdrawals paused' : 'Withdrawals open'); renderTab('admin', true); } catch (e) { toast(e.message, true); } };
+  try {
+    const r = await api('wallets');
     const box = $('#admin-wallets');
-    if (!box) return;
-    if (!box.children.length) {
-      box.innerHTML = r.assets.map((a) => `<div class="row u57" ><span>${esc(a.id)}</span><input data-wallet="${esc(a.id)}" value="${esc(a.address || '')}" placeholder="your ${esc(a.network)} address" class="u65" /></div>`).join('');
+    if (box && !box.children.length) {
+      box.innerHTML = r.assets.map((a) => `<div class="row u57"><span>${esc(a.id)}</span><input data-wallet="${esc(a.id)}" value="${esc(a.address || '')}" placeholder="your ${esc(a.network)} address" class="u65" /></div>`).join('');
     }
-    $('#btn-save-wallets').onclick = async () => {
+    const bsw = $('#btn-save-wallets');
+    if (bsw) bsw.onclick = async () => {
       const wallets = {};
       box.querySelectorAll('[data-wallet]').forEach((i) => { if (i.value.trim()) wallets[i.dataset.wallet] = i.value.trim(); });
       try { await adminApi('admin/wallets', 'POST', { wallets }); toast('Crypto addresses saved'); } catch (e) { toast(e.message, true); }
     };
-  }).catch(() => {});
-
-  api('admin/deposits').then((r) => {
+  } catch (e) { /* wallets fetch failed */ }
+  try {
+    const r = await api('admin/deposits');
     const el2 = $('#admin-deposits');
     if (!el2) return;
     const pend = r.deposits.filter((d) => d.status === 'pending');
     if (!pend.length) { setHtml(el2, '<div class="empty">No pending deposits</div>'); return; }
     setHtml(el2, pend.map((d) => `
       <div class="pos-row">
-        <div class="row"><b>${esc(d.username)}</b><span>${fmt(d.amount)} UGX • ${d.method === 'crypto' ? `₿ ${esc(d.asset)} ($${Number(d.amountUsd).toFixed(2)})` : esc(d.network)}</span></div>
-        <div class="row muted u11" ><span>tx: <code>${esc(d.txId)}</code>${d.explorer ? ` <a class="link" href="${esc(d.explorer)}" target="_blank" rel="noopener">view on chain ↗</a>` : ''}</span></div>
-        ${d.autoNote ? `<div class="row muted u40" ><span>${esc(d.autoNote)}</span></div>` : ''}
-        <div class="row u12" >
+        <div class="row"><b>${esc(d.username)}</b><span>${fmt(d.amount)} UGX &bull; ${d.method === 'crypto' ? `&#8383; ${esc(d.asset)} ($${Number(d.amountUsd).toFixed(2)})` : esc(d.network)}</span></div>
+        <div class="row muted u11"><span>tx: <code>${esc(d.txId)}</code>${d.explorer ? ` <a class="link" href="${esc(d.explorer)}" target="_blank" rel="noopener">view on chain &#8599;</a>` : ''}</span></div>
+        ${d.autoNote ? `<div class="row muted u40"><span>${esc(d.autoNote)}</span></div>` : ''}
+        <div class="row u12">
           <button class="btn small primary" data-approve-dep="${d.id}">${ic('check')} Approve</button>
           <button class="btn small sell" data-reject-dep="${d.id}">${ic('x')} Reject</button>
         </div>
       </div>`).join(''));
     el2.querySelectorAll('[data-approve-dep]').forEach((b) => b.onclick = () => reviewDeposit(b.dataset.approveDep, true));
     el2.querySelectorAll('[data-reject-dep]').forEach((b) => b.onclick = () => reviewDeposit(b.dataset.rejectDep, false));
-  }).catch(() => {});
-
-  api('admin/withdrawals').then((r) => {
+  } catch (e) { /* deposits fetch failed */ }
+  try {
+    const r = await api('admin/withdrawals');
     const el2 = $('#admin-withdrawals');
     if (!el2) return;
     const pend = r.withdrawals.filter((x) => x.status === 'pending');
     if (!pend.length) { setHtml(el2, '<div class="empty">No pending withdrawals</div>'); return; }
     setHtml(el2, pend.map((x) => `
       <div class="pos-row">
-        <div class="row"><b>${esc(x.username)}</b><span>${x.method === 'crypto' ? `₿ ${x.asset} — $${x.amountUsd} (net ${fmt(x.netUgx)} UGX after fee) → <code class="u40">${esc(x.address)}</code>` : `${fmt(x.amount)} UGX → ${esc(x.phone)}`}</span></div>
-        ${x.method === 'crypto' ? `<div class="row muted u40" >Send ${x.amountUsd} USD in ${x.asset} to this address, then paste the payout TxID when approving.</div>` : ''}
-        <div class="row u12" >
+        <div class="row"><b>${esc(x.username)}</b><span>${x.method === 'crypto' ? `&#8383; ${x.asset} - $${x.amountUsd} (net ${fmt(x.netUgx)} UGX after fee) &rarr; <code class="u40">${esc(x.address)}</code>` : `${fmt(x.amount)} UGX &rarr; ${esc(x.phone)}`}</span></div>
+        ${x.method === 'crypto' ? `<div class="row muted u40"><span>Send ${x.amountUsd} USD in ${x.asset} to this address, then paste the payout TxID when approving.</span></div>` : ''}
+        <div class="row u12">
           ${x.method === 'crypto' && S.autopay?.configured ? `<button class="btn small" data-autopay-wd="${x.id}">${ic('bolt')} Auto-pay via Binance</button>` : ''}
           <button class="btn small primary" data-pay-wd="${x.id}">${ic('check')} Paid &amp; approve</button>
           <button class="btn small sell" data-reject-wd="${x.id}">${ic('x')} Reject</button>
@@ -3632,7 +3676,109 @@ api('admin/watchtower').then((r) => { S.moneyFlags = r.moneyFlags || S.moneyFlag
     el2.querySelectorAll('[data-pay-wd]').forEach((b) => b.onclick = () => reviewWithdrawal(b.dataset.payWd, true));
     el2.querySelectorAll('[data-reject-wd]').forEach((b) => b.onclick = () => reviewWithdrawal(b.dataset.rejectWd, false));
     el2.querySelectorAll('[data-autopay-wd]').forEach((b) => b.onclick = () => autoPayWithdrawal(b.dataset.autopayWd));
-  }).catch(() => {});
+  } catch (e) { /* withdrawals fetch failed */ }
+}
+
+async function admActivity(pane) {
+  pane.innerHTML = `
+    <div class="card"><h3>Admin audit log &mdash; every protected action</h3>
+      <p class="sub">Hash-chained: every entry commits to the one before it. The off-box mirror (platform log / AGRO_AUDIT_FILE / webhook) proves tampering - verify with scripts/verify-audit.mjs.</p>
+      <input id="adm-audit-q" placeholder="Filter by action, actor or details (e.g. withdrawal, deposit, shock)" autocomplete="off" />
+      <div id="wt-audit"></div></div>
+    <div class="card"><h3>SMS notifications (recent)</h3><div id="wt-notifs"></div></div>`;
+  let timer = null;
+  const loadAudit = async () => {
+    const qEl = $('#adm-audit-q');
+    const q = qEl ? qEl.value.trim() : '';
+    try {
+      const r = await api(`admin/audit?limit=200${q ? `&q=${encodeURIComponent(q)}` : ''}`);
+      const box = $('#wt-audit');
+      if (!box) return;
+      setHtml(box, r.log.length
+        ? r.log.map((a) => `
+          <div class="row u11"><span><b>${esc(a.action)}</b> <span class="muted">by ${esc(a.actor)}</span>${a.details ? ` - ${esc(a.details)}` : ''} <span class="muted">#${a.seq}</span></span>
+          <span class="muted">${new Date(a.t).toLocaleString()}</span></div>`).join('<hr class="divider"/>')
+        : '<div class="empty">Nothing matches that filter</div>');
+    } catch (e) { toast(e.message, true); }
+  };
+  const qi = $('#adm-audit-q');
+  if (qi) qi.oninput = () => { clearTimeout(timer); timer = setTimeout(loadAudit, 300); };
+  loadAudit();
+  try {
+    const w = await api('admin/watchtower');
+    const n = $('#wt-notifs');
+    if (n) setHtml(n, (w.notifications || []).length
+      ? w.notifications.map((x) => `<div class="row u11"><span>${esc(x.message)}</span><span class="muted">${esc(x.status)}</span></div>`).join('<hr class="divider"/>')
+      : '<div class="empty">No notifications yet</div>');
+  } catch (e) { /* skip */ }
+}
+
+async function admControls(pane) {
+  pane.innerHTML = `
+    <div class="card"><h3>Market control</h3>
+      <div class="row"><span>Market status</span><button id="btn-pause" class="btn small ghost">&hellip;</button></div>
+      <div class="row u12"><span>Market-making bots</span><button id="btn-bots" class="btn small ghost">&hellip;</button></div>
+      <div class="row u12"><span>Fund bots (UGX)</span>
+        <span><input id="bot-fund" type="number" placeholder="5000000" class="u61" /><button id="btn-fund-bots" class="btn small primary">Fund</button></span>
+      </div>
+      <div class="row u12"><span>Fund treasury (UGX)</span>
+        <span><input id="trs-fund" type="number" placeholder="10000000" class="u61" /><button id="btn-fund-treasury" class="btn small primary">Fund</button></span>
+      </div>
+      <div class="row u12"><span>Trading hours &mdash; Mon 00:00 &rarr; Sat 00:00 EAT</span><button id="btn-hours" class="btn small ghost">&hellip;</button></div>
+    </div>
+    <div class="card"><h3>Reference prices &mdash; oracle (UGX)</h3><p class="sub">The house may drift max &plusmn;40% around these operator-set reference prices (tunable via AGRO_REFERENCE_BAND_PCT).</p><div id="seed-list"></div><button id="btn-seed" class="btn primary">Apply reference prices</button></div>`;
+  try {
+    const w = await api('admin/watchtower');
+    S.adminBots = w.bots; S.adminTreasury = w.treasury; S.paused = !!w.paused;
+    const bp = $('#btn-pause');
+    if (bp) bp.textContent = w.paused ? 'Resume market' : 'Pause market';
+    const bb = $('#btn-bots');
+    if (bb) bb.textContent = w.bots.enabled ? 'Bots: ON (turn off)' : 'Bots: OFF (turn on)';
+  } catch (e) { /* skip */ }
+  if (S.marketHours) { const bh = $('#btn-hours'); if (bh) bh.textContent = S.marketHours.force === 'open' ? 'Forced open - back to schedule' : S.marketHours.open ? 'Open now (on schedule)' : 'Closed - force open'; }
+  const seed = $('#seed-list');
+  if (seed && !seed.children.length) {
+    seed.innerHTML = S.commodities.map((c) => `
+      <div class="row u57"><span>${c.name}</span><input data-seed="${c.symbol}" type="number" value="${c.ugx}" class="u64" /></div>`).join('');
+  }
+  const bp = $('#btn-pause');
+  if (bp) bp.onclick = async () => {
+    try { const r = await api('admin/pause', 'POST', { paused: !S.paused }); S.paused = r.paused; toast(r.paused ? 'Market paused' : 'Market resumed'); refreshMarkets(); renderTab('admin', true); }
+    catch (e) { toast(e.message, true); }
+  };
+  const bb = $('#btn-bots');
+  if (bb) bb.onclick = async () => {
+    try { const r = await api('admin/bots', 'POST', { enabled: !S.adminBots?.enabled }); S.adminBots = r.bots; toast(r.bots.enabled ? 'Bots ON' : 'Bots OFF'); renderTab('admin', true); }
+    catch (e) { toast(e.message, true); }
+  };
+  const fb = $('#btn-fund-bots');
+  if (fb) fb.onclick = async () => {
+    try { const r = await api('admin/bots', 'POST', { fundUgx: Number($('#bot-fund').value) }); S.adminBots = r.bots; toast('Bots funded'); renderTab('admin', true); }
+    catch (e) { toast(e.message, true); }
+  };
+  const ftr = $('#btn-fund-treasury');
+  if (ftr) ftr.onclick = async () => {
+    try { const r = await api('admin/treasury', 'POST', { fundUgx: Number($('#trs-fund').value) }); S.adminTreasury = r.treasury; toast('Treasury funded'); renderTab('admin', true); }
+    catch (e) { toast(e.message, true); }
+  };
+  const sd = $('#btn-seed');
+  if (sd) sd.onclick = async () => {
+    const prices = {};
+    pane.querySelectorAll('[data-seed]').forEach((i) => { if (Number(i.value) > 0) prices[i.dataset.seed] = Number(i.value); });
+    try { await api('admin/seed', 'POST', { prices }); toast('Prices seeded'); refreshMarkets(); }
+    catch (e) { toast(e.message, true); }
+  };
+  const bh = $('#btn-hours');
+  if (bh) bh.onclick = async () => {
+    const force = (S.marketHours && S.marketHours.force === 'open') ? '' : 'open';
+    try {
+      const r = await api('admin/markethours', 'POST', { force });
+      S.marketHours = r.marketHours;
+      toast(force === 'open' ? 'Market forced open (overrides schedule)' : 'Back to schedule: Mon 00:00 - Sat 00:00 EAT');
+      refreshMarkets();
+      renderTab('admin', true);
+    } catch (e) { toast(e.message, true); }
+  };
 }
 
 async function reviewDeposit(id, approve) {

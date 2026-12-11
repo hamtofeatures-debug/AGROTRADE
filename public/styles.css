@@ -923,3 +923,11 @@ body.chart-fs { overflow: hidden; }
   .trade-wrap { grid-template-columns: minmax(0, 1fr) 420px; }
   main#view { max-width: 1440px; }
 }
+
+/* --- Watchtower (admin console) sub-tabs --- */
+.adm-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.adm-tab { appearance: none; border: 1px solid var(--line); background: var(--panel-2); color: inherit; border-radius: 999px; padding: 7px 16px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.adm-tab.active { background: var(--green); border-color: var(--green); color: #06130c; }
+.adm-user { cursor: pointer; border-radius: 10px; }
+.adm-user:hover { background: color-mix(in srgb, var(--green) 7%, transparent); }
+.adm-detail { border-left: 2px solid var(--line); padding: 6px 0 6px 12px; margin: 6px 0 10px 4px; }
