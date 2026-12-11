@@ -512,6 +512,7 @@ function routeTitle(r) {
 
 function updateChrome(r) {
   S.tab = r.tab === 'settings' ? 'account' : r.tab;
+  document.body.dataset.tab = S.tab; // lets desktop CSS re-grid per tab
   const title = routeTitle(r);
   const ttl = $('#ttl');
   if (ttl && ttl.textContent !== title) ttl.textContent = title;
@@ -777,6 +778,8 @@ function viewTrade(el, isUpdate) {
     el.dataset.tabMatch = '1';
     el.dataset.tview = 'trade';
     el.innerHTML = `
+      <div class="trade-wrap">
+      <div class="trade-main">
       <section class="tr-head">
         <div class="pairbar" id="pairbar" role="tablist" aria-label="Markets"></div>
         <div class="tr-price">
@@ -808,6 +811,10 @@ function viewTrade(el, isUpdate) {
         <div class="muted chart-cap" id="chart-caption"></div>
       </div>
       <div class="stats24" id="stats24"></div>
+      <div class="card pos-card-wrap"><div class="row"><h3 id="pos-list-title">Open positions</h3><span class="muted u11" id="pos-range"></span></div><div id="pos-list"></div></div>
+      <div class="card"><h3>Pending orders</h3><div id="order-list"></div></div>
+      </div>
+      <div class="trade-side">
       <div class="card tk-card" id="ticket-card">
         <div class="seg-pill" id="tk-ot"><button data-ot="market">Market</button><button data-ot="limit">Limit</button></div>
         <div class="tk-row"><span class="tk-l"><span id="tk-lots-label">Amount (lots)</span><button class="info-btn" data-info="lots" aria-label="About lots">${ic('info', 14)}</button></span>
@@ -827,7 +834,6 @@ function viewTrade(el, isUpdate) {
         <details class="tk-details"><summary>Order summary and risk</summary><div class="sum" id="tk-sum"></div></details>
         <p class="muted tk-note" id="tk-note">When the market is strongly one-sided, the house can adjust its quote by up to 2.5% in its favour. <a class="link" href="#/account/prices">How prices work</a></p>
       </div>
-      <div class="card pos-card-wrap"><div class="row"><h3 id="pos-list-title">Open positions</h3><span class="muted u11" id="pos-range"></span></div><div id="pos-list"></div></div>
       <div class="card" id="ob-card">
         <div class="row">
           <h3>House order book</h3>
@@ -837,7 +843,8 @@ function viewTrade(el, isUpdate) {
         <div id="ob-trades" class="hidden"></div>
         <p class="muted u13" id="ob-hint">The house quotes every level \u2014 tap any row to fill the ticket, or the middle price for a market order.</p>
       </div>
-      <div class="card"><h3>Pending orders</h3><div id="order-list"></div></div>`;
+      </div>
+      `;
 
     // ---- pair bar ----
     $('#pairbar').onclick = (e) => {

@@ -867,3 +867,59 @@ body.chart-fs { overflow: hidden; }
   .tk-actions { grid-template-columns: 1fr; }
   .stp input { width: 90px; }
 }
+
+/* ==========================================================================
+   DESKTOP / LAPTOP (>=1100px): sidebar nav, multi-pane trade desk,
+   two-column markets and card grids on the other tabs.
+   Mobile (<1100px) is completely untouched.
+   ========================================================================== */
+@media (min-width: 1100px) {
+  #app { max-width: none; }
+  #main-screen { flex-direction: row; align-items: stretch; }
+  .shell-body { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
+
+  /* left sidebar navigation */
+  .tabs {
+    position: sticky; top: 0; bottom: auto; left: auto; right: auto; transform: none;
+    order: -1; max-width: none;
+    flex: 0 0 92px; width: 92px; height: 100vh; height: 100dvh;
+    flex-direction: column; justify-content: flex-start; gap: 6px;
+    padding: 16px 8px; border-top: 0; border-right: 1px solid var(--line); border-bottom: 0;
+  }
+  .tab { flex: 0 0 auto; min-height: 54px; padding: 9px 0; border-radius: 14px; font-size: 11.5px; }
+  .tab[aria-current="page"] { background: var(--active-bg); }
+
+  /* centered content column */
+  main#view { width: 100%; max-width: 1280px; margin: 0 auto; padding: 18px 26px 48px; }
+  .shell-head .bar, .strip, .paused-banner { max-width: 1280px; margin: 0 auto; width: 100%; }
+  .shell-head .bar { padding: 0 26px; }
+
+  /* ---- Trade desk: chart + positions left, ticket + order book right ---- */
+  .trade-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 390px; gap: 16px; align-items: start; }
+  .trade-main { min-width: 0; }
+  .trade-side { min-width: 0; position: sticky; top: 66px; max-height: calc(100vh - 82px); overflow-y: auto; scrollbar-width: thin; }
+  .trade-side .card { margin-bottom: 16px; }
+  body[data-tab="trade"] .cta { display: none; } /* the ticket is always visible on desktop */
+  body[data-tab="trade"] main#view { max-width: 1440px; }
+
+  /* ---- Markets: two-column watchlist ---- */
+  #market-list { column-count: 2; column-gap: 16px; }
+  #market-list .mrow { break-inside: avoid; }
+  .movers { flex-wrap: wrap; }
+
+  /* ---- Wallet / Earn / Account / lists: card grids ---- */
+  body[data-tab="wallet"] #view,
+  body[data-tab="earn"] #view,
+  body[data-tab="account"] #view { display: grid; grid-template-columns: repeat(auto-fill, minmax(370px, 1fr)); gap: 16px; align-items: start; }
+  body[data-tab="wallet"] #view > .card,
+  body[data-tab="earn"] #view > .card,
+  body[data-tab="account"] #view > .card { margin: 0; }
+
+  /* charts get more room */
+  canvas.chart { width: 100%; }
+  .stats24 { grid-template-columns: repeat(4, 1fr); }
+}
+@media (min-width: 1500px) {
+  .trade-wrap { grid-template-columns: minmax(0, 1fr) 420px; }
+  main#view { max-width: 1440px; }
+}
