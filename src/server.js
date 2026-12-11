@@ -288,6 +288,35 @@ async function seedAdmin() {
       console.log('Move it somewhere safe, then delete the file. Next time set AGRO_ADMIN_PHRASE instead.');
       console.log('=============================');
     }
+  } else if ((process.env.AGRO_ADMIN_PHRASE || '').trim()) {
+    // Operator recovery path: when AGRO_ADMIN_PHRASE is set, keep the admin
+    // account's phrase in sync with it. This lets an operator who lost the
+    // original phrase regain access by setting the env var and restarting,
+    // without touching the database by hand. Requires Render/env access,
+    // which is the same bar as every other admin capability.
+    const envPhrase = process.env.AGRO_ADMIN_PHRASE.trim().split(/\s+/).filter(Boolean);
+    if (envPhrase.length >= PHRASE_LENGTH) {
+      const phrase = envPhrase.slice(0, PHRASE_LENGTH).map((w) => w.toLowerCase());
+      const admin = Object.values(s.users).find((u) => u.role === 'admin');
+      if (admin && Array.isArray(admin.phraseHashes)) {
+        const { verifyWord } = require('./auth');
+        const matches = admin.phraseHashes.length === phrase.length
+          && (await (async () => {
+            for (let i = 0; i < phrase.length; i++) {
+              if (!(await verifyWord(phrase[i], admin.salt, i, admin.phraseHashes[i]))) return false;
+            }
+            return true;
+          })());
+        if (!matches) {
+          admin.salt = crypto.randomBytes(16).toString('hex');
+          admin.phraseHashes = await hashPhrase(phrase, admin.salt);
+          engine.save();
+          console.log('=== ADMIN PHRASE UPDATED ===');
+          console.log('Admin phrase re-synced from AGRO_ADMIN_PHRASE (never logged).');
+          console.log('============================');
+        }
+      }
+    }
   }
 }
 
