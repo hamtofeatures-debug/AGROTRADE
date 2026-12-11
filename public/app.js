@@ -369,11 +369,20 @@ function enterApp() {
   const demo = !!S.user.demo;
   $('#practice-strip').classList.toggle('hidden', !demo);
   if (demo) S.practice = true;
+  // The admin account is oversight-only: hide the trader tabs and land on Watchtower.
+  const admin = S.user?.role === 'admin';
+  document.querySelectorAll('.tab').forEach((b) => {
+    const t = b.dataset.tab;
+    if (admin && ['markets', 'trade', 'wallet', 'earn'].includes(t)) b.classList.add('hidden');
+    else if (!admin && t === 'admin') b.classList.add('hidden');
+    else b.classList.remove('hidden');
+  });
+  if (admin && !/^#\/(admin|account|settings)/.test(location.hash || '')) history.replaceState(null, '', '#/admin');
   startLiveData();
   applyMarketSnapshot(loadMarketSnapshot(), navigator.onLine === false);
   refreshMe();
   refreshMarkets();
-  if (!location.hash || location.hash === '#') history.replaceState(null, '', '#/markets');
+  if (!location.hash || location.hash === '#') history.replaceState(null, '', admin ? '#/admin' : '#/markets');
   renderTab(currentRoute().tab, false);
 }
 
@@ -532,6 +541,7 @@ window.addEventListener('hashchange', () => {
 
 function renderTab(tab, isUpdate = false) {
   const r = currentRoute();
+  if (S.user?.role === 'admin' && ['markets', 'trade', 'wallet', 'earn'].includes(r.tab)) return setTab('admin');
   if (tab && tab !== r.tab && tab !== 'settings') return setTab(tab);
   syncStateFromRoute(r);
   updateChrome(r);

@@ -479,6 +479,22 @@ class Api {
 
     const me = this.requireUser(req);
 
+    // The admin account exists to oversee the platform, not to trade. Block
+    // every trading and money-movement route for admin accounts outright.
+    if (me && me.role === 'admin' && method !== 'GET') {
+      const tradePath = path === '/api/paper/order' || path === '/api/positions' || path === '/api/orders'
+        || path === '/api/swap' || path === '/api/swap/quote' || path === '/api/protect/quote' || path === '/api/protect/buy'
+        || path === '/api/intents/preview' || path === '/api/intents/execute' || path === '/api/intents'
+        || path === '/api/deposits' || path === '/api/withdrawals/prepare' || path === '/api/withdrawals/confirm'
+        || path === '/api/transfer' || path === '/api/alerts' || path === '/api/community'
+        || (seg[1] === 'paper' && seg[3] === 'close')
+        || (seg[1] === 'positions' && (seg[3] === 'close' || seg[3] === 'protect'))
+        || (seg[1] === 'pools' && (seg[3] === 'add' || seg[3] === 'remove'))
+        || (seg[1] === 'vaults' && (seg[3] === 'join' || seg[3] === 'leave'))
+        || (seg[1] === 'intents' && seg[3] === 'cancel');
+      if (tradePath) return this.bad('The admin account is oversight-only: trading and money movement are disabled. Use a personal account to trade.', 403);
+    }
+
     // ----- markets (public) -----
     if (method === 'GET' && path === '/api/markets') {
       const markets = Object.values(s.markets).map((m) => {
