@@ -1090,6 +1090,7 @@ class Engine {
     m.lp.accruedUgx = round(m.lp.accruedUgx + lpFee, 2);
     s.treasury.feesUgx = round(s.treasury.feesUgx + treasuryFee, 2);
     m.volumeUgx24h = round(m.volumeUgx24h + notional, 2);
+    this.addCandleVolume(m, notional);
 
     // Instant bot reaction (sub-millisecond re-quote).
     this.botsReact(m);
@@ -1119,11 +1120,19 @@ class Engine {
     return { ok: true, execPrice: round(price, 4) };
   }
 
+  // Real traded notional (UGX) is added to the live candle of every timeframe.
+  addCandleVolume(m, notional) {
+    for (const arr of [m.candles, m.hourCandles, m.dayCandles]) {
+      const c = arr && arr[arr.length - 1];
+      if (c) c.v = round((c.v || 0) + notional, 0);
+    }
+  }
+
   upsertCandle(arr, t, p, periodMs, max) {
     const bucket = Math.floor(t / periodMs) * periodMs;
     let c = arr[arr.length - 1];
     if (!c || c.t !== bucket) {
-      c = { t: bucket, o: p, h: p, l: p, c: p };
+      c = { t: bucket, o: p, h: p, l: p, c: p, v: 0 };
       arr.push(c);
       if (arr.length > max) arr.shift();
     } else {
@@ -1142,12 +1151,13 @@ class Engine {
         const bucket = Math.floor(c.t / periodMs) * periodMs;
         let last = out[out.length - 1];
         if (!last || last.t !== bucket) {
-          out.push({ t: bucket, o: c.o, h: c.h, l: c.l, c: c.c });
+          out.push({ t: bucket, o: c.o, h: c.h, l: c.l, c: c.c, v: c.v || 0 });
           if (out.length > max) out.shift();
         } else {
           last.h = Math.max(last.h, c.h);
           last.l = Math.min(last.l, c.l);
           last.c = c.c;
+          last.v = (last.v || 0) + (c.v || 0);
         }
       }
       return out;
@@ -1216,6 +1226,7 @@ class Engine {
     m.lp.accruedUgx = round(m.lp.accruedUgx + lpFee, 2);
     s.treasury.feesUgx = round(s.treasury.feesUgx + treasuryFee, 2);
     m.volumeUgx24h = round(m.volumeUgx24h + notional, 2);
+    this.addCandleVolume(m, notional);
 
     const equity = round(pos.margin + pnl - treasuryFee - lpFee, 2);
     user.positions.splice(idx, 1);
@@ -2410,7 +2421,7 @@ class Engine {
       const bucket = Math.floor(t / CANDLE_MS) * CANDLE_MS;
       let c = m.candles[m.candles.length - 1];
       if (!c || c.t !== bucket) {
-        c = { t: bucket, o: p, h: p, l: p, c: p };
+        c = { t: bucket, o: p, h: p, l: p, c: p, v: 0 };
         m.candles.push(c);
         if (m.candles.length > MAX_CANDLES) m.candles.shift();
       } else {
