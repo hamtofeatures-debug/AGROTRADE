@@ -975,11 +975,33 @@ class Api {
           if (!m) return ps;
           return ps + p.qtyBase * this.engine.midUgx(m);
         }, 0), 0);
+        const paidToday = round(s.withdrawals.filter((w) => w.status !== 'rejected').reduce((a, w) => a + (w.amount || 0), 0), 2);
+        const pendingDeposits = s.deposits.filter((d) => d.status === 'pending').length;
+        const pendingWithdrawals = s.withdrawals.filter((w) => w.status === 'pending').length;
+        const eatDayStart = Math.floor((Date.now() + 3 * 3600_000) / 86_400_000) * 86_400_000 - 3 * 3600_000;
+        const tradesToday = users.reduce((a, u) => a + (u.txs || []).filter((t) => t.t >= eatDayStart && (t.type === 'trade_open' || t.type === 'trade_close' || t.type === 'shock_close')).length, 0);
+        const txsToday = users.reduce((a, u) => a + (u.txs || []).filter((t) => t.t >= eatDayStart).length, 0);
+        const newUsersToday = users.filter((u) => (u.createdAt || 0) >= eatDayStart).length;
+        const health = [];
+        if (!this.adminTotpSecret()) health.push({ level: 'warn', msg: 'Admin 2FA is OFF - set AGRO_ADMIN_TOTP_SECRET so the words alone cannot break in' });
+        if (this.engine.adminCount() < 2) health.push({ level: 'warn', msg: 'Only one admin account - two-admin approvals stay inactive until a second admin exists' });
+        if (s.priceFeed.offline) health.push({ level: 'warn', msg: 'World price feed is in offline mode - prices drift around the last reference' });
+        else if ((s.priceFeed.consecutiveErrors || 0) > 0) health.push({ level: 'warn', msg: `World price feed: ${s.priceFeed.consecutiveErrors} consecutive fetch error(s) - last: ${s.priceFeed.lastError || 'unknown'}` });
+        if (s.priceFeed.rateSanityPaused) health.push({ level: 'warn', msg: 'FX sanity pause active - deposits are frozen at the last good USD/UGX rate' });
+        if (s.housePaused) health.push({ level: 'warn', msg: 'House equity floor tripped - trading is paused to protect the house' });
+        if (pendingDeposits > 0) health.push({ level: 'info', msg: `${pendingDeposits} deposit(s) awaiting review` });
+        if (pendingWithdrawals > 0) health.push({ level: 'info', msg: `${pendingWithdrawals} withdrawal(s) awaiting payout` });
+        const capPct = PAYOUT_DAILY_CAP_UGX > 0 ? Math.round((paidToday / PAYOUT_DAILY_CAP_UGX) * 100) : 0;
+        if (capPct >= 80) health.push({ level: 'warn', msg: `Daily payout cap ${capPct}% used today` });
+        if (!health.length) health.push({ level: 'ok', msg: 'All systems normal' });
         return this.ok({
+          health,
+          totals: { tradesToday, txsToday, newUsersToday, sessionsActive: Object.values(s.sessions || {}).filter((x) => x.expiresAt > Date.now()).length },
+          rateSanityPaused: !!s.priceFeed.rateSanityPaused,
           paused: s.paused,
           moneyFlags: Object.assign({ depositsPaused: false, withdrawalsPaused: false }, s.moneyFlags || {}),
           payoutCapUgx: PAYOUT_DAILY_CAP_UGX,
-          paidTodayUgx: round(s.withdrawals.filter((w) => w.status !== 'rejected').reduce((a, w) => a + (w.amount || 0), 0), 2),
+          paidTodayUgx: paidToday,
           totpRequired: !!this.adminTotpSecret(),
           adminCount: this.engine.adminCount(),
           treasury: s.treasury,
@@ -990,8 +1012,8 @@ class Api {
             totalBalancesUgx: round(users.reduce((a, u) => a + u.balance, 0), 0),
             openPositions: users.reduce((a, u) => a + u.positions.length, 0),
             openNotionalUgx: round(openNotional, 0),
-            pendingDeposits: s.deposits.filter((d) => d.status === 'pending').length,
-            pendingWithdrawals: s.withdrawals.filter((w) => w.status === 'pending').length,
+            pendingDeposits,
+            pendingWithdrawals,
             lpTotalUgx: round(Object.values(s.markets).reduce((a, m) => a + m.lp.totalUgx, 0), 0),
             vaultTvlUgx: round(s.vaults.reduce((a, v) => a + v.tvlUgx, 0), 0),
           },
@@ -1036,6 +1058,100 @@ class Api {
           auditLog: (s.auditLog || []).slice(0, 15),
           notifications: (s.notifications || []).slice(0, 10),
         });
+      }
+
+      // ----- oversight: full user directory with search -----
+      if (method === 'GET' && path === '/api/admin/users') {
+        const q = String(req.url.searchParams.get('q') || '').trim().toLowerCase();
+        const limit = Math.min(200, Math.max(1, Number(req.url.searchParams.get('limit')) || 200));
+        let list = Object.values(s.users).filter((u) => u.role !== 'admin');
+        if (q) list = list.filter((u) => String(u.username || '').toLowerCase().includes(q) || String(u.email || '').toLowerCase().includes(q));
+        list = list.slice(-limit).reverse();
+        return this.ok({
+          count: list.length,
+          users: list.map((u) => ({
+            username: u.username,
+            email: u.email ? String(u.email).replace(/^(.{2}).*?(@.*)$/, '$1***$2') : null,
+            demo: !!u.demo,
+            country: u.country || 'UG',
+            currency: u.currency || 'UGX',
+            balance: round(u.balance, 2),
+            positions: u.positions.length,
+            openNotionalUgx: round(u.positions.reduce((a, p) => { const m = s.markets[p.pair]; return a + (m ? p.qtyBase * this.engine.midUgx(m) : 0); }, 0), 0),
+            txs: (u.txs || []).length,
+            locStatus: u.locStatus || 'unknown',
+            kycStatus: u.kyc ? u.kyc.status : 'none',
+            createdAt: u.createdAt || null,
+            lastActiveAt: (u.txs && u.txs[0] && u.txs[0].t) || u.createdAt || null,
+          })),
+        });
+      }
+
+      // ----- oversight: one user's full file (positions, ledger, money) -----
+      if (method === 'GET' && seg[2] === 'user' && seg[3]) {
+        const uname = decodeURIComponent(String(seg[3])).toLowerCase();
+        const u = Object.values(s.users).find((x) => x.role !== 'admin' && String(x.username || '').toLowerCase() === uname);
+        if (!u) return this.bad('User not found', 404);
+        const positions = u.positions.map((p) => {
+          const m = s.markets[p.pair];
+          const markUgx = m ? round(this.engine.midUgx(m), 2) : p.entryUgx;
+          const pnl = m ? this.engine.positionPnlUgx(m, p).pnl : 0;
+          return { id: p.id, pair: p.pair, side: p.side, qtyBase: p.qtyBase, entryUgx: p.entryUgx, markUgx, leverage: p.leverage || 1, margin: p.margin, pnlUgx: round(pnl, 2), pnlPct: p.margin > 0 ? round((pnl / p.margin) * 100, 1) : 0, openedAt: p.openedAt, stopLoss: p.stopLoss || null, takeProfit: p.takeProfit || null };
+        });
+        return this.ok({
+          user: {
+            username: u.username,
+            email: u.email ? String(u.email).replace(/^(.{2}).*?(@.*)$/, '$1***$2') : null,
+            demo: !!u.demo,
+            country: u.country || 'UG',
+            currency: u.currency || 'UGX',
+            balance: round(u.balance, 2),
+            locStatus: u.locStatus || 'unknown',
+            kycStatus: u.kyc ? u.kyc.status : 'none',
+            kycFullName: u.kyc && u.kyc.fullName ? u.kyc.fullName : null,
+            createdAt: u.createdAt || null,
+            lastActiveAt: (u.txs && u.txs[0] && u.txs[0].t) || u.createdAt || null,
+          },
+          positions,
+          txs: (u.txs || []).slice(0, 40),
+          deposits: s.deposits.filter((d) => d.userId === u.id).slice(0, 20),
+          withdrawals: s.withdrawals.filter((w) => w.userId === u.id).slice(0, 20),
+        });
+      }
+
+      // ----- oversight: every open position, crowd vs the house -----
+      if (method === 'GET' && path === '/api/admin/positions') {
+        const rows = [];
+        for (const u of Object.values(s.users)) {
+          for (const p of u.positions) {
+            const m = s.markets[p.pair];
+            const markUgx = m ? round(this.engine.midUgx(m), 2) : p.entryUgx;
+            const pnl = m ? this.engine.positionPnlUgx(m, p).pnl : 0;
+            rows.push({ username: u.username, demo: !!u.demo, pair: p.pair, side: p.side, qtyBase: p.qtyBase, entryUgx: p.entryUgx, markUgx, leverage: p.leverage || 1, margin: p.margin, pnlUgx: round(pnl, 2), pnlPct: p.margin > 0 ? round((pnl / p.margin) * 100, 1) : 0, openedAt: p.openedAt });
+          }
+        }
+        rows.sort((a, b) => a.pnlUgx - b.pnlUgx); // biggest user losses (house gains) first
+        const byMarket = Object.values(s.markets).map((m) => {
+          let longs = 0, shorts = 0, longNotional = 0, shortNotional = 0;
+          for (const u of Object.values(s.users)) {
+            for (const p of u.positions) {
+              if (p.pair !== m.id) continue;
+              const notional = p.qtyBase * this.engine.midUgx(m);
+              if (p.side === 'long') { longs++; longNotional += notional; } else { shorts++; shortNotional += notional; }
+            }
+          }
+          return { pair: m.id, longs, shorts, longNotionalUgx: round(longNotional, 0), shortNotionalUgx: round(shortNotional, 0), houseInventoryUgx: round(m.houseInvBase * m.thetaUgx, 0), invUsagePct: round(Math.abs(this.engine.invRatio(m)) * 100, 1), netDemandUgx: round(m.netDemandUgx, 0) };
+        });
+        return this.ok({ totalOpen: rows.length, positions: rows, byMarket });
+      }
+
+      // ----- oversight: the full audit trail, searchable -----
+      if (method === 'GET' && path === '/api/admin/audit') {
+        const q = String(req.url.searchParams.get('q') || '').trim().toLowerCase();
+        const limit = Math.min(500, Math.max(1, Number(req.url.searchParams.get('limit')) || 200));
+        let log = s.auditLog || [];
+        if (q) log = log.filter((a) => String(a.action || '').toLowerCase().includes(q) || String(a.actor || '').toLowerCase().includes(q) || String(a.details || '').toLowerCase().includes(q));
+        return this.ok({ head: s.auditHead || null, count: log.length, log: log.slice(0, limit) });
       }
 
       if (method === 'POST' && path === '/api/admin/pause') {
