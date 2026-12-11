@@ -1084,7 +1084,9 @@ const TF_VIS = { '1m': 60, '5m': 48, '15m': 48, '1H': 48, '4H': 42, '1D': 30 };
 function aggCandles(cs, periodMs) {
   const out = [];
   for (const c of cs) {
-    const b = Math.floor(c.t / periodMs) * periodMs;
+    // Aggregate on East Africa time so 4H candles open at 00:00/04:00/... EAT
+    // (for 1m/5m/15m the +3h offset is a whole multiple, so nothing changes there).
+    const b = Math.floor((c.t + EAT_OFFSET_MS) / periodMs) * periodMs - EAT_OFFSET_MS;
     const last = out[out.length - 1];
     if (!last || last.t !== b) out.push({ t: b, o: c.o, h: c.h, l: c.l, c: c.c, v: c.v || 0 });
     else { last.h = Math.max(last.h, c.h); last.l = Math.min(last.l, c.l); last.c = c.c; last.v = (last.v || 0) + (c.v || 0); }
@@ -1504,6 +1506,32 @@ function updateOrderSheetSummary() {
 /* ================= INLINE ORDER TICKET + ORDER BOOK (Trade tab) ================= */
 
 const TK_LEVS = [1, 2, 3, 5];
+
+// Keep the chart's candle arrays alive between full market refreshes: every stream
+// tick (2s) is folded into the live 1m / hourly / daily candle exactly like the
+// engine does server-side. Daily buckets align to EAT midnight (UTC+3, no DST).
+const EAT_OFFSET_MS = 3 * 3600_000;
+const LIVE_CANDLE_MAX = 1500;
+
+function upsertLiveCandle(arr, periodMs, p, alignOffsetMs = 0) {
+  if (!Array.isArray(arr)) return;
+  const bucket = Math.floor((Date.now() + alignOffsetMs) / periodMs) * periodMs - alignOffsetMs;
+  const last = arr[arr.length - 1];
+  if (!last || last.t !== bucket) {
+    arr.push({ t: bucket, o: p, h: p, l: p, c: p, v: 0 });
+    if (arr.length > LIVE_CANDLE_MAX) arr.shift();
+  } else {
+    if (p > last.h) last.h = p;
+    if (p < last.l) last.l = p;
+    last.c = p;
+  }
+}
+
+function foldTickIntoCandles(m, p) {
+  upsertLiveCandle(m.candles, 60_000, p);
+  upsertLiveCandle(m.hourCandles, 3_600_000, p);
+  upsertLiveCandle(m.dayCandles, 86_400_000, p, EAT_OFFSET_MS);
+}
 
 function ticketLev() {
   return Number(document.querySelector('#tk-lev .chip2.on')?.dataset.lev || 1);
@@ -3634,6 +3662,10 @@ function startLiveData() {
     S.timers.push(setInterval(refreshMarkets, 2500));
     return;
   }
+  // The stream carries prices, not candles; the tick handler folds prices into the
+  // live candles locally. Re-sync the full candle history once a minute so the
+  // chart always matches the engine (and recovers from any drift).
+  S.timers.push(setInterval(refreshMarkets, 60_000));
   sseOpen();
   document.addEventListener('visibilitychange', onVisChange);
   window.addEventListener('pagehide', sseClose);
@@ -3704,6 +3736,7 @@ function applyStreamTick(d) {
       m.priceUgx = t.priceUgx;
       m._flash = prev == null ? null : t.priceUgx > prev ? 'fu' : t.priceUgx < prev ? 'fd' : null;
     }
+    if (t.priceUgx != null && typeof t.priceUgx === 'number' && t.priceUgx > 0) foldTickIntoCandles(m, t.priceUgx);
     if (t.change24h != null) m.change24h = t.change24h;
     if (t.spreadBps != null) m.spreadBps = t.spreadBps;
     if (t.bidUgx != null) m.bidUgx = t.bidUgx;

@@ -20,6 +20,7 @@ const CANDLE_MS = 60_000;
 const MAX_CANDLES = 1440;        // 1-minute candles: a full day of history
 const MAX_HOUR_CANDLES = 720;    // hourly candles: 30 days of history
 const MAX_DAY_CANDLES = 35;      // daily candles: 5 weeks of history
+const EAT_OFFSET_MS = 3 * 3600_000; // East Africa Time is UTC+3 year-round (no DST)
 const MAX_TICKS_KEPT = 120;
 
 // ---------------------------------------------------------------------------
@@ -1128,8 +1129,10 @@ class Engine {
     }
   }
 
-  upsertCandle(arr, t, p, periodMs, max) {
-    const bucket = Math.floor(t / periodMs) * periodMs;
+  // periodMs buckets normally align to UTC. For daily candles pass alignOffsetMs
+  // (= EAT_OFFSET_MS) so the "day" rolls over at East Africa midnight, not 03:00 EAT.
+  upsertCandle(arr, t, p, periodMs, max, alignOffsetMs = 0) {
+    const bucket = Math.floor((t + alignOffsetMs) / periodMs) * periodMs - alignOffsetMs;
     let c = arr[arr.length - 1];
     if (!c || c.t !== bucket) {
       c = { t: bucket, o: p, h: p, l: p, c: p, v: 0 };
@@ -1145,10 +1148,10 @@ class Engine {
   // Aggregates finer candles into coarser ones (used at load so the 1D/1W/1M
   // views have history immediately instead of building it up from nothing).
   backfillCandles(m) {
-    const merge = (src, periodMs, max) => {
+    const merge = (src, periodMs, max, alignOffsetMs = 0) => {
       const out = [];
       for (const c of src || []) {
-        const bucket = Math.floor(c.t / periodMs) * periodMs;
+        const bucket = Math.floor((c.t + alignOffsetMs) / periodMs) * periodMs - alignOffsetMs;
         let last = out[out.length - 1];
         if (!last || last.t !== bucket) {
           out.push({ t: bucket, o: c.o, h: c.h, l: c.l, c: c.c, v: c.v || 0 });
@@ -1168,7 +1171,7 @@ class Engine {
       m.hourCandles = merge(m.candles, 3600_000, MAX_HOUR_CANDLES);
     }
     if (m.dayCandles.length < 2 && m.hourCandles.length > 1) {
-      m.dayCandles = merge(m.hourCandles, 86_400_000, MAX_DAY_CANDLES);
+      m.dayCandles = merge(m.hourCandles, 86_400_000, MAX_DAY_CANDLES, EAT_OFFSET_MS);
     }
   }
 
@@ -2434,7 +2437,7 @@ class Engine {
       m.hourCandles = m.hourCandles || [];
       this.upsertCandle(m.hourCandles, t, p, 3600_000, MAX_HOUR_CANDLES);
       m.dayCandles = m.dayCandles || [];
-      this.upsertCandle(m.dayCandles, t, p, 86_400_000, MAX_DAY_CANDLES);
+      this.upsertCandle(m.dayCandles, t, p, 86_400_000, MAX_DAY_CANDLES, EAT_OFFSET_MS);
 
       if (!m.dayOpenAt || t - m.dayOpenAt > 24 * 3600 * 1000) {
         m.dayOpenAt = t;
